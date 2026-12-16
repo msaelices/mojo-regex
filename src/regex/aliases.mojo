@@ -46,7 +46,7 @@ comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
 
 
 @always_inline
-def byte_in_string[O: Origin](ch_code: Int, s: StringSlice[O]) -> Bool:
+def byte_in_string(ch_code: Int, s: StringSlice) -> Bool:
     """Check if a byte value exists in a string slice without allocating."""
     var ptr = s.unsafe_ptr()
     var target = UInt8(ch_code)

@@ -16,10 +16,22 @@ name = "mojo-regex"
 version = "0.21.0"
 
 [package.build]
-backend = { name = "pixi-build-rattler-build", version = "*" }
+backend = { name = "pixi-build-mojo", version = ">=0.2.6,<0.3" }
+
+[package.build.config]
+pkg = { name = "regex", path = "src/regex" }
+
+[package.host-dependencies]
+mojo-compiler = "==1.2.0"
+
+[package.build-dependencies]
+mojo-compiler = "==1.2.0"
+
+[package.run-dependencies]
+mojo-compiler = "==1.2.0"
 
 [dependencies]
-mojo = "==1.0.0"
+mojo = "==1.2.0"
 
 [tasks]
 test = "bash -c 'status=0; for f in tests/test_*.mojo; do echo \"Running $f...\"; out=$(mktemp -d); mojo build -I ./src -debug-level=line-tables \"$f\" -o \"$out/exe\" && \"$out/exe\" || status=1; rm -rf \"$out\"; done; exit $status'"
