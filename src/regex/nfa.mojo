@@ -1646,10 +1646,9 @@ struct NFAEngine(Copyable, Engine):
 
         return (False, str_i)
 
-    @always_inline
-    def _match_char_in_range[
-        O: Origin
-    ](self, range_pattern: StringSlice[O], ch_code: Int) -> Bool:
+    def _match_char_in_range(
+        self, range_pattern: StringSlice, ch_code: Int
+    ) -> Bool:
         """Helper function to check if a character matches a range pattern."""
         if range_pattern.startswith("[") and range_pattern.endswith("]"):
             var inner = range_pattern[
