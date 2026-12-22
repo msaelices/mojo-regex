@@ -107,7 +107,7 @@ struct PatternAnalyzer:
         """Initialize the pattern analyzer."""
         pass
 
-    def classify(self, ast: ASTNode[MutUntrackedOrigin]) -> PatternComplexity:
+    def classify(self, ast: ASTNode) -> PatternComplexity:
         """Analyze AST to determine pattern complexity.
 
         Args:
@@ -118,9 +118,7 @@ struct PatternAnalyzer:
         """
         return self._analyze_node(ast, depth=0)
 
-    def analyze_optimizations(
-        self, ast: ASTNode[MutUntrackedOrigin]
-    ) -> OptimizationInfo:
+    def analyze_optimizations(self, ast: ASTNode) -> OptimizationInfo:
         """Analyze pattern for optimization opportunities.
 
         Args:
@@ -145,7 +143,7 @@ struct PatternAnalyzer:
             ref best = literal_set.get_best_literal().value()
             if best.is_required:
                 info.has_required_literal = True
-                info.required_literal_length = best.get_literal_len(literal_set)
+                info.required_literal_length = best.literal.byte_length()
 
         # Check for SIMD optimization opportunities - be more selective
         info.benefits_from_simd = self._check_simd_benefits(ast)
@@ -171,7 +169,7 @@ struct PatternAnalyzer:
 
         return info^
 
-    def should_use_pure_dfa(self, ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+    def should_use_pure_dfa(self, ast: ASTNode) -> Bool:
         """Determine if pattern should use pure DFA without SIMD integration.
 
         Pure DFA is best for simple patterns where SIMD overhead exceeds benefits.

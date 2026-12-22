@@ -1854,5 +1854,30 @@ def test_large_alternation_nanpa() raises:
     assert_equal(m3.value().end_idx, 10)
 
 
+def test_empty_alternation_does_not_crash() raises:
+    """`|` used to write past the AST arena and take the process down."""
+    for pattern in ["|", "||", "(|)"]:
+        # Empty branches are dropped by the DFA, so this finds nothing where
+        # Python finds an empty match. Only survival is checked here.
+        _ = search(pattern, "x")
+    assert_true(Bool(search("a||b", "b")))
+
+
+def test_pattern_longer_than_256_elements() raises:
+    var pattern = String("ab") * 200
+    var text = "--" + pattern + "--"
+    var m = search(pattern, text)
+    assert_true(Bool(m))
+    assert_equal(m.value().start_idx, 2)
+    assert_equal(m.value().end_idx, 402)
+    # One wrong byte past the old 256-child limit must not match.
+    assert_false(Bool(search(pattern, String("ab") * 199 + "aX")))
+
+
+def test_tab_escape_matches_a_tab() raises:
+    assert_true(Bool(search("a\\tb", "a\tb")))
+    assert_false(Bool(search("\\t", "a\\b")))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

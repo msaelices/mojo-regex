@@ -118,7 +118,7 @@ def _program_has_end_anchor(program: Program) -> Bool:
 
 
 def _find_rare_required_byte(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
     first_class_lookup: SIMD[DType.uint8, 256],
 ) -> Int:
     """Walk the top-level sequence of `ast` looking for a required,
@@ -136,14 +136,14 @@ def _find_rare_required_byte(
     )
 
     # Unwrap RE -> single GROUP child (typical parser output)
-    var node = ast
-    if node.type == RE_KIND and node.get_children_len() == 1:
-        node = node.get_child(0)
+    if ast.type == RE_KIND and ast.get_children_len() == 1:
+        return _find_rare_required_byte(ast.get_child(0), first_class_lookup)
+    ref node = ast
     if node.type != GROUP_KIND:
         return -1
 
     for i in range(node.get_children_len()):
-        var child = node.get_child(i)
+        ref child = node.get_child(i)
         if child.type != ELEMENT_KIND:
             continue
         # Required: min >= 1 and not optional. max == 1 means fixed one
@@ -163,7 +163,7 @@ def _find_rare_required_byte(
     return -1
 
 
-def check_ast_for_anchors(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def check_ast_for_anchors(ast: ASTNode) -> Bool:
     """Check if AST contains start or end anchors."""
     from regex.ast import START, END, RE, GROUP
 
@@ -220,9 +220,7 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
         """Default constructor for empty DFA matcher."""
         self.engine_ptr = None
 
-    def __init__(
-        out self, var ast: ASTNode[MutUntrackedOrigin], pattern: String
-    ) raises:
+    def __init__(out self, ast: ASTNode, pattern: String) raises:
         """Initialize DFA matcher by compiling the AST.
 
         Args:
@@ -284,8 +282,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
 
     var engine: NFAEngine
     """The underlying NFA engine for pattern matching."""
-    var ast: ASTNode[MutUntrackedOrigin]
-    """The parsed AST representation of the regex pattern."""
     var _lazy_dfa_ptr: Optional[Pointer[LazyDFA, MutUntrackedOrigin]]
     """Heap-allocated lazy DFA. None when the pattern is not eligible
     for lazy-DFA acceleration (e.g., PikeVM program exceeds MAX_STATES).
@@ -296,10 +292,9 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     and the backtracking NFA when available since it does not pay per-
     call setup cost or rely on state-set caching."""
 
-    def __init__(out self, ast: ASTNode[MutUntrackedOrigin], pattern: String):
+    def __init__(out self, ast: ASTNode, pattern: String):
         """Initialize NFA matcher with OnePass and LazyDFA acceleration."""
         self.engine = NFAEngine(pattern)
-        self.ast = ast
         var vm = PikeVMEngine(compile_ast(ast))
         # OnePass is only consulted for `$`-anchored patterns (the narrow
         # case LazyDFA mishandles). Skip the compile for other patterns
@@ -322,7 +317,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""
         self.engine = copy.engine.copy()
-        self.ast = copy.ast
         if copy._lazy_dfa_ptr:
             var ptr = unsafe_alloc[LazyDFA](1)
             ptr.unsafe_write(copy._lazy_dfa_ptr.value()[].copy())
@@ -340,7 +334,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         """Move constructor. Transfers ownership of the heap-allocated
         engines from `move` to `self`."""
         self.engine = move.engine^
-        self.ast = move.ast^
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
         self._onepass_ptr = move._onepass_ptr
 
@@ -606,7 +599,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
         if should_analyze_prefilter:
             # Extract literal information using optimized implementation
-            # Use MutUntrackedOrigin since that's what the AST has
             var literal_set = extract_literals(ast)
             var has_anchors = check_ast_for_anchors(ast)
 
@@ -616,7 +608,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
             var best_literal_info = literal_set.get_best_literal()
             if best_literal_info:
-                var literal = best_literal_info.value().get_literal(literal_set)
+                var literal = best_literal_info.value().literal
                 if literal.byte_length() > 0:
                     best_literal_opt = literal
                     # Simple heuristic: if we have a required literal and no complex regex constructs

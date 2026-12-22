@@ -875,7 +875,7 @@ struct DFAEngine(Engine):
 
         self.start_state = 0
 
-    def compile_alternation(mut self, ast: ASTNode[MutUntrackedOrigin]) raises:
+    def compile_alternation(mut self, ast: ASTNode) raises:
         """Compile an alternation pattern like a|b or (cat|dog) into a DFA.
 
         Creates a state machine with parallel branches that converge to accepting states.
@@ -894,19 +894,14 @@ struct DFAEngine(Engine):
         self.start_state = 0
 
         # Extract the OR node
-        ref or_node_opt = _find_or_node(ast)
-        if not or_node_opt:
+        # Collect all branch texts (flattening nested OR structures)
+        guard case .some(all_branches) = _find_alternation_branches(ast) else:
             raise Error("No OR node found in alternation pattern")
-
-        ref or_node = or_node_opt.value()
 
         # Create accepting state that all branches will lead to
         var accepting_state = DFAState(is_accepting=True, match_length=0)
         self.states.append(accepting_state)
         var accepting_index = len(self.states) - 1
-
-        # Collect all branch texts (flattening nested OR structures)
-        ref all_branches = _collect_all_alternation_branches(or_node)
 
         # Build trie-like DFA structure to handle shared prefixes
         for branch_text in all_branches:
@@ -932,9 +927,7 @@ struct DFAEngine(Engine):
                     )
                     current_state_index = next_state_index
 
-    def compile_quantified_group(
-        mut self, ast: ASTNode[MutUntrackedOrigin]
-    ) raises:
+    def compile_quantified_group(mut self, ast: ASTNode) raises:
         """Compile a quantified group pattern like (abc)+, (test)*, (a)? into a DFA.
 
         Creates a state machine with loops and optional paths based on quantifiers.
@@ -1078,9 +1071,7 @@ struct DFAEngine(Engine):
                 )
                 current_state_index = next_index
 
-    def compile_simple_quantifier(
-        mut self, ast: ASTNode[MutUntrackedOrigin]
-    ) raises:
+    def compile_simple_quantifier(mut self, ast: ASTNode) raises:
         """Compile a simple quantifier pattern like a*, test+, char? into a DFA.
 
         Creates a state machine based on the quantifier type applied to literal sequences.
@@ -1272,9 +1263,7 @@ struct DFAEngine(Engine):
             self.states[from_state].add_transition(char_code, new_state_index)
             return new_state_index
 
-    def compile_wildcard_quantifier(
-        mut self, ast: ASTNode[MutUntrackedOrigin]
-    ) raises:
+    def compile_wildcard_quantifier(mut self, ast: ASTNode) raises:
         """Compile a wildcard quantifier pattern like .*, .+, .? into a DFA.
 
         Creates a state machine that matches any character with the specified quantifier.
@@ -1365,9 +1354,7 @@ struct DFAEngine(Engine):
             if i != ord("\n"):  # Wildcard doesn't match newline by default
                 self.states[0].add_transition(i, accepting_index)
 
-    def compile_common_prefix_alternation(
-        mut self, ast: ASTNode[MutUntrackedOrigin]
-    ) raises:
+    def compile_common_prefix_alternation(mut self, ast: ASTNode) raises:
         """Compile common prefix alternation patterns like (hello|help|helicopter) into a DFA.
 
         Creates a trie-like DFA structure that shares common prefixes and branches for suffixes.
@@ -1399,7 +1386,7 @@ struct DFAEngine(Engine):
         self._build_prefix_trie(branches)
 
     def _extract_all_prefix_branches(
-        self, node: ASTNode[MutUntrackedOrigin], mut branches: List[String]
+        self, node: ASTNode, mut branches: List[String]
     ):
         """Extract all string branches from nested OR structure."""
         from regex.ast import OR, GROUP, ELEMENT
@@ -1509,9 +1496,7 @@ struct DFAEngine(Engine):
         self.states.append(state)
         self.start_state = 0
 
-    def compile_quantified_alternation_group(
-        mut self, ast: ASTNode[MutUntrackedOrigin]
-    ) raises:
+    def compile_quantified_alternation_group(mut self, ast: ASTNode) raises:
         """Compile quantified alternation groups like (a|b)*, (cat|dog)+ into a DFA.
 
         Creates a state machine that loops through alternation choices with quantifier behavior.
@@ -1559,7 +1544,7 @@ struct DFAEngine(Engine):
             )
 
     def _extract_all_alternation_branches_for_quantified(
-        self, node: ASTNode[MutUntrackedOrigin], mut branches: List[String]
+        self, node: ASTNode, mut branches: List[String]
     ):
         """Extract all string branches from alternation for quantified groups.
         """
@@ -2389,7 +2374,7 @@ struct BoyerMoore:
 
 def compile_dfa_pattern[
     use_matcher_cache: Bool = True
-](ast: ASTNode[MutUntrackedOrigin]) raises -> DFAEngine:
+](ast: ASTNode) raises -> DFAEngine:
     """Compile an AST pattern into a DFA engine.
 
     Parameters:
@@ -2502,7 +2487,7 @@ def compile_dfa_pattern[
 
 
 def _is_simple_character_class_pattern(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> Bool:
     """Check if pattern is a simple character class (single \\d, \\d+, \\d{3}, [a-z]+, etc.).
 
@@ -2535,7 +2520,7 @@ def _is_simple_character_class_pattern(
 
 
 def _extract_character_class_info(
-    ast: ASTNode[ImmUntrackedOrigin],
+    ast: ASTNode,
 ) -> Tuple[Optional[String], Int, Int, Bool, Bool, Bool]:
     """Extract character class information from AST.
 
@@ -2555,25 +2540,16 @@ def _extract_character_class_info(
     var positive_logic = True
 
     # Find the character class node (DIGIT, WORD, or RANGE)
-    var class_node: ASTNode[ImmUntrackedOrigin]
-    if ast.type == DIGIT or ast.type == WORD or ast.type == RANGE:
-        class_node = ast
-    elif ast.type == RE and ast.get_children_len() == 1:
-        ref ast_child = ast.get_child(0)
-        if (
-            ast_child.type == DIGIT
-            or ast_child.type == WORD
-            or ast_child.type == RANGE
-        ):
-            class_node = ast_child
-        elif ast_child.type == GROUP and ast_child.get_children_len() == 1:
-            class_node = ast_child.get_child(0)
-        else:
-            class_node = ast_child  # fallback
+    if ast.type == RE and ast.get_children_len() == 1:
+        ref child = ast.get_child(0)
         # Check for anchors at root level
         has_start, has_end = pattern_has_anchors(ast)
-    else:
-        class_node = ast
+        var is_wrapper = child.type == GROUP and child.get_children_len() == 1
+        var info = _extract_character_class_info(
+            child.get_child(0)
+        ) if is_wrapper else _extract_character_class_info(child)
+        return (info[0], info[1], info[2], has_start, has_end, info[5])
+    ref class_node = ast
 
     # Extract quantifier information and character class
     if class_node.type == DIGIT:
@@ -2607,7 +2583,7 @@ def _extract_character_class_info(
     )
 
 
-def _is_pure_anchor_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_pure_anchor_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is just anchors (^, $, or ^$).
 
     Args:
@@ -2635,7 +2611,7 @@ def _is_pure_anchor_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
 
 
 def _is_sequential_character_class_pattern(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> Bool:
     """Check if pattern is a sequence of character classes with quantifiers.
 
@@ -2669,7 +2645,7 @@ def _is_sequential_character_class_pattern(
 
 
 def _extract_sequential_pattern_info(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> SequentialPatternInfo:
     """Extract information about a sequential pattern.
 
@@ -2713,7 +2689,7 @@ def _extract_sequential_pattern_info(
     return info^
 
 
-def _is_char_class_group(node: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_char_class_group(node: ASTNode) -> Bool:
     """Check if a GROUP node contains only character classes and literals.
 
     This allows capturing groups like ([A-Z]{3}[0-9]{4}) to be flattened
@@ -2738,7 +2714,7 @@ def _is_char_class_group(node: ASTNode[MutUntrackedOrigin]) -> Bool:
     return has_char_class
 
 
-def _is_literal_alternation_group(node: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_literal_alternation_group(node: ASTNode) -> Bool:
     """Check if a GROUP node contains only OR with literal branches.
 
     Examples: (?:00|33|44|55|66|77|88), (?:hello|world|test)
@@ -2753,72 +2729,56 @@ def _is_literal_alternation_group(node: ASTNode[MutUntrackedOrigin]) -> Bool:
     if child.type != OR:
         return False
 
-    # Walk the OR tree iteratively to verify all branches are literal
-    var has_branch = False
-    var stack = List[ASTNode[MutUntrackedOrigin]](capacity=16)
-    stack.append(child)
+    return _is_literal_branch_tree(child)
 
-    while len(stack) > 0:
-        var current = stack.pop()
-        if current.type == GROUP:
-            for i in range(current.get_children_len()):
-                if current.get_child(i).type != ELEMENT:
-                    return False
-            has_branch = True
-        elif current.type == OR:
-            if current.get_children_len() != 2:
-                return False
-            stack.append(current.get_child(1))
-            stack.append(current.get_child(0))
-        else:
+
+def _is_literal_branch_tree(node: ASTNode) -> Bool:
+    """Check that every branch of a binary OR tree is a literal GROUP."""
+    from regex.ast import GROUP, OR, ELEMENT
+
+    if node.type == OR:
+        return (
+            node.get_children_len() == 2
+            and _is_literal_branch_tree(node.get_child(0))
+            and _is_literal_branch_tree(node.get_child(1))
+        )
+    if node.type != GROUP:
+        return False
+    for ref child in node.children:
+        if child.type != ELEMENT:
             return False
-
-    return has_branch
+    return True
 
 
 def _collect_alternation_branches(
-    node: ASTNode[MutUntrackedOrigin],
+    node: ASTNode,
 ) -> List[String]:
     """Collect all literal branch strings from a literal alternation GROUP."""
     from regex.ast import GROUP, OR, ELEMENT
 
     var branches = List[String](capacity=16)
-    # Walk the OR tree iteratively using a stack
-    var stack = List[Int](capacity=16)
-    var nodes = List[ASTNode[MutUntrackedOrigin]](capacity=16)
-    if node.get_children_len() > 0:
-        nodes.append(node.get_child(0))
-        stack.append(0)
-
-    while len(stack) > 0:
-        var idx = stack.pop()
-        # Copy the node handle out of `nodes` rather than holding a
-        # reference into it: the OR branch below appends to `nodes`,
-        # which may reallocate and would leave a borrow dangling.
-        # `ASTNode` is a trivially-copyable handle (regex pointer plus
-        # indices) whose data lives in the `Regex` arena, so this is
-        # cheap and keeps `current` valid across the appends.
-        var current = nodes[idx]
-        if current.type == GROUP:
-            var branch = String(capacity_bytes=current.get_children_len())
-            for i in range(current.get_children_len()):
-                ref child = current.get_child(i)
-                if child.type == ELEMENT and child.get_value():
-                    branch += String(child.get_value().value())
-            branches.append(branch^)
-        elif current.type == OR:
-            if current.get_children_len() >= 2:
-                nodes.append(current.get_child(1))
-                stack.append(len(nodes) - 1)
-            if current.get_children_len() >= 1:
-                nodes.append(current.get_child(0))
-                stack.append(len(nodes) - 1)
-
+    if node.has_children():
+        _append_branch_texts(node.get_child(0), branches)
     return branches^
 
 
+def _append_branch_texts(node: ASTNode, mut branches: List[String]):
+    """Append the text of every GROUP branch of an OR tree, left to right."""
+    from regex.ast import GROUP, OR, ELEMENT
+
+    if node.type == OR:
+        for ref child in node.children:
+            _append_branch_texts(child, branches)
+    elif node.type == GROUP:
+        var branch = String(capacity_bytes=node.get_children_len())
+        for ref child in node.children:
+            if child.type == ELEMENT:
+                branch += child.value
+        branches.append(branch^)
+
+
 def _is_multi_character_class_sequence(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> Bool:
     """Check if pattern is a sequence of multiple character classes.
 
@@ -2888,7 +2848,7 @@ def _is_multi_character_class_sequence(
 
 
 @always_inline
-def _element_to_char_class(element: ASTNode[MutUntrackedOrigin]) -> String:
+def _element_to_char_class(element: ASTNode) -> String:
     """Convert an AST element node to its character class string.
 
     Returns empty string if the element type is not recognized.
@@ -2914,7 +2874,7 @@ def _element_to_char_class(element: ASTNode[MutUntrackedOrigin]) -> String:
 
 
 def _extract_multi_class_sequence_info(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> SequentialPatternInfo:
     """Extract information about a multi-character class sequence.
 
@@ -2975,7 +2935,7 @@ def _extract_multi_class_sequence_info(
     return info^
 
 
-def _is_mixed_sequential_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_mixed_sequential_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is a mixed sequential pattern with optional literals.
 
     Examples: [0-9]+\\.?[0-9]*, [a-z]+@[a-z]+\\.[a-z]+
@@ -3021,7 +2981,7 @@ def _is_mixed_sequential_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
 
 
 def _extract_mixed_sequential_pattern_info(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> SequentialPatternInfo:
     """Extract information about a mixed sequential pattern.
 
@@ -3036,7 +2996,7 @@ def _extract_mixed_sequential_pattern_info(
     return _extract_multi_class_sequence_info(ast)
 
 
-def _is_alternation_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_alternation_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is a simple alternation like a|b, cat|dog, (a|b).
 
     Args:
@@ -3056,7 +3016,7 @@ def _is_alternation_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     return _is_pure_alternation_pattern(ast)
 
 
-def _is_simple_alternation_branches(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_simple_alternation_branches(ast: ASTNode) -> Bool:
     """Check if alternation branches are simple (literal elements only).
 
     Args:
@@ -3080,13 +3040,7 @@ def _is_simple_alternation_branches(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
             # or is a nested alternation group like (?:a|b)
             if not _group_contains_only_literals(branch):
                 # Unwrap nested GROUP -> OR for patterns like (?:(?:a|b)|(?:c|d))
-                var inner = branch
-                while inner.type == GROUP and inner.get_children_len() == 1:
-                    inner = inner.get_child(0)
-                if inner.type == OR:
-                    if not _is_simple_alternation_branches(inner):
-                        return False
-                else:
+                if not _is_wrapped_simple_alternation(branch):
                     return False
         elif branch.type == ELEMENT:
             # Single literal element - good
@@ -3102,7 +3056,7 @@ def _is_simple_alternation_branches(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     return True
 
 
-def _group_contains_only_literals(group: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _group_contains_only_literals(group: ASTNode) -> Bool:
     """Check if a group contains only literal elements.
 
     Args:
@@ -3125,7 +3079,16 @@ def _group_contains_only_literals(group: ASTNode[MutUntrackedOrigin]) -> Bool:
     return True
 
 
-def _find_and_check_or_node(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_wrapped_simple_alternation(node: ASTNode) -> Bool:
+    """Check for a simple alternation inside any number of nested GROUPs."""
+    from regex.ast import OR, GROUP
+
+    if node.type == GROUP and node.get_children_len() == 1:
+        return _is_wrapped_simple_alternation(node.get_child(0))
+    return node.type == OR and _is_simple_alternation_branches(node)
+
+
+def _find_and_check_or_node(ast: ASTNode) -> Bool:
     """Recursively search for an OR node and check if its branches are simple.
 
     Args:
@@ -3141,40 +3104,27 @@ def _find_and_check_or_node(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
 
     # Recursively search children
     for i in range(ast.get_children_len()):
-        var child = ast.get_child(i)
+        ref child = ast.get_child(i)
         if _find_and_check_or_node(child):
             return True
 
     return False
 
 
-def _find_or_node(
-    ast: ASTNode[MutUntrackedOrigin],
-) -> Optional[ASTNode[MutUntrackedOrigin]]:
-    """Recursively find the first OR node in the AST.
-
-    Args:
-        ast: AST node to search within.
-
-    Returns:
-        The first OR node found, or None if no OR node exists.
-    """
+def _find_alternation_branches(ast: ASTNode) -> Optional[List[String]]:
+    """Collect the branch texts of the first OR node in the AST, if any."""
     from regex.ast import OR
 
     if ast.type == OR:
-        return ast
-
-    # Recursively search children
-    for i in range(ast.get_children_len()):
-        var child = ast.get_child(i)
-        ref found = _find_or_node(child)
+        return _collect_all_alternation_branches(ast)
+    for ref child in ast.children:
+        var found = _find_alternation_branches(child)
         if found:
-            return found
-
+            return found^
     return None
 
 
-def _extract_branch_text(branch: ASTNode[MutUntrackedOrigin]) -> String:
+def _extract_branch_text(branch: ASTNode) -> String:
     """Extract the literal text from an alternation branch.
 
     Args:
@@ -3191,7 +3141,7 @@ def _extract_branch_text(branch: ASTNode[MutUntrackedOrigin]) -> String:
         # Concatenate all literal elements in the group
         var result = String("")
         for i in range(branch.get_children_len()):
-            var child = branch.get_child(i)
+            ref child = branch.get_child(i)
             if child.type == ELEMENT and child.get_value():
                 result += child.get_value().value()
         return result
@@ -3199,7 +3149,7 @@ def _extract_branch_text(branch: ASTNode[MutUntrackedOrigin]) -> String:
     return String("")
 
 
-def _is_quantified_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_quantified_group(ast: ASTNode) -> Bool:
     """Check if pattern is a simple quantified group like (abc)+, (test)*, (a)?.
 
     Args:
@@ -3214,7 +3164,7 @@ def _is_quantified_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     if ast.type == RE and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
         if child.type == GROUP and child.get_children_len() == 1:
-            var grandchild = child.get_child(0)
+            ref grandchild = child.get_child(0)
             if grandchild.type == GROUP:
                 # Check if grandchild has quantifier information
                 if grandchild.min != 1 or grandchild.max != 1:
@@ -3224,7 +3174,7 @@ def _is_quantified_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     return False
 
 
-def _group_content_is_simple(group: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _group_content_is_simple(group: ASTNode) -> Bool:
     """Check if a quantified group contains simple literal content.
 
     Args:
@@ -3240,14 +3190,14 @@ def _group_content_is_simple(group: ASTNode[MutUntrackedOrigin]) -> Bool:
 
     # Group should contain only ELEMENT nodes (literals)
     for i in range(group.get_children_len()):
-        var child = group.get_child(i)
+        ref child = group.get_child(i)
         if child.type != ELEMENT:
             return False
 
     return True
 
 
-def _extract_group_text(group: ASTNode[MutUntrackedOrigin]) -> String:
+def _extract_group_text(group: ASTNode) -> String:
     """Extract the literal text from a quantified group.
 
     Args:
@@ -3260,7 +3210,7 @@ def _extract_group_text(group: ASTNode[MutUntrackedOrigin]) -> String:
 
     var result = String()
     for i in range(group.get_children_len()):
-        var child = group.get_child(i)
+        ref child = group.get_child(i)
         if child.type == ELEMENT:
             result += child.get_value().value()
 
@@ -3268,7 +3218,7 @@ def _extract_group_text(group: ASTNode[MutUntrackedOrigin]) -> String:
 
 
 def _collect_all_alternation_branches(
-    or_node: ASTNode[MutUntrackedOrigin],
+    or_node: ASTNode,
 ) -> List[String]:
     """Recursively collect all branch texts from a potentially nested OR structure.
 
@@ -3281,37 +3231,31 @@ def _collect_all_alternation_branches(
     from regex.ast import OR, ELEMENT, GROUP
 
     var branches = List[String]()
-
-    for i in range(or_node.get_children_len()):
-        var branch = or_node.get_child(i)
-
-        if branch.type == OR:
-            # Nested OR - recursively collect its branches
-            ref nested_branches = _collect_all_alternation_branches(branch)
-            for nested_branch in nested_branches:
-                branches.append(nested_branch)
-        elif branch.type == GROUP:
-            # Unwrap nested GROUPs to find OR or literal content
-            var inner = branch
-            while inner.type == GROUP and inner.get_children_len() == 1:
-                inner = inner.get_child(0)
-            if inner.type == OR:
-                ref nested = _collect_all_alternation_branches(inner)
-                for nested_item in nested:
-                    branches.append(nested_item)
-            else:
-                ref branch_text = _extract_branch_text(branch)
-                if branch_text.byte_length() > 0:
-                    branches.append(branch_text)
-        else:
-            ref branch_text = _extract_branch_text(branch)
+    for ref branch in or_node.children:
+        if not _append_wrapped_branches(branch, branches):
+            var branch_text = _extract_branch_text(branch)
             if branch_text.byte_length() > 0:
-                branches.append(branch_text)
-
+                branches.append(branch_text^)
     return branches^
 
 
-def _is_pure_alternation_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _append_wrapped_branches(node: ASTNode, mut branches: List[String]) -> Bool:
+    """Append the branches of an OR nested in any number of GROUPs.
+
+    Returns:
+        False, leaving `branches` untouched, if `node` wraps no OR.
+    """
+    from regex.ast import OR, GROUP
+
+    if node.type == OR:
+        branches.extend(_collect_all_alternation_branches(node))
+        return True
+    if node.type == GROUP and node.get_children_len() == 1:
+        return _append_wrapped_branches(node.get_child(0), branches)
+    return False
+
+
+def _is_pure_alternation_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is a pure alternation without other complex operators.
 
     Only allows simple structures like:
@@ -3338,16 +3282,10 @@ def _is_pure_alternation_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
         return _is_simple_alternation_branches(child)
 
     # Case 2: RE -> GROUP(s) -> OR (grouped alternation, unwrap nested GROUPs)
-    var node = child
-    while node.type == GROUP and node.get_children_len() == 1:
-        node = node.get_child(0)
-    if node.type == OR:
-        return _is_simple_alternation_branches(node)
-
-    return False
+    return _is_wrapped_simple_alternation(child)
 
 
-def _is_simple_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_simple_quantifier_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is a simple quantifier like a*, test+, char?.
 
     Args:
@@ -3362,7 +3300,7 @@ def _is_simple_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     if ast.type != RE or ast.get_children_len() != 1:
         return False
 
-    var group = ast.get_child(0)
+    ref group = ast.get_child(0)
     if group.type != GROUP:
         return False
 
@@ -3373,7 +3311,7 @@ def _is_simple_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     # Check if any element has quantifier and all children are ELEMENTs
     var has_quantifier = False
     for i in range(group.get_children_len()):
-        var child = group.get_child(i)
+        ref child = group.get_child(i)
         if child.type != ELEMENT:
             return False
 
@@ -3388,7 +3326,7 @@ def _is_simple_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     return has_quantifier
 
 
-def _is_wildcard_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_wildcard_quantifier_pattern(ast: ASTNode) -> Bool:
     """Check if pattern is a wildcard quantifier like .*, .+, .?.
 
     Args:
@@ -3403,11 +3341,11 @@ def _is_wildcard_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     if ast.type != RE or ast.get_children_len() != 1:
         return False
 
-    var group = ast.get_child(0)
+    ref group = ast.get_child(0)
     if group.type != GROUP or group.get_children_len() != 1:
         return False
 
-    var wildcard = group.get_child(0)
+    ref wildcard = group.get_child(0)
     if wildcard.type != WILDCARD:
         return False
 
@@ -3421,7 +3359,7 @@ def _is_wildcard_quantifier_pattern(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
 
 
 def _is_common_prefix_alternation_pattern(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
 ) -> Bool:
     """Check if pattern is a common prefix alternation like (hello|help|helicopter).
 
@@ -3437,15 +3375,15 @@ def _is_common_prefix_alternation_pattern(
     if ast.type != RE or ast.get_children_len() != 1:
         return False
 
-    var outer_group = ast.get_child(0)
+    ref outer_group = ast.get_child(0)
     if outer_group.type != GROUP or outer_group.get_children_len() != 1:
         return False
 
-    var inner_group = outer_group.get_child(0)
+    ref inner_group = outer_group.get_child(0)
     if inner_group.type != GROUP or inner_group.get_children_len() != 1:
         return False
 
-    var or_node = inner_group.get_child(0)
+    ref or_node = inner_group.get_child(0)
     if or_node.type != OR:
         return False
 
@@ -3465,7 +3403,7 @@ def _is_common_prefix_alternation_pattern(
 
 
 def _extract_literal_branches(
-    node: ASTNode[MutUntrackedOrigin], mut branches: List[String]
+    node: ASTNode, mut branches: List[String]
 ) -> Bool:
     """Extract literal string branches from OR tree. Returns False if non-literal elements found.
     """
@@ -3480,7 +3418,7 @@ def _extract_literal_branches(
         # Extract literal string from GROUP of ELEMENTs
         var branch_text = String("")
         for i in range(node.get_children_len()):
-            var element = node.get_child(i)
+            ref element = node.get_child(i)
             if element.type != ELEMENT:
                 return False  # Non-literal element found
             ref char_value = element.get_value().value()
@@ -3527,7 +3465,7 @@ def _compute_common_prefix(branches: List[String]) -> String:
     return prefix
 
 
-def _is_quantified_alternation_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def _is_quantified_alternation_group(ast: ASTNode) -> Bool:
     """Check if pattern is a quantified alternation group like (a|b)*, (cat|dog)+.
 
     Args:
@@ -3542,11 +3480,11 @@ def _is_quantified_alternation_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     if ast.type != RE or ast.get_children_len() != 1:
         return False
 
-    var outer_group = ast.get_child(0)
+    ref outer_group = ast.get_child(0)
     if outer_group.type != GROUP or outer_group.get_children_len() != 1:
         return False
 
-    var quantified_group = outer_group.get_child(0)
+    ref quantified_group = outer_group.get_child(0)
     if (
         quantified_group.type != GROUP
         or quantified_group.get_children_len() != 1
@@ -3558,7 +3496,7 @@ def _is_quantified_alternation_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
         return False
 
     # Must contain alternation
-    var or_node = quantified_group.get_child(0)
+    ref or_node = quantified_group.get_child(0)
     if or_node.type != OR:
         return False
 
@@ -3568,7 +3506,7 @@ def _is_quantified_alternation_group(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
 
 
 def _extract_literal_alternation_branches(
-    node: ASTNode[MutUntrackedOrigin], mut branches: List[String]
+    node: ASTNode, mut branches: List[String]
 ) -> Bool:
     """Extract literal branches from alternation. Returns False if non-literal elements found.
     """
@@ -3583,7 +3521,7 @@ def _extract_literal_alternation_branches(
         # Extract literal string from GROUP of ELEMENTs
         var branch_text = String("")
         for i in range(node.get_children_len()):
-            var element = node.get_child(i)
+            ref element = node.get_child(i)
             if element.type != ELEMENT:
                 return False  # Non-literal element found
             ref char_value = element.get_value().value()

@@ -68,11 +68,7 @@ struct NFAEngine(Copyable, Engine):
 
     var pattern: String
     """The regex pattern string to match against."""
-    var prev_re: String
-    """Previously parsed regex pattern for caching."""
-    var prev_ast: Optional[ASTNode[MutUntrackedOrigin]]
-    """Cached AST from previous regex compilation."""
-    var regex: Optional[ASTNode[MutUntrackedOrigin]]
+    var regex: Optional[ASTNode]
     """Compiled AST representation of the current regex pattern."""
     var literal_prefix: String
     """Extracted literal prefix for optimization."""
@@ -85,8 +81,6 @@ struct NFAEngine(Copyable, Engine):
 
     def __init__(out self, pattern: String):
         """Initialize the regex engine."""
-        self.prev_re = ""
-        self.prev_ast = None
         self.pattern = pattern
         self.literal_prefix = ""
         self.has_literal_optimization = False
@@ -111,17 +105,17 @@ struct NFAEngine(Copyable, Engine):
                     if (
                         best.is_prefix
                         and best.is_required
-                        and best.get_literal_len(literal_set)
+                        and best.literal.byte_length()
                         >= MIN_PREFIX_LITERAL_LENGTH
                     ):
-                        self.literal_prefix = best.get_literal(literal_set)
+                        self.literal_prefix = best.literal
                         self.has_literal_optimization = True
                     elif (
                         best.is_required
-                        and best.get_literal_len(literal_set)
+                        and best.literal.byte_length()
                         >= MIN_REQUIRED_LITERAL_LENGTH
                     ):
-                        self.literal_prefix = best.get_literal(literal_set)
+                        self.literal_prefix = best.literal
                         self.has_literal_optimization = True
         except:
             self.regex = None
@@ -184,9 +178,9 @@ struct NFAEngine(Copyable, Engine):
         var matches = MatchList[O](
             capacity=text_len >> 7 if text_len >= 1024 else 0
         )
-        if not self.prev_ast and not self.regex:
+        if not self.regex:
             return matches^
-        ref ast = self.prev_ast.value() if self.prev_ast else self.regex.value()
+        ref ast = self.regex.value()
 
         # Use smart MatchList container with lazy allocation
         var current_pos = 0
@@ -499,9 +493,9 @@ struct NFAEngine(Copyable, Engine):
             Match objects with group_id set to the 1-based capture group index.
         """
         var empty_groups = List[Match[O]]()
-        if not self.prev_ast and not self.regex:
+        if not self.regex:
             return (None, empty_groups^)
-        ref ast = self.prev_ast.value() if self.prev_ast else self.regex.value()
+        ref ast = self.regex.value()
 
         var search_pos = start
         var matches = List[Match[O]](capacity=8)
