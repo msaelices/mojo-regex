@@ -161,19 +161,16 @@ def _hash_set(nfa_set: SIMD[DType.uint8, MAX_STATES]) -> UInt64:
 
     var u64_view = bitcast[DType.uint64, NUM_U64](nfa_set)
 
-    @parameter
-    def xor_op[
-        w: Int
-    ](a: SIMD[DType.uint64, w], b: SIMD[DType.uint64, w]) -> SIMD[
-        DType.uint64, w
-    ]:
-        return a ^ b
-
     # XOR reduction is native on AVX2 (vpxor on ymm registers). A SIMD
     # multiply over 64 u64 lanes would fall back to scalar without
     # AVX-512 (vpmullq), so skip it in the reduction and apply one
     # scalar mix to diffuse bits at the end.
-    var reduced = (u64_view ^ mixers).reduce[xor_op]()
+    var reduced = (u64_view ^ mixers).reduce(
+        lambda [w: SIMDLength](
+            a: SIMD[DType.uint64, w], b: SIMD[DType.uint64, w]
+        ) -> SIMD[DType.uint64, w]: a
+        ^ b
+    )
     return (reduced ^ 0xCBF29CE484222325) * 0x100000001B3
 
 
@@ -468,7 +465,7 @@ struct OnePassNFA(Copyable, Movable):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Match the pattern starting exactly at `start`. Returns None
         if the pattern cannot match here (e.g. `^` anchor with start > 0,
         or no accepting state reached).
@@ -513,7 +510,7 @@ struct OnePassNFA(Copyable, Movable):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Search for the first match at or after `start` (like
         `re.search`). Honours `^` by only trying position 0."""
         if self.has_start_anchor:
@@ -528,7 +525,7 @@ struct OnePassNFA(Copyable, Movable):
         return None
 
     @always_inline
-    def match_all[O: ImmOrigin](self, text: StringSlice[O]) -> MatchList[O]:
+    def match_all[O: ImmOrigin](self, text: StringSpan[O]) -> MatchList[O]:
         var text_len = text.byte_length()
         var matches = MatchList[O](
             capacity=text_len >> 7 if text_len >= 1024 else 0

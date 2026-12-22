@@ -175,7 +175,7 @@ struct ASTNode[regex_origin: ImmOrigin](
     """Struct for all the Regex AST nodes."""
 
     # Mark that is trivially copyable in lists
-    comptime __copy_ctor_is_trivial = True
+    comptime __unsafe_is_trivially_copyable = True
     comptime max_children = 256
 
     var type: Int
@@ -406,7 +406,7 @@ struct ASTNode[regex_origin: ImmOrigin](
         elif self.type == END:
             return str_i == str_len
         elif value.byte_length() == 1:
-            return self.is_match_char(ord(value), str_i, str_len)
+            return self.is_match_char(Int(value.as_bytes()[0]), str_i, str_len)
         elif self.type == ELEMENT:
             return self.get_value() and (self.get_value().value() == value)
         return False
@@ -464,7 +464,7 @@ struct ASTNode[regex_origin: ImmOrigin](
     def _is_char_in_range_by_code(
         self,
         ch_code: Int,
-        range_pattern: StringSlice[origin_of(self.regex_ptr[].pattern)],
+        range_pattern: StringSpan[origin_of(self.regex_ptr[].pattern)],
     ) -> Bool:
         """Check if a character code is in a range pattern. Zero-allocation
         version of _is_char_in_range."""
@@ -480,7 +480,7 @@ struct ASTNode[regex_origin: ImmOrigin](
     def _char_code_matches_range(
         self,
         ch_code: Int,
-        range_syntax: StringSlice[origin_of(self.regex_ptr[].pattern)],
+        range_syntax: StringSpan[origin_of(self.regex_ptr[].pattern)],
     ) -> Bool:
         """Check if a character code matches range syntax like 'a-z'."""
         var rs_ptr = range_syntax.unsafe_ptr()
@@ -507,24 +507,6 @@ struct ASTNode[regex_origin: ImmOrigin](
                 i += 1
         return False
 
-    def _is_char_in_range(
-        self,
-        ch: StringSlice,
-        range_pattern: StringSlice[origin_of(self.regex_ptr[].pattern)],
-    ) -> Bool:
-        """Check if a character is in a range pattern. Delegates to the
-        int-based version."""
-        return self._is_char_in_range_by_code(ord(ch), range_pattern)
-
-    def _char_matches_range_syntax(
-        self,
-        ch: StringSlice,
-        range_syntax: StringSlice[origin_of(self.regex_ptr[].pattern)],
-    ) -> Bool:
-        """Check if a character matches range syntax. Delegates to the
-        int-based version."""
-        return self._char_code_matches_range(ord(ch), range_syntax)
-
     def is_capturing(self) -> Bool:
         """Check if the node is capturing."""
         return self.capturing_group
@@ -545,10 +527,10 @@ struct ASTNode[regex_origin: ImmOrigin](
     @always_inline
     def get_value(
         self,
-    ) -> Optional[StringSlice[origin_of(self.regex_ptr[].pattern)]]:
+    ) -> Optional[StringSpan[origin_of(self.regex_ptr[].pattern)]]:
         if self.start_idx == self.end_idx:
             return None
-        return StringSlice(
+        return StringSpan(
             unsafe_from_utf8=Span[Byte, origin_of(self.regex_ptr[].pattern)](
                 unsafe_ptr=self.regex_ptr[]
                 .pattern.unsafe_ptr()
@@ -669,10 +651,10 @@ def WordElement[
 
 
 @always_inline
-def _has_range_seq(pattern: StringSlice, lo: Int, hi: Int) -> Bool:
+def _has_range_seq(pattern: StringSpan, lo: Int, hi: Int) -> Bool:
     """Scalar scan for a `lo-hi` byte triple (e.g. 'a','-','z') inside `pattern`.
 
-    Deliberately avoids `StringSlice.__contains__` / slicing: those lower
+    Deliberately avoids `StringSpan.__contains__` / slicing: those lower
     to a SIMD substring search that over-reads a 16-byte chunk past the
     end of a short class, which the 1.0.0 comptime interpreter rejects
     as an out-of-bounds access. A plain byte loop through `unsafe_ptr`
@@ -693,7 +675,7 @@ def _has_range_seq(pattern: StringSlice, lo: Int, hi: Int) -> Bool:
 
 
 @always_inline
-def classify_range_kind(pattern: StringSlice) -> Int:
+def classify_range_kind(pattern: StringSpan) -> Int:
     """Classify a RANGE pattern into a RANGE_KIND_* tag at build time.
 
     This runs once when the AST is constructed so that per-character matching
@@ -741,7 +723,7 @@ def RangeElement[
     # Classify the range pattern once at build time.
     var kind = RANGE_KIND_OTHER
     if start_idx < end_idx:
-        var pat = StringSlice(regex.pattern)[byte=start_idx:end_idx]
+        var pat = StringSpan(regex.pattern)[byte=start_idx:end_idx]
         kind = classify_range_kind(pat)
     return ASTNode[ImmUntrackedOrigin](
         type=RANGE,

@@ -290,11 +290,11 @@ struct CharacterClassSIMD(
     var range3_end: Int
     """End of third sub-range (-1 if none)."""
 
-    def __init__(out self, char_class: StringSlice):
+    def __init__(out self, char_class: StringSpan):
         """Initialize SIMD character class matcher.
 
         Args:
-            char_class: StringSlice containing all characters in the class (e.g., "abcdefg...").
+            char_class: StringSpan containing all characters in the class (e.g., "abcdefg...").
         """
         self.lookup_table = SIMD[DType.uint8, 256](0)
         self.size_hint = char_class.byte_length()
@@ -419,7 +419,7 @@ struct CharacterClassSIMD(
             return self.lookup_table[char_code] == 1
         return False
 
-    def find_first_match(self, text: StringSlice, start: Int = 0) -> Int:
+    def find_first_match(self, text: StringSpan, start: Int = 0) -> Int:
         """Find first character in text that matches this class using SIMD.
 
         Args:
@@ -936,7 +936,7 @@ def _create_word_chars() -> CharacterClassSIMD:
 
 def verify_match[
     O: ImmOrigin
-](pattern: Span[Byte, _], text: StringSlice[O], pos: Int) -> Bool:
+](pattern: Span[Byte, _], text: StringSpan[O], pos: Int) -> Bool:
     """Verify that pattern matches at given position.
 
     Args:
@@ -962,7 +962,7 @@ def verify_match[
 
 def simd_search[
     O: ImmOrigin
-](pattern: Span[Byte, _], text: StringSlice[O], start: Int = 0,) -> Int:
+](pattern: Span[Byte, _], text: StringSpan[O], start: Int = 0,) -> Int:
     """Search for pattern in text using SIMD acceleration.
 
     Two-byte memchr-style scan: compares text[pos] to pattern[0] AND
@@ -1077,7 +1077,7 @@ def simd_memcmp(
     return True
 
 
-def simd_count_char(text: String, target_char: StringSlice) -> Int:
+def simd_count_char(text: String, target_char: StringSpan) -> Int:
     """Count occurrences of a character using SIMD.
 
     Args:
@@ -1090,7 +1090,7 @@ def simd_count_char(text: String, target_char: StringSlice) -> Int:
     if target_char.byte_length() != 1:
         return 0
 
-    var target_code = ord(target_char)
+    var target_code = Int(target_char.as_bytes()[0])
     var target_simd = SIMD[DType.uint8, SIMD_WIDTH](target_code)
     var count = 0
     var pos = 0
@@ -1175,7 +1175,7 @@ def get_simd_matcher(matcher_type: Int) -> CharacterClassSIMD:
 
 
 @always_inline
-def get_character_class_matcher(char_class: StringSlice) -> CharacterClassSIMD:
+def get_character_class_matcher(char_class: StringSpan) -> CharacterClassSIMD:
     """Get optimal cached matcher for character class string.
 
     This function detects common character class patterns and returns
@@ -1218,7 +1218,7 @@ def get_character_class_matcher(char_class: StringSlice) -> CharacterClassSIMD:
 
 @always_inline
 def create_character_class_matcher(
-    char_class: StringSlice,
+    char_class: StringSpan,
 ) -> CharacterClassSIMD:
     """Construct a matcher for a character class string, bypassing the
     `_Global` cache.
@@ -1309,7 +1309,7 @@ def apply_quantifier_simd_generic[
     T: SIMDMatcher, O: ImmOrigin
 ](
     matcher: T,
-    text: StringSlice[O],
+    text: StringSpan[O],
     start_pos: Int,
     min_matches: Int,
     max_matches: Int,
@@ -1400,7 +1400,7 @@ def find_in_text_simd[
 
 def twoway_search[
     O: ImmOrigin
-](pattern: Span[Byte, _], text: StringSlice[O], start: Int = 0,) -> Int:
+](pattern: Span[Byte, _], text: StringSpan[O], start: Int = 0,) -> Int:
     """Search for pattern in text using Two-Way algorithm with SIMD.
 
     This is a standalone version of TwoWaySearcher.search() that doesn't require

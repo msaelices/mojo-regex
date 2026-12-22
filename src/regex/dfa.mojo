@@ -70,7 +70,7 @@ comptime ALPHANUMERIC = LOWERCASE_LETTERS + UPPERCASE_LETTERS + DIGITS
 
 def _expand_character_range[
     O: ImmOrigin
-](node_type: Int, range_str: StringSlice[O],) -> String:
+](node_type: Int, range_str: StringSpan[O],) -> String:
     """Expand a character range like '[a-z]' to 'abcdefghijklmnopqrstuvwxyz'.
 
     Args:
@@ -120,41 +120,46 @@ def _expand_character_range[
     # For simple single ranges, use slicing from pre-defined sets
     var inner_ptr = inner.unsafe_ptr()
     if inner.byte_length() == 3 and Int(inner_ptr[unsafe_offset=1]) == ord("-"):
-        var start_char = inner[byte=0]
-        var end_char = inner[byte=2]
+        var start_code = Int(inner_ptr[unsafe_offset=0])
+        var end_code = Int(inner_ptr[unsafe_offset=2])
 
         # Handle lowercase letter ranges
-        if ord(start_char) >= CHAR_A and ord(end_char) <= CHAR_Z:
-            var start_idx = ord(start_char) - CHAR_A
-            var end_idx = ord(end_char) - CHAR_A + 1
-            return String(LOWERCASE_LETTERS[byte=start_idx:end_idx])
+        if CHAR_A <= start_code <= end_code <= CHAR_Z:
+            return String(
+                LOWERCASE_LETTERS[
+                    byte = start_code - CHAR_A : end_code - CHAR_A + 1
+                ]
+            )
 
         # Handle uppercase letter ranges
-        elif ord(start_char) >= CHAR_A and ord(end_char) <= CHAR_Z_UPPER:
-            var start_idx = ord(start_char) - CHAR_A_UPPER
-            var end_idx = ord(end_char) - CHAR_A_UPPER + 1
-            return String(UPPERCASE_LETTERS[byte=start_idx:end_idx])
+        elif CHAR_A_UPPER <= start_code <= end_code <= CHAR_Z_UPPER:
+            return String(
+                UPPERCASE_LETTERS[
+                    byte = start_code
+                    - CHAR_A_UPPER : end_code
+                    - CHAR_A_UPPER
+                    + 1
+                ]
+            )
 
         # Handle digit ranges
-        elif ord(start_char) >= CHAR_ZERO and ord(end_char) <= CHAR_NINE:
-            var start_idx = ord(start_char) - CHAR_ZERO
-            var end_idx = ord(end_char) - CHAR_ZERO + 1
-            return String(DIGITS[byte=start_idx:end_idx])
+        elif CHAR_ZERO <= start_code <= end_code <= CHAR_NINE:
+            return String(
+                DIGITS[byte = start_code - CHAR_ZERO : end_code - CHAR_ZERO + 1]
+            )
 
     # Fallback for complex cases - expand all ranges and characters
     # Estimate capacity: each range a-z adds up to 26 chars, single chars add 1
     var estimated_capacity = inner.byte_length() * 10  # Generous estimate
-    var result = String(capacity=estimated_capacity)
+    var result = String(capacity_bytes=estimated_capacity)
     var i = 0
     while i < inner.byte_length():
         if i + 2 < inner.byte_length() and Int(
             inner_ptr[unsafe_offset=i + 1]
         ) == ord("-"):
             # Found a range like a-z
-            var start_char = inner[byte=i]
-            var end_char = inner[byte=i + 2]
-            var start_code = ord(start_char)
-            var end_code = ord(end_char)
+            var start_code = Int(inner_ptr[unsafe_offset=i])
+            var end_code = Int(inner_ptr[unsafe_offset=i + 2])
 
             # Add all characters in the range
             for char_code in range(start_code, end_code + 1):
@@ -1814,7 +1819,7 @@ struct DFAEngine(Engine):
     @always_inline
     def is_match[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Bool:
+    ](self, text: StringSpan[O], start: Int = 0) -> Bool:
         """Check if pattern matches at the given position without computing
         match boundaries. Much faster than match_first for simple checks.
 
@@ -1851,7 +1856,7 @@ struct DFAEngine(Engine):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Execute DFA matching against input text. To be Python compatible,
         it will not match if the start position is not at the beginning of a line.
 
@@ -1874,7 +1879,7 @@ struct DFAEngine(Engine):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Execute DFA matching against input text. It will match from the given start
         position.
 
@@ -1907,7 +1912,7 @@ struct DFAEngine(Engine):
         O: ImmOrigin
     ](
         self,
-        text: StringSlice[O],
+        text: StringSpan[O],
         start_pos: Int,
         require_exact_position: Bool = False,
     ) -> Optional[Match[O]]:
@@ -2025,7 +2030,7 @@ struct DFAEngine(Engine):
 
         return None
 
-    def match_all[O: ImmOrigin](self, text: StringSlice[O]) -> MatchList[O]:
+    def match_all[O: ImmOrigin](self, text: StringSpan[O]) -> MatchList[O]:
         """Find all non-overlapping matches using DFA.
 
         Args:
@@ -2132,7 +2137,7 @@ struct DFAEngine(Engine):
     @always_inline
     def _try_match_simd[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start_pos: Int) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start_pos: Int) -> Optional[Match[O]]:
         """SIMD-optimized matching for character class patterns with quantifier support.
 
         This hybrid approach uses SIMD for fast character matching while respecting
@@ -2199,7 +2204,7 @@ struct DFAEngine(Engine):
     @always_inline
     def _optimized_simd_search[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
         """Optimized SIMD-based search for character class patterns.
 
         Args:
@@ -2255,7 +2260,7 @@ struct DFAEngine(Engine):
     def _find_next_matching_char[
         O: ImmOrigin
     ](
-        self, text: StringSlice[O], start: Int, simd_matcher: CharacterClassSIMD
+        self, text: StringSpan[O], start: Int, simd_matcher: CharacterClassSIMD
     ) -> Int:
         """Use SIMD to find the next character that matches the character class.
 
@@ -2440,7 +2445,7 @@ def compile_dfa_pattern[
     elif _is_sequential_character_class_pattern(ast):
         # Handle sequential character class patterns like [+]*\d+[-]*\d+
         var sequence_info = _extract_sequential_pattern_info(ast)
-        dfa.compile_sequential_pattern(sequence_info^)
+        dfa.compile_sequential_pattern(sequence_info)
     elif _is_mixed_sequential_pattern(ast):
         # Handle mixed patterns like [0-9]+\.?[0-9]* (numbers with optional decimal)
         var sequence_info = _extract_mixed_sequential_pattern_info(ast)
@@ -2795,7 +2800,7 @@ def _collect_alternation_branches(
         # cheap and keeps `current` valid across the appends.
         var current = nodes[idx]
         if current.type == GROUP:
-            var branch = String(capacity=current.get_children_len())
+            var branch = String(capacity_bytes=current.get_children_len())
             for i in range(current.get_children_len()):
                 ref child = current.get_child(i)
                 if child.type == ELEMENT and child.get_value():

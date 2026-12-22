@@ -153,22 +153,9 @@ struct NFAEngine(Copyable, Engine):
             return self.literal_prefix
         return self.pattern
 
-    @always_inline
-    def _get_search_literal_bytes(
-        self,
-    ) -> Span[Byte, ImmutAnyOrigin]:
-        """Returns a zero-copy byte view of the literal used for prefiltering.
-        Avoids the String copy that get_pattern() would produce.
-        """
-        if self.has_literal_optimization:
-            return rebind[Span[Byte, ImmutAnyOrigin]](
-                self.literal_prefix.as_bytes()
-            )
-        return rebind[Span[Byte, ImmutAnyOrigin]](self.pattern.as_bytes())
-
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O],) -> MatchList[O]:
+    ](self, text: StringSpan[O],) -> MatchList[O]:
         """Searches a regex in a test string.
 
         Searches the passed regular expression in the passed test string and
@@ -212,7 +199,7 @@ struct NFAEngine(Copyable, Engine):
         if (
             self.starts_with_dotstar
             and self.has_literal_optimization
-            and text.find("\n") == -1
+            and "\n" not in text
         ):
             var last_pos = self._find_last_literal(text, current_pos)
             if last_pos >= 0:
@@ -232,7 +219,7 @@ struct NFAEngine(Copyable, Engine):
             self.ends_with_dotstar
             and self.has_literal_optimization
             and self.is_prefix_literal
-            and text.find("\n") == -1
+            and "\n" not in text
         ):
             var literal_bytes = self.literal_prefix.as_bytes()
             var search = current_pos
@@ -250,7 +237,7 @@ struct NFAEngine(Copyable, Engine):
             while current_pos <= text.byte_length():
                 # Find next occurrence of literal
                 var literal_pos = twoway_search(
-                    self._get_search_literal_bytes(),
+                    self.literal_prefix.as_bytes(),
                     text,
                     current_pos,
                 )
@@ -341,7 +328,7 @@ struct NFAEngine(Copyable, Engine):
 
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Same as match_all, but always returns after the first match.
         Equivalent to re.match in Python.
 
@@ -390,7 +377,7 @@ struct NFAEngine(Copyable, Engine):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Same as match_all, but always returns after the first match.
         It's equivalent to re.search in Python.
 
@@ -415,7 +402,7 @@ struct NFAEngine(Copyable, Engine):
         if (
             self.starts_with_dotstar
             and self.has_literal_optimization
-            and text.find("\n") == -1
+            and "\n" not in text
         ):
             var last_pos = self._find_last_literal(text, start)
             if last_pos >= 0:
@@ -429,7 +416,7 @@ struct NFAEngine(Copyable, Engine):
             self.ends_with_dotstar
             and self.has_literal_optimization
             and self.is_prefix_literal
-            and text.find("\n") == -1
+            and "\n" not in text
         ):
             var literal_bytes = self.literal_prefix.as_bytes()
             var pos = twoway_search(literal_bytes, text, start)
@@ -442,7 +429,7 @@ struct NFAEngine(Copyable, Engine):
             while search_pos <= text.byte_length():
                 # Find next occurrence of literal
                 var literal_pos = twoway_search(
-                    self._get_search_literal_bytes(),
+                    self.literal_prefix.as_bytes(),
                     text,
                     search_pos,
                 )
@@ -499,7 +486,7 @@ struct NFAEngine(Copyable, Engine):
 
     def match_next_with_groups[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Tuple[
+    ](self, text: StringSpan[O], start: Int = 0) -> Tuple[
         Optional[Match[O]], List[Match[O]]
     ]:
         """Like match_next but also returns capture group matches.
@@ -523,7 +510,7 @@ struct NFAEngine(Copyable, Engine):
         if self.has_literal_optimization:
             while search_pos <= text.byte_length():
                 var literal_pos = twoway_search(
-                    self._get_search_literal_bytes(),
+                    self.literal_prefix.as_bytes(),
                     text,
                     search_pos,
                 )
@@ -576,16 +563,14 @@ struct NFAEngine(Copyable, Engine):
     @always_inline
     def _find_last_literal[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int) -> Int:
+    ](self, text: StringSpan[O], start: Int) -> Int:
         """Find the last occurrence of the literal prefix in text from start."""
         # Use rfind for O(n) reverse search instead of repeated forward search
-        var pos = text.rfind(self.literal_prefix)
-        if pos >= start:
-            return pos
-        return -1
+        var pos = text.rfind(self.literal_prefix).or_else(-1)
+        return pos if pos >= start else -1
 
     def _create_range_matcher(
-        self, range_pattern: StringSlice
+        self, range_pattern: StringSpan
     ) -> Optional[CharacterClassSIMD]:
         """Create SIMD matcher for a range pattern.
 
@@ -635,13 +620,13 @@ struct NFAEngine(Copyable, Engine):
                 # Complex patterns not supported by SIMD path
                 return None
         else:
-            # Already expanded - pass directly as StringSlice, no allocation
+            # Already expanded - pass directly as StringSpan, no allocation
             return get_character_class_matcher(range_pattern)
 
     @always_inline
     def _match_contains_literal[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int, end: Int) -> Bool:
+    ](self, text: StringSpan[O], start: Int, end: Int) -> Bool:
         """Verify that a match contains the required literal."""
         if (
             not self.has_literal_optimization
@@ -659,12 +644,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool = False,
         required_start_pos: Int = -1,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Core matching function that processes AST nodes recursively.
 
         Args:
@@ -759,11 +744,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match a literal character element."""
         if str_i >= str.byte_length():
             return (False, str_i)
@@ -787,11 +772,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match wildcard (.) - any character except newline."""
         if str_i >= str.byte_length():
             return (False, str_i)
@@ -811,11 +796,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match whitespace character (\\s)."""
         if str_i >= str.byte_length():
             return (False, str_i)
@@ -843,11 +828,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match digit character (\\d)."""
         if str_i >= str.byte_length():
             # End of string - check if quantifier allows zero matches
@@ -885,11 +870,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match word character (\\w)."""
         if str_i >= str.byte_length():
             # End of string - check if quantifier allows zero matches
@@ -932,11 +917,11 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match character range [abc] or [^abc]."""
         if str_i >= str.byte_length():
             return (False, str_i)
@@ -995,9 +980,7 @@ struct NFAEngine(Copyable, Engine):
             return (False, str_i)
 
     @always_inline
-    def _match_start(
-        self, ast: ASTNode, str_i: Int
-    ) capturing -> Tuple[Bool, Int]:
+    def _match_start(self, ast: ASTNode, str_i: Int) -> Tuple[Bool, Int]:
         """Match start anchor (^)."""
         if str_i == 0:
             return (True, str_i)
@@ -1007,9 +990,7 @@ struct NFAEngine(Copyable, Engine):
     @always_inline
     def _match_end[
         O: ImmOrigin
-    ](self, ast: ASTNode, str: StringSlice[O], str_i: Int) capturing -> Tuple[
-        Bool, Int
-    ]:
+    ](self, ast: ASTNode, str: StringSpan[O], str_i: Int) -> Tuple[Bool, Int]:
         """Match end anchor ($)."""
         if str_i == str.byte_length():
             return (True, str_i)
@@ -1021,12 +1002,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match OR node - try left branch first, then right."""
         if ast.get_children_len() < 2:
             return (False, str_i)
@@ -1059,12 +1040,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match GROUP node - process children sequentially with backtracking.
         """
         var start_pos = str_i
@@ -1107,12 +1088,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match a group that has a quantifier applied to it."""
         var min_matches = ast.min
         var max_matches = ast.max
@@ -1161,12 +1142,12 @@ struct NFAEngine(Copyable, Engine):
         self,
         ast_parent: ASTNode,
         child_index: Int,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match a sequence of AST nodes with backtracking support."""
         var children_len = ast_parent.get_children_len()
         # DEBUG: Uncomment to debug
@@ -1223,7 +1204,7 @@ struct NFAEngine(Copyable, Engine):
             )
 
     @always_inline
-    def _has_quantifier(self, ast: ASTNode) capturing -> Bool:
+    def _has_quantifier(self, ast: ASTNode) -> Bool:
         """Check if node has quantifier (min != 1 or max != 1)."""
         return ast.min != 1 or ast.max != 1
 
@@ -1235,12 +1216,12 @@ struct NFAEngine(Copyable, Engine):
         quantified_node: ASTNode,
         ast_parent: ASTNode,
         remaining_index: Int,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match a quantified node followed by other nodes, with backtracking.
         """
         var min_matches = quantified_node.min
@@ -1315,12 +1296,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         count: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Int:
+    ) -> Int:
         """Try to match exactly 'count' repetitions of the node. Returns characters consumed or -1.
         """
         var pos = str_i
@@ -1353,12 +1334,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         mut matches: List[Match[O]],
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Match RE root node."""
         if not ast.has_children():
             return (True, str_i)
@@ -1377,12 +1358,12 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         char_consumed: Int,
         match_first_mode: Bool,
         required_start_pos: Int,
-    ) capturing -> Tuple[Bool, Int]:
+    ) -> Tuple[Bool, Int]:
         """Apply quantifier logic to a matched element."""
         var min_matches = ast.min
         var max_matches = ast.max
@@ -1448,7 +1429,7 @@ struct NFAEngine(Copyable, Engine):
     ](
         self,
         ast: ASTNode,
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         min_matches: Int,
         max_matches: Int,
@@ -1647,9 +1628,9 @@ struct NFAEngine(Copyable, Engine):
         return (False, str_i)
 
     @always_inline
-    def _match_char_in_range[
-        O: Origin
-    ](self, range_pattern: StringSlice[O], ch_code: Int) -> Bool:
+    def _match_char_in_range(
+        self, range_pattern: StringSpan, ch_code: Int
+    ) -> Bool:
         """Helper function to check if a character matches a range pattern."""
         if range_pattern.startswith("[") and range_pattern.endswith("]"):
             var inner = range_pattern[
@@ -1675,7 +1656,7 @@ struct NFAEngine(Copyable, Engine):
         self,
         matcher: RangeBasedMatcher,
         str_ptr: Pointer[Byte, O],
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         min_matches: Int,
         max_matches: Int,
@@ -1706,7 +1687,7 @@ struct NFAEngine(Copyable, Engine):
         range_end: Int,
         positive_logic: Bool,
         str_ptr: Pointer[Byte, O],
-        str: StringSlice[O],
+        str: StringSpan[O],
         str_i: Int,
         min_matches: Int,
         max_matches: Int,
@@ -1732,7 +1713,7 @@ struct NFAEngine(Copyable, Engine):
 
 def findall[
     O: ImmOrigin
-](pattern: String, text: StringSlice[O]) raises -> MatchList[O]:
+](pattern: String, text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of pattern in text (equivalent to re.findall in Python).
 
     Args:
@@ -1748,7 +1729,7 @@ def findall[
 
 def match_first[
     O: ImmOrigin
-](pattern: String, text: StringSlice[O]) raises -> Optional[Match[O]]:
+](pattern: String, text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Match pattern at beginning of text (equivalent to re.match in Python).
 
     Args:

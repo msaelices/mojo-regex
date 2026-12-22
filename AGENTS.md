@@ -19,7 +19,7 @@ Notes: for testing the implementation, place the files in the playground/ direct
 ```bash
 ./tools/build.sh
 # or
-mojo package src/regex -o mojo-regex.mojopkg
+mojo precompile src/regex -o mojo-regex.mojoc
 ```
 
 ### Testing

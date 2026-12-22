@@ -5,7 +5,6 @@ This module implements the literal optimization strategies described in the burn
 including literal extraction, selection of optimal search strings, and prefiltering hints.
 """
 
-from regex.aliases import EMPTY_SLICE
 from regex.ast import (
     ASTNode,
     RE,

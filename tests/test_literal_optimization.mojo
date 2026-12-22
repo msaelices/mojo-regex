@@ -119,9 +119,7 @@ def test_two_way_searcher() raises:
 
     # Test simple pattern
     var pattern1 = "fox"
-    var pattern1_span = Span[Byte](
-        unsafe_ptr=pattern1.unsafe_ptr(), length=pattern1.byte_length()
-    )
+    var pattern1_span = pattern1.as_bytes()
     var pos1 = twoway_search(pattern1_span, text)
     assert_equal(pos1, 16, "Should find 'fox' at position 16")
 
@@ -131,25 +129,19 @@ def test_two_way_searcher() raises:
 
     # Test pattern not found
     var pattern2 = "cat"
-    var pattern2_span = Span[Byte](
-        unsafe_ptr=pattern2.unsafe_ptr(), length=pattern2.byte_length()
-    )
+    var pattern2_span = pattern2.as_bytes()
     var pos3 = twoway_search(pattern2_span, text)
     assert_equal(pos3, -1, "Should return -1 when pattern not found")
 
     # Test longer pattern
     var pattern3 = "quick brown"
-    var pattern3_span = Span[Byte](
-        unsafe_ptr=pattern3.unsafe_ptr(), length=pattern3.byte_length()
-    )
+    var pattern3_span = pattern3.as_bytes()
     var pos4 = twoway_search(pattern3_span, text)
     assert_equal(pos4, 4, "Should find 'quick brown' at position 4")
 
     # Test pattern at end - use "quick" instead of "quick." to avoid regex metachar
     var pattern4 = "quick"
-    var pattern4_span = Span[Byte](
-        unsafe_ptr=pattern4.unsafe_ptr(), length=pattern4.byte_length()
-    )
+    var pattern4_span = pattern4.as_bytes()
     var pos5 = twoway_search(
         pattern4_span, text, 50
     )  # Search from position 50 to find the second "quick"

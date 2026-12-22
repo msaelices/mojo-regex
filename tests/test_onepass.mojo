@@ -5,7 +5,6 @@ from regex.ast import ASTNode
 from regex.parser import parse
 from regex.pikevm import compile_ast, PikeVMEngine
 from regex.onepass import compile_onepass, OnePassNFA
-from regex.aliases import ImmSlice
 
 
 def _build_onepass(
