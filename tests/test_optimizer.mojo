@@ -240,15 +240,9 @@ def test_space_classification() raises:
     var analyzer = PatternAnalyzer()
 
     # Whitespace patterns should be SIMPLE
-    assert_equal(
-        analyzer.classify(parse("\\s")), PatternComplexity.simple
-    )
-    assert_equal(
-        analyzer.classify(parse("\\s*")), PatternComplexity.simple
-    )
-    assert_equal(
-        analyzer.classify(parse("\\s+")), PatternComplexity.simple
-    )
+    assert_equal(analyzer.classify(parse("\\s")), PatternComplexity.simple)
+    assert_equal(analyzer.classify(parse("\\s*")), PatternComplexity.simple)
+    assert_equal(analyzer.classify(parse("\\s+")), PatternComplexity.simple)
 
 
 def test_complex_quantifiers() raises:

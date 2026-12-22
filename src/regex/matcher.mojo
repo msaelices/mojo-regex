@@ -1164,13 +1164,12 @@ def _get_regex_cache() -> Pointer[RegexCache, MutUntrackedOrigin]:
         abort[prefix="ERROR:"](String(e))
 
 
-# One-slot identity cache for the module-level `sub()` hot path.
-# Keyed on `(unsafe_ptr address, byte length)` of pattern and repl.
-# Same address + same length implies same bytes for `StaticString`
-# literals and other immutable buffers; callers that mutate a buffer
-# in place and then re-pass the same address would break this, but
-# the public API only accepts `StringSpan` which is read-only, so
-# such misuse requires going out of the typed API.
+# One-slot cache for the module-level `sub()` hot path.
+#
+# The pattern hash is keyed on `(address, byte length)` of the pattern. A
+# reused buffer can make it stale, which is harmless: the regex cache compares
+# the pattern bytes on every hit and recompiles on a mismatch. The parsed
+# template has no such second check, so it is keyed on the bytes of `repl`.
 #
 # We cannot cache the `Pointer[CompiledRegex]` returned from the
 # regex Dict across calls: an intervening `compile_regex` on a
@@ -1189,8 +1188,7 @@ struct _LastSubCache(Copyable, Movable):
     var pattern_len: Int
     var pattern_hash: UInt64
 
-    var repl_addr: Int
-    var repl_len: Int
+    var repl: String
     var repl_has_groups: Bool
     var repl_template: List[_ReplSegment]
 
@@ -1203,8 +1201,7 @@ def _init_last_sub_cache() -> _LastSubCache:
         pattern_addr=0,
         pattern_len=0,
         pattern_hash=UInt64(0),
-        repl_addr=0,
-        repl_len=0,
+        repl="",
         repl_has_groups=False,
         repl_template=List[_ReplSegment](),
     )
@@ -1857,15 +1854,11 @@ def sub(
 
     var compiled_ptr = _compile_and_cache_with_key(pattern, pattern_hash)
 
-    var repl_addr = Int(repl.unsafe_ptr())
-    var repl_len = repl.byte_length()
-
-    if cache[].repl_addr != repl_addr or cache[].repl_len != repl_len:
+    if cache[].repl != repl:
         # Cache miss: parse into the cache slot directly so the template
         # is stored without an extra `.copy()`. _sub_impl_with_repl then
         # reads it back through the cache ref.
-        cache[].repl_addr = repl_addr
-        cache[].repl_len = repl_len
+        cache[].repl = String(repl)
         cache[].repl_has_groups = _has_group_refs(repl)
         if cache[].repl_has_groups:
             cache[].repl_template = _parse_repl_template(repl)

@@ -1879,5 +1879,26 @@ def test_tab_escape_matches_a_tab() raises:
     assert_false(Bool(search("\\t", "a\\b")))
 
 
+def test_sub_with_reused_buffers() raises:
+    """The `sub()` cache must notice new bytes at the same address."""
+    var repl = List("<\\1>--".as_bytes())
+    var pattern = List("(a)(b)".as_bytes())
+
+    def run() raises {imm} -> String:
+        return sub(
+            StringSpan(unsafe_from_utf8=pattern),
+            StringSpan(unsafe_from_utf8=repl),
+            "abc",
+        )
+
+    assert_equal(run(), "<a>--c")
+    for i, byte in enumerate("--<\\2>".as_bytes()):
+        repl[i] = byte
+    assert_equal(run(), "--<b>c")
+    for i, byte in enumerate("(b)(c)".as_bytes()):
+        pattern[i] = byte
+    assert_equal(run(), "a--<c>")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
