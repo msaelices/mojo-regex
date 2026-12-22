@@ -1,7 +1,7 @@
 from std.time import perf_counter_ns as now
 from std.sys.info import simd_width_of
 
-alias SIMD_WIDTH = simd_width_of[DType.uint8]()
+comptime SIMD_WIDTH = simd_width_of[DType.uint8]()
 
 
 struct CharacterClassSIMD(Copyable, Movable, TrivialRegisterPassable):
@@ -11,8 +11,8 @@ struct CharacterClassSIMD(Copyable, Movable, TrivialRegisterPassable):
 
     def __init__(out self, var char_class: String):
         self.lookup_table = SIMD[DType.uint8, 256](0)
-        for i in range(len(char_class)):
-            var char_code = ord(char_class[byte=i])
+        for i in range(char_class.byte_length()):
+            var char_code = Int(char_class.as_bytes()[i])
             if char_code >= 0 and char_code < 256:
                 self.lookup_table[char_code] = 1
 
@@ -21,7 +21,7 @@ struct CharacterClassSIMD(Copyable, Movable, TrivialRegisterPassable):
     ) -> SIMD[DType.bool, SIMD_WIDTH]:
         """Check a chunk of characters using SIMD operations."""
         # Load chunk of characters
-        var chunk = text.unsafe_ptr().load[width=SIMD_WIDTH](pos)
+        var chunk = text.unsafe_ptr().unsafe_load[width=SIMD_WIDTH](pos)
 
         # The 256-entry lookup table is too wide for a hardware shuffle
         # (pshufb/vpshufb only support 16/32-byte tables), so gather each
@@ -45,14 +45,14 @@ def test_simd_performance() raises:
     for i in range(100):
         test_data += "abc123def456"
 
-    print("Test data length:", len(test_data))
+    print("Test data length:", test_data.byte_length())
     print("SIMD_WIDTH:", SIMD_WIDTH)
 
     # Test with SIMD operations
     var start = now()
     var count = 0
     var pos = 0
-    while pos + SIMD_WIDTH <= len(test_data):
+    while pos + SIMD_WIDTH <= test_data.byte_length():
         var matches = digit_class._check_chunk_simd(test_data, pos)
         # Count true values in the SIMD vector
         for i in range(SIMD_WIDTH):
@@ -65,7 +65,7 @@ def test_simd_performance() raises:
 
     # Verify correctness - count digits manually
     var manual_count = 0
-    for i in range(len(test_data)):
+    for i in range(test_data.byte_length()):
         var ch = test_data[byte=i]
         if ord(ch) >= ord("0") and ord(ch) <= ord("9"):
             manual_count += 1
