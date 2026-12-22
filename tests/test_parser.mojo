@@ -6,29 +6,21 @@ from std.testing import (
     TestSuite,
 )
 from regex.ast import (
+    NodeKind,
     ASTNode,
-    GROUP,
-    ELEMENT,
-    RE,
-    START,
-    END,
-    RANGE,
-    SPACE,
-    WILDCARD,
-    OR,
 )
 from regex.parser import parse
 
 
 def test_simple_regex() raises:
     var ast = parse("a")
-    assert_equal(ast.type, RE)
+    assert_equal(ast.type, NodeKind.root)
     assert_equal(ast.get_children_len(), 1)
     ref child = ast.get_child(0)
-    assert_equal(child.type, GROUP)
+    assert_equal(child.type, NodeKind.group)
     assert_equal(child.get_children_len(), 1)
     ref element = child.get_child(0)
-    assert_equal(element.type, ELEMENT)
+    assert_equal(element.type, NodeKind.element)
     assert_equal(element.get_value().value(), "a")
 
 
@@ -38,14 +30,14 @@ def test_grouping() raises:
     # Top level group
     ref top_group = ast.get_child(0)
     assert_equal(top_group.get_children_len(), 3)
-    assert_equal(top_group.get_child(0).type, ELEMENT)
-    assert_equal(top_group.get_child(1).type, GROUP)
-    assert_equal(top_group.get_child(2).type, ELEMENT)
+    assert_equal(top_group.get_child(0).type, NodeKind.element)
+    assert_equal(top_group.get_child(1).type, NodeKind.group)
+    assert_equal(top_group.get_child(2).type, NodeKind.element)
 
     # Nested group
     ref nested_group = top_group.get_child(1)
     assert_equal(nested_group.get_children_len(), 1)
-    assert_equal(nested_group.get_child(0).type, ELEMENT)
+    assert_equal(nested_group.get_child(0).type, NodeKind.element)
     # Group content parsing should contain "b"
     assert_equal(nested_group.get_child(0).get_value().value(), "b")
 
@@ -54,7 +46,7 @@ def test_quantifiers() raises:
     var ast = parse("a*")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, ELEMENT)
+    assert_equal(element.type, NodeKind.element)
     assert_equal(element.min, 0)
     assert_equal(element.max, -1)  # -1 represents infinity
 
@@ -63,30 +55,30 @@ def test_match_start_end() raises:
     var ast = parse("^a$")
     ref top_group = ast.get_child(0)
     assert_equal(top_group.get_children_len(), 3)
-    assert_equal(top_group.get_child(0).type, START)
-    assert_equal(top_group.get_child(1).type, ELEMENT)
-    assert_equal(top_group.get_child(2).type, END)
+    assert_equal(top_group.get_child(0).type, NodeKind.start)
+    assert_equal(top_group.get_child(1).type, NodeKind.element)
+    assert_equal(top_group.get_child(2).type, NodeKind.end)
 
 
 def test_wildcard() raises:
     var ast = parse(".")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, WILDCARD)
+    assert_equal(element.type, NodeKind.wildcard)
 
 
 def test_space_element() raises:
     var ast = parse("\\s")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, SPACE)
+    assert_equal(element.type, NodeKind.space)
 
 
 def test_range_positive() raises:
     var ast = parse("[abc]")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, RANGE)
+    assert_equal(element.type, NodeKind.range)
     assert_equal(element.min, 1)  # Positive logic
     assert_true(element.positive_logic)  # Check positive logic flag
     assert_true(element.is_match("a"))
@@ -97,7 +89,7 @@ def test_range_negative() raises:
     var ast = parse("[^abc]")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, RANGE)
+    assert_equal(element.type, NodeKind.range)
     assert_equal(
         element.min, 1
     )  # Both positive and negative logic should match 1 character
@@ -110,12 +102,12 @@ def test_empty_alternation_branches() raises:
     """Empty branches take two nodes each without adding pattern text."""
     for pattern in ["|", "||", "a||b", "(|)", "(||)|"]:
         ref top = parse(pattern).get_child(0)
-        assert_true(top.type == OR or top.type == GROUP)
+        assert_true(top.type == .alternation or top.type == .group)
 
 
 def test_empty_pattern() raises:
     var ast = parse("")
-    assert_equal(ast.get_child(0).type, GROUP)
+    assert_equal(ast.get_child(0).type, NodeKind.group)
     assert_false(ast.get_child(0).has_children())
 
 
@@ -137,7 +129,7 @@ def test_tab_escape_is_a_tab() raises:
 def test_or_operation() raises:
     var ast = parse("a|b")
     ref top_node = ast.get_child(0)
-    assert_equal(top_node.type, OR)
+    assert_equal(top_node.type, NodeKind.alternation)
     assert_equal(top_node.get_children_len(), 2)
 
 
@@ -167,7 +159,7 @@ def test_parse_curly_2() raises:
     var ast = parse("a{,2}")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, ELEMENT)
+    assert_equal(element.type, NodeKind.element)
     assert_equal(element.min, 0)
     assert_equal(element.max, 2)
 
@@ -176,7 +168,7 @@ def test_parse_curly_3() raises:
     var ast = parse("a{2,}")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, ELEMENT)
+    assert_equal(element.type, NodeKind.element)
     assert_equal(element.min, 2)
     assert_equal(element.max, -1)  # -1 represents infinity
 
@@ -185,7 +177,7 @@ def test_parse_curly_4() raises:
     var ast = parse("a{,}")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, ELEMENT)
+    assert_equal(element.type, NodeKind.element)
     assert_equal(element.min, 0)
     assert_equal(element.max, -1)  # -1 represents infinity
 
@@ -204,13 +196,13 @@ def test_complex_regex() raises:
     assert_equal(top_group.get_children_len(), 7)
 
     # Verify structure: START, RANGE, ELEMENT, RANGE, ELEMENT, RANGE, END
-    assert_equal(top_group.get_child(0).type, START)
-    assert_equal(top_group.get_child(1).type, RANGE)
-    assert_equal(top_group.get_child(2).type, ELEMENT)
-    assert_equal(top_group.get_child(3).type, RANGE)
-    assert_equal(top_group.get_child(4).type, ELEMENT)
-    assert_equal(top_group.get_child(5).type, RANGE)
-    assert_equal(top_group.get_child(6).type, END)
+    assert_equal(top_group.get_child(0).type, NodeKind.start)
+    assert_equal(top_group.get_child(1).type, NodeKind.range)
+    assert_equal(top_group.get_child(2).type, NodeKind.element)
+    assert_equal(top_group.get_child(3).type, NodeKind.range)
+    assert_equal(top_group.get_child(4).type, NodeKind.element)
+    assert_equal(top_group.get_child(5).type, NodeKind.range)
+    assert_equal(top_group.get_child(6).type, NodeKind.end)
 
     # Verify quantifiers on ranges
     assert_equal(top_group.get_child(1).min, 1)  # [a-zA-Z]{1,20}
@@ -223,7 +215,7 @@ def test_range_1() raises:
     var ast = parse("[^a-z]")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, RANGE)
+    assert_equal(element.type, NodeKind.range)
     assert_equal(
         element.min, 1
     )  # Both positive and negative logic should match 1 character
@@ -234,7 +226,7 @@ def test_range_2() raises:
     var ast = parse("[^a-z-\\s-]")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, RANGE)
+    assert_equal(element.type, NodeKind.range)
     assert_false(element.is_match("a"))
     assert_false(element.is_match("-"))
     # Note: Space matching would need to be tested differently due to escaping
@@ -244,7 +236,7 @@ def test_range_3() raises:
     var ast = parse("[a-z-\\s-]")
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
-    assert_equal(element.type, RANGE)
+    assert_equal(element.type, NodeKind.range)
     assert_true(element.is_match("a"))
     assert_true(element.is_match("-"))
     # Note: Space matching would need to be tested differently due to escaping

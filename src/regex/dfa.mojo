@@ -7,16 +7,8 @@ compiled to DFA, as opposed to the exponential worst-case of NFA backtracking.
 
 from regex.aliases import ALL_EXCEPT_NEWLINE, WORD_CHARS
 from regex.ast import (
+    NodeKind,
     ASTNode,
-    DIGIT,
-    ELEMENT,
-    GROUP,
-    OR,
-    RANGE,
-    RE,
-    SPACE,
-    WILDCARD,
-    WORD,
 )
 from regex.engine import Engine
 from regex.matching import Match, MatchList
@@ -70,7 +62,7 @@ comptime ALPHANUMERIC = LOWERCASE_LETTERS + UPPERCASE_LETTERS + DIGITS
 
 def _expand_character_range[
     O: ImmOrigin
-](node_type: Int, range_str: StringSpan[O],) -> String:
+](node_type: NodeKind, range_str: StringSpan[O],) -> String:
     """Expand a character range like '[a-z]' to 'abcdefghijklmnopqrstuvwxyz'.
 
     Args:
@@ -81,12 +73,15 @@ def _expand_character_range[
         Expanded character set string.
     """
     # Fast path using AST node type (much faster than string comparisons)
-    if node_type == DIGIT:
-        return DIGITS
-    elif node_type == WORD:
-        return WORD_CHARS
-    elif node_type == SPACE:
-        return " \t\n\r\f"  # Space characters
+    match node_type:
+        case .digit:
+            return DIGITS
+        case .word:
+            return WORD_CHARS
+        case .space:
+            return " \t\n\r\f"  # Space characters
+        case _:
+            pass
 
     # If it's already expanded (doesn't contain '-' in brackets), return as is
     if not range_str.startswith("[") or not range_str.endswith("]"):
@@ -883,7 +878,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the alternation pattern.
         """
-        from regex.ast import RE, OR, GROUP, ELEMENT
 
         # Clear existing states
         self.states.clear()
@@ -935,7 +929,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the quantified group pattern.
         """
-        from regex.ast import RE, GROUP, ELEMENT
 
         # Clear existing states
         self.states.clear()
@@ -1079,7 +1072,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the simple quantifier pattern.
         """
-        from regex.ast import RE, GROUP, ELEMENT
 
         # Clear existing states
         self.states.clear()
@@ -1271,7 +1263,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the wildcard quantifier pattern.
         """
-        from regex.ast import RE, GROUP, WILDCARD
 
         # Clear existing states
         self.states.clear()
@@ -1362,7 +1353,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the common prefix alternation pattern.
         """
-        from regex.ast import RE, GROUP, OR
 
         # Clear existing states
         self.states.clear()
@@ -1389,9 +1379,8 @@ struct DFAEngine(Engine):
         self, node: ASTNode, mut branches: List[String]
     ):
         """Extract all string branches from nested OR structure."""
-        from regex.ast import OR, GROUP, ELEMENT
 
-        if node.type == OR:
+        if node.type == .alternation:
             # Get left and right children
             ref left_child = node.get_child(0)
             ref right_child = node.get_child(1)
@@ -1399,12 +1388,12 @@ struct DFAEngine(Engine):
             # Recursively process both sides
             self._extract_all_prefix_branches(left_child, branches)
             self._extract_all_prefix_branches(right_child, branches)
-        elif node.type == GROUP:
+        elif node.type == .group:
             # Extract string from GROUP of ELEMENTs
             var branch_text = String("")
             for i in range(node.get_children_len()):
                 ref element = node.get_child(i)
-                if element.type == ELEMENT:
+                if element.type == .element:
                     ref char_value = element.get_value().value()
                     branch_text += String(char_value)
             branches.append(branch_text)
@@ -1504,7 +1493,6 @@ struct DFAEngine(Engine):
         Args:
             ast: AST node representing the quantified alternation group pattern.
         """
-        from regex.ast import RE, GROUP, OR
 
         # Clear existing states
         self.states.clear()
@@ -1548,7 +1536,7 @@ struct DFAEngine(Engine):
     ):
         """Extract all string branches from alternation for quantified groups.
         """
-        if node.type == OR:
+        if node.type == .alternation:
             # Get left and right children
             ref left_child = node.get_child(0)
             ref right_child = node.get_child(1)
@@ -1560,12 +1548,12 @@ struct DFAEngine(Engine):
             self._extract_all_alternation_branches_for_quantified(
                 right_child, branches
             )
-        elif node.type == GROUP:
+        elif node.type == .group:
             # Extract string from GROUP of ELEMENTs
             var branch_text = String("")
             for i in range(node.get_children_len()):
                 ref element = node.get_child(i)
-                if element.type == ELEMENT:
+                if element.type == .element:
                     ref char_value = element.get_value().value()
                     branch_text += String(char_value)
             branches.append(branch_text)
@@ -2093,8 +2081,7 @@ struct DFAEngine(Engine):
                     break
                 pos = next_pos
                 var match_result = self._try_match_at_position(text, pos)
-                if match_result:
-                    ref match_obj = match_result.value()
+                if case .some(match_obj) = match_result:
                     matches.append(match_obj)
                     if match_obj.end_idx == match_obj.start_idx:
                         pos += 1
@@ -2107,8 +2094,7 @@ struct DFAEngine(Engine):
         # General path: try every position
         while pos <= text_len:
             var match_result = self._try_match_at_position(text, pos)
-            if match_result:
-                ref match_obj = match_result.value()
+            if case .some(match_obj) = match_result:
                 matches.append(match_obj)
                 if match_obj.end_idx == match_obj.start_idx:
                     pos += 1
@@ -2497,23 +2483,24 @@ def _is_simple_character_class_pattern(
     Returns:
         True if pattern is a simple character class pattern.
     """
-    from regex.ast import RE, DIGIT, WORD, RANGE, GROUP
 
     # First check if it's a multi-character sequence - if so, not simple
     if _is_multi_character_class_sequence(ast):
         return False
 
-    if ast.type == RE and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
-        if child.type == DIGIT or child.type == WORD or child.type == RANGE:
+        if child.type == .digit or child.type == .word or child.type == .range:
             return True
-        elif child.type == GROUP and child.get_children_len() == 1:
+        elif child.type == .group and child.get_children_len() == 1:
             # Check if group contains single digit or range element
             ref inner = child.get_child(0)
             return (
-                inner.type == DIGIT or inner.type == WORD or inner.type == RANGE
+                inner.type == .digit
+                or inner.type == .word
+                or inner.type == .range
             )
-    elif ast.type == DIGIT or ast.type == WORD or ast.type == RANGE:
+    elif ast.type == .digit or ast.type == .word or ast.type == .range:
         return True
 
     return False
@@ -2530,7 +2517,6 @@ def _extract_character_class_info(
     Returns:
         Tuple of (char_class_string, min_matches, max_matches, has_start_anchor, has_end_anchor, positive_logic).
     """
-    from regex.ast import RE, DIGIT, WORD, RANGE, GROUP
 
     var char_class: Optional[String] = None
     var min_matches = 1
@@ -2540,11 +2526,11 @@ def _extract_character_class_info(
     var positive_logic = True
 
     # Find the character class node (DIGIT, WORD, or RANGE)
-    if ast.type == RE and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
         # Check for anchors at root level
         has_start, has_end = pattern_has_anchors(ast)
-        var is_wrapper = child.type == GROUP and child.get_children_len() == 1
+        var is_wrapper = child.type == .group and child.get_children_len() == 1
         var info = _extract_character_class_info(
             child.get_child(0)
         ) if is_wrapper else _extract_character_class_info(child)
@@ -2552,26 +2538,29 @@ def _extract_character_class_info(
     ref class_node = ast
 
     # Extract quantifier information and character class
-    if class_node.type == DIGIT:
-        min_matches = class_node.min
-        max_matches = class_node.max
-        positive_logic = class_node.positive_logic
-        # Generate digit character class string "0123456789"
-        char_class = DIGITS
-    elif class_node.type == WORD:
-        min_matches = class_node.min
-        max_matches = class_node.max
-        positive_logic = class_node.positive_logic
-        # Generate word character class string
-        char_class = WORD_CHARS
-    elif class_node.type == RANGE:
-        min_matches = class_node.min
-        max_matches = class_node.max
-        positive_logic = class_node.positive_logic
-        # Use the range value directly - expansion will be done when used
-        var val = class_node.get_value()
-        if val:
-            char_class = String(val.value())
+    match class_node.type:
+        case .digit:
+            min_matches = class_node.min
+            max_matches = class_node.max
+            positive_logic = class_node.positive_logic
+            # Generate digit character class string "0123456789"
+            char_class = DIGITS
+        case .word:
+            min_matches = class_node.min
+            max_matches = class_node.max
+            positive_logic = class_node.positive_logic
+            # Generate word character class string
+            char_class = WORD_CHARS
+        case .range:
+            min_matches = class_node.min
+            max_matches = class_node.max
+            positive_logic = class_node.positive_logic
+            # Use the range value directly - expansion will be done when used
+            var val = class_node.get_value()
+            if val:
+                char_class = String(val.value())
+        case _:
+            pass
 
     return (
         char_class^,
@@ -2592,22 +2581,22 @@ def _is_pure_anchor_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern contains only anchor nodes.
     """
-    from regex.ast import RE, START, END, GROUP
 
-    if ast.type == START or ast.type == END:
-        return True
-    elif ast.type == RE:
-        if not ast.has_children():
-            return False
-        return _is_pure_anchor_pattern(ast.get_child(0))
-    elif ast.type == GROUP:
-        # Check if group contains only anchors
-        for i in range(ast.get_children_len()):
-            if not _is_pure_anchor_pattern(ast.get_child(i)):
+    match ast.type:
+        case .start | .end:
+            return True
+        case .root:
+            if not ast.has_children():
                 return False
-        return True
-    else:
-        return False
+            return _is_pure_anchor_pattern(ast.get_child(0))
+        case .group:
+            # Check if group contains only anchors
+            for i in range(ast.get_children_len()):
+                if not _is_pure_anchor_pattern(ast.get_child(i)):
+                    return False
+            return True
+        case _:
+            return False
 
 
 def _is_sequential_character_class_pattern(
@@ -2621,22 +2610,21 @@ def _is_sequential_character_class_pattern(
     Returns:
         True if pattern is a sequence like [+]*\\d+[-]*\\d+.
     """
-    from regex.ast import RE, DIGIT, WORD, RANGE, GROUP
 
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref child = ast.get_child(0)
-    if child.type != GROUP:
+    if child.type != .group:
         return False
 
     # Check if all children are character classes (RANGE, DIGIT, or WORD)
     for i in range(child.get_children_len()):
         ref element = child.get_child(i)
         if (
-            element.type != RANGE
-            and element.type != DIGIT
-            and element.type != WORD
+            element.type != .range
+            and element.type != .digit
+            and element.type != .word
         ):
             return False
 
@@ -2655,31 +2643,31 @@ def _extract_sequential_pattern_info(
     Returns:
         SequentialPatternInfo with details about each element.
     """
-    from regex.ast import RE, DIGIT, WORD, RANGE, GROUP
 
     var info = SequentialPatternInfo()
 
     # Check for anchors at root level
     info.has_start_anchor, info.has_end_anchor = pattern_has_anchors(ast)
 
-    if ast.type == RE and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
-        if child.type == GROUP:
+        if child.type == .group:
             # Extract each character class element
             for i in range(child.get_children_len()):
                 ref element = child.get_child(i)
                 var char_class: String
 
-                if element.type == DIGIT:
-                    char_class = DIGITS
-                elif element.type == WORD:
-                    char_class = WORD_CHARS
-                elif element.type == RANGE:
-                    char_class = _expand_character_range(
-                        element.type, element.get_value().value()
-                    )
-                else:
-                    continue  # Skip unknown elements
+                match element.type:
+                    case .digit:
+                        char_class = DIGITS
+                    case .word:
+                        char_class = WORD_CHARS
+                    case .range:
+                        char_class = _expand_character_range(
+                            element.type, element.get_value().value()
+                        )
+                    case _:
+                        continue  # Skip unknown elements
 
                 var pattern_element = SequentialPatternElement(
                     char_class, element.min, element.max, element.positive_logic
@@ -2697,19 +2685,16 @@ def _is_char_class_group(node: ASTNode) -> Bool:
     return sub-group captures. When captures() is implemented, these patterns
     should route to NFA instead.
     """
-    from regex.ast import GROUP
 
-    if node.type != GROUP:
+    if node.type != .group:
         return False
-
-    from regex.ast import ELEMENT
 
     var has_char_class = False
     for i in range(node.get_children_len()):
         ref child = node.get_child(i)
         if not _element_to_char_class(child):
             return False  # Nested groups or other unrecognized types
-        if child.type != ELEMENT:
+        if child.type != .element:
             has_char_class = True
     return has_char_class
 
@@ -2720,13 +2705,12 @@ def _is_literal_alternation_group(node: ASTNode) -> Bool:
     Examples: (?:00|33|44|55|66|77|88), (?:hello|world|test)
     Branches can have different lengths.
     """
-    from regex.ast import GROUP, OR, ELEMENT
 
-    if node.type != GROUP or node.get_children_len() != 1:
+    if node.type != .group or node.get_children_len() != 1:
         return False
 
     ref child = node.get_child(0)
-    if child.type != OR:
+    if child.type != .alternation:
         return False
 
     return _is_literal_branch_tree(child)
@@ -2734,18 +2718,17 @@ def _is_literal_alternation_group(node: ASTNode) -> Bool:
 
 def _is_literal_branch_tree(node: ASTNode) -> Bool:
     """Check that every branch of a binary OR tree is a literal GROUP."""
-    from regex.ast import GROUP, OR, ELEMENT
 
-    if node.type == OR:
+    if node.type == .alternation:
         return (
             node.get_children_len() == 2
             and _is_literal_branch_tree(node.get_child(0))
             and _is_literal_branch_tree(node.get_child(1))
         )
-    if node.type != GROUP:
+    if node.type != .group:
         return False
     for ref child in node.children:
-        if child.type != ELEMENT:
+        if child.type != .element:
             return False
     return True
 
@@ -2754,7 +2737,6 @@ def _collect_alternation_branches(
     node: ASTNode,
 ) -> List[String]:
     """Collect all literal branch strings from a literal alternation GROUP."""
-    from regex.ast import GROUP, OR, ELEMENT
 
     var branches = List[String](capacity=16)
     if node.has_children():
@@ -2764,15 +2746,14 @@ def _collect_alternation_branches(
 
 def _append_branch_texts(node: ASTNode, mut branches: List[String]):
     """Append the text of every GROUP branch of an OR tree, left to right."""
-    from regex.ast import GROUP, OR, ELEMENT
 
-    if node.type == OR:
+    if node.type == .alternation:
         for ref child in node.children:
             _append_branch_texts(child, branches)
-    elif node.type == GROUP:
+    elif node.type == .group:
         var branch = String(capacity_bytes=node.get_children_len())
         for ref child in node.children:
-            if child.type == ELEMENT:
+            if child.type == .element:
                 branch += child.value
         branches.append(branch^)
 
@@ -2790,22 +2771,12 @@ def _is_multi_character_class_sequence(
     Returns:
         True if pattern is a multi-character class sequence.
     """
-    from regex.ast import (
-        RE,
-        DIGIT,
-        WORD,
-        RANGE,
-        GROUP,
-        SPACE,
-        WILDCARD,
-        ELEMENT,
-    )
 
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref child = ast.get_child(0)
-    if child.type != GROUP:
+    if child.type != .group:
         return False
 
     # Check if all children are character classes with quantifiers
@@ -2819,22 +2790,22 @@ def _is_multi_character_class_sequence(
     for i in range(child.get_children_len()):
         ref element = child.get_child(i)
         if (
-            element.type == RANGE
-            or element.type == DIGIT
-            or element.type == WORD
-            or element.type == SPACE
+            element.type == .range
+            or element.type == .digit
+            or element.type == .word
+            or element.type == .space
         ):
             char_class_count += 1
-        elif element.type == WILDCARD:
+        elif element.type == .wildcard:
             # Wildcard can be considered a character class
             char_class_count += 1
-        elif element.type == ELEMENT and element.min == 1 and element.max == 1:
+        elif element.type == .element and element.min == 1 and element.max == 1:
             # Single literal characters are OK (like @ and . in email patterns)
             literal_count += 1
-        elif element.type == GROUP and _is_literal_alternation_group(element):
+        elif element.type == .group and _is_literal_alternation_group(element):
             # Non-capturing group with literal alternation like (?:00|33|44)
             literal_count += 1
-        elif element.type == GROUP and _is_char_class_group(element):
+        elif element.type == .group and _is_char_class_group(element):
             # Capturing group containing only char classes, e.g., ([A-Z]{3}[0-9]{4})
             # Safe to flatten into DFA since we don't track sub-group captures yet
             char_class_count += 1
@@ -2853,23 +2824,25 @@ def _element_to_char_class(element: ASTNode) -> String:
 
     Returns empty string if the element type is not recognized.
     """
-    from regex.ast import DIGIT, WORD, RANGE, SPACE, WILDCARD, ELEMENT
 
-    if element.type == DIGIT:
-        return "0123456789"
-    elif element.type == WORD:
-        return WORD_CHARS
-    elif element.type == RANGE:
-        return _expand_character_range(
-            element.type, element.get_value().value()
-        )
-    elif element.type == SPACE:
-        return " \t\n\r\f"
-    elif element.type == WILDCARD:
-        return ALL_EXCEPT_NEWLINE
-    elif element.type == ELEMENT:
-        if element.get_value():
-            return String(element.get_value().value())
+    match element.type:
+        case .digit:
+            return "0123456789"
+        case .word:
+            return WORD_CHARS
+        case .range:
+            return _expand_character_range(
+                element.type, element.get_value().value()
+            )
+        case .space:
+            return " \t\n\r\f"
+        case .wildcard:
+            return ALL_EXCEPT_NEWLINE
+        case .element:
+            if element.get_value():
+                return String(element.get_value().value())
+        case _:
+            pass
     return ""
 
 
@@ -2889,14 +2862,14 @@ def _extract_multi_class_sequence_info(
     # Check for anchors at root level
     info.has_start_anchor, info.has_end_anchor = pattern_has_anchors(ast)
 
-    if ast.type == RE and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
-        if child.type == GROUP:
+        if child.type == .group:
             # Extract each element into the sequence
             for i in range(child.get_children_len()):
                 ref element = child.get_child(i)
 
-                if element.type == GROUP and _is_literal_alternation_group(
+                if element.type == .group and _is_literal_alternation_group(
                     element
                 ):
                     var branches = _collect_alternation_branches(element)
@@ -2905,7 +2878,7 @@ def _extract_multi_class_sequence_info(
                     )
                     pattern_element.alternation_branches = branches^
                     info.elements.append(pattern_element^)
-                elif element.type == GROUP and _is_char_class_group(element):
+                elif element.type == .group and _is_char_class_group(element):
                     # Flatten capturing group children into the sequence.
                     # Safe because current API doesn't return sub-group captures.
                     for j in range(element.get_children_len()):
@@ -2946,13 +2919,12 @@ def _is_mixed_sequential_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a mixed sequential pattern.
     """
-    from regex.ast import RE, DIGIT, WORD, RANGE, GROUP, ELEMENT
 
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref child = ast.get_child(0)
-    if child.type != GROUP:
+    if child.type != .group:
         return False
 
     # Must have at least 3 elements (char class, optional literal, char class)
@@ -2966,12 +2938,12 @@ def _is_mixed_sequential_pattern(ast: ASTNode) -> Bool:
         ref element = child.get_child(i)
 
         if (
-            element.type == RANGE
-            or element.type == DIGIT
-            or element.type == WORD
+            element.type == .range
+            or element.type == .digit
+            or element.type == .word
         ):
             has_char_class = True
-        elif element.type == ELEMENT:
+        elif element.type == .element:
             # Check if it's an optional literal (min=0, max=1)
             if element.min == 0 and element.max == 1:
                 has_optional_literal = True
@@ -3005,10 +2977,9 @@ def _is_alternation_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a simple alternation pattern.
     """
-    from regex.ast import RE, OR, GROUP, ELEMENT
 
     # Direct alternation: a|b
-    if ast.type == OR:
+    if ast.type == .alternation:
         return _is_simple_alternation_branches(ast)
 
     # Only allow simple patterns: RE -> GROUP -> OR or RE -> OR
@@ -3025,9 +2996,8 @@ def _is_simple_alternation_branches(ast: ASTNode) -> Bool:
     Returns:
         True if all branches are simple literal elements.
     """
-    from regex.ast import OR, ELEMENT, GROUP
 
-    if ast.type != OR:
+    if ast.type != .alternation:
         return False
 
     # Check that all branches are simple
@@ -3035,23 +3005,24 @@ def _is_simple_alternation_branches(ast: ASTNode) -> Bool:
         ref branch = ast.get_child(i)
 
         # Each branch should be a group containing literal elements, single element, or nested OR
-        if branch.type == GROUP:
-            # Check that the group contains only literal elements,
-            # or is a nested alternation group like (?:a|b)
-            if not _group_contains_only_literals(branch):
-                # Unwrap nested GROUP -> OR for patterns like (?:(?:a|b)|(?:c|d))
-                if not _is_wrapped_simple_alternation(branch):
+        match branch.type:
+            case .group:
+                # Check that the group contains only literal elements,
+                # or is a nested alternation group like (?:a|b)
+                if not _group_contains_only_literals(branch):
+                    # Unwrap nested GROUP -> OR for patterns like (?:(?:a|b)|(?:c|d))
+                    if not _is_wrapped_simple_alternation(branch):
+                        return False
+            case .element:
+                # Single literal element - good
+                continue
+            case .alternation:
+                # Nested OR node - recursively check its branches
+                if not _is_simple_alternation_branches(branch):
                     return False
-        elif branch.type == ELEMENT:
-            # Single literal element - good
-            continue
-        elif branch.type == OR:
-            # Nested OR node - recursively check its branches
-            if not _is_simple_alternation_branches(branch):
+            case _:
+                # Complex branch - not supported yet
                 return False
-        else:
-            # Complex branch - not supported yet
-            return False
 
     return True
 
@@ -3065,15 +3036,14 @@ def _group_contains_only_literals(group: ASTNode) -> Bool:
     Returns:
         True if the group contains only ELEMENT nodes.
     """
-    from regex.ast import ELEMENT, GROUP
 
-    if group.type != GROUP:
+    if group.type != .group:
         return False
 
     # All children should be ELEMENT nodes
     for i in range(group.get_children_len()):
         ref child = group.get_child(i)
-        if child.type != ELEMENT:
+        if child.type != .element:
             return False
 
     return True
@@ -3081,11 +3051,10 @@ def _group_contains_only_literals(group: ASTNode) -> Bool:
 
 def _is_wrapped_simple_alternation(node: ASTNode) -> Bool:
     """Check for a simple alternation inside any number of nested GROUPs."""
-    from regex.ast import OR, GROUP
 
-    if node.type == GROUP and node.get_children_len() == 1:
+    if node.type == .group and node.get_children_len() == 1:
         return _is_wrapped_simple_alternation(node.get_child(0))
-    return node.type == OR and _is_simple_alternation_branches(node)
+    return node.type == .alternation and _is_simple_alternation_branches(node)
 
 
 def _find_and_check_or_node(ast: ASTNode) -> Bool:
@@ -3097,9 +3066,8 @@ def _find_and_check_or_node(ast: ASTNode) -> Bool:
     Returns:
         True if an OR node with simple branches is found.
     """
-    from regex.ast import OR, GROUP, RE
 
-    if ast.type == OR:
+    if ast.type == .alternation:
         return _is_simple_alternation_branches(ast)
 
     # Recursively search children
@@ -3113,9 +3081,8 @@ def _find_and_check_or_node(ast: ASTNode) -> Bool:
 
 def _find_alternation_branches(ast: ASTNode) -> Optional[List[String]]:
     """Collect the branch texts of the first OR node in the AST, if any."""
-    from regex.ast import OR
 
-    if ast.type == OR:
+    if ast.type == .alternation:
         return _collect_all_alternation_branches(ast)
     for ref child in ast.children:
         var found = _find_alternation_branches(child)
@@ -3133,16 +3100,15 @@ def _extract_branch_text(branch: ASTNode) -> String:
     Returns:
         Literal string for this branch.
     """
-    from regex.ast import ELEMENT, GROUP
 
-    if branch.type == ELEMENT and branch.get_value():
+    if branch.type == .element and branch.get_value():
         return String(branch.get_value().value())
-    elif branch.type == GROUP:
+    elif branch.type == .group:
         # Concatenate all literal elements in the group
         var result = String("")
         for i in range(branch.get_children_len()):
             ref child = branch.get_child(i)
-            if child.type == ELEMENT and child.get_value():
+            if child.type == .element and child.get_value():
                 result += child.get_value().value()
         return result
 
@@ -3158,14 +3124,13 @@ def _is_quantified_group(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a simple quantified group pattern.
     """
-    from regex.ast import RE, GROUP
 
     # Pattern should be RE -> GROUP -> GROUP (with quantifier)
-    if ast.type == RE and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         ref child = ast.get_child(0)
-        if child.type == GROUP and child.get_children_len() == 1:
+        if child.type == .group and child.get_children_len() == 1:
             ref grandchild = child.get_child(0)
-            if grandchild.type == GROUP:
+            if grandchild.type == .group:
                 # Check if grandchild has quantifier information
                 if grandchild.min != 1 or grandchild.max != 1:
                     # Has quantifier - check if group content is simple
@@ -3183,15 +3148,14 @@ def _group_content_is_simple(group: ASTNode) -> Bool:
     Returns:
         True if the group contains only simple literal elements.
     """
-    from regex.ast import ELEMENT, GROUP
 
-    if group.type != GROUP:
+    if group.type != .group:
         return False
 
     # Group should contain only ELEMENT nodes (literals)
     for i in range(group.get_children_len()):
         ref child = group.get_child(i)
-        if child.type != ELEMENT:
+        if child.type != .element:
             return False
 
     return True
@@ -3206,12 +3170,11 @@ def _extract_group_text(group: ASTNode) -> String:
     Returns:
         Concatenated text from all ELEMENT nodes in the group.
     """
-    from regex.ast import ELEMENT
 
     var result = String()
     for i in range(group.get_children_len()):
         ref child = group.get_child(i)
-        if child.type == ELEMENT:
+        if child.type == .element:
             result += child.get_value().value()
 
     return result
@@ -3228,7 +3191,6 @@ def _collect_all_alternation_branches(
     Returns:
         List of all branch texts flattened from the nested structure.
     """
-    from regex.ast import OR, ELEMENT, GROUP
 
     var branches = List[String]()
     for ref branch in or_node.children:
@@ -3245,12 +3207,11 @@ def _append_wrapped_branches(node: ASTNode, mut branches: List[String]) -> Bool:
     Returns:
         False, leaving `branches` untouched, if `node` wraps no OR.
     """
-    from regex.ast import OR, GROUP
 
-    if node.type == OR:
+    if node.type == .alternation:
         branches.extend(_collect_all_alternation_branches(node))
         return True
-    if node.type == GROUP and node.get_children_len() == 1:
+    if node.type == .group and node.get_children_len() == 1:
         return _append_wrapped_branches(node.get_child(0), branches)
     return False
 
@@ -3270,15 +3231,14 @@ def _is_pure_alternation_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a pure simple alternation.
     """
-    from regex.ast import RE, OR, GROUP
 
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref child = ast.get_child(0)
 
     # Case 1: RE -> OR (direct alternation)
-    if child.type == OR:
+    if child.type == .alternation:
         return _is_simple_alternation_branches(child)
 
     # Case 2: RE -> GROUP(s) -> OR (grouped alternation, unwrap nested GROUPs)
@@ -3294,14 +3254,13 @@ def _is_simple_quantifier_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a simple quantifier pattern.
     """
-    from regex.ast import RE, GROUP, ELEMENT
 
     # Pattern should be RE -> GROUP -> ELEMENTs where at least one has quantifier
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref group = ast.get_child(0)
-    if group.type != GROUP:
+    if group.type != .group:
         return False
 
     # Must have at least one ELEMENT
@@ -3312,7 +3271,7 @@ def _is_simple_quantifier_pattern(ast: ASTNode) -> Bool:
     var has_quantifier = False
     for i in range(group.get_children_len()):
         ref child = group.get_child(i)
-        if child.type != ELEMENT:
+        if child.type != .element:
             return False
 
         # Check for quantifiers: *, +, ?
@@ -3335,18 +3294,17 @@ def _is_wildcard_quantifier_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a wildcard quantifier pattern.
     """
-    from regex.ast import RE, GROUP, WILDCARD
 
     # Pattern should be RE -> GROUP -> WILDCARD
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref group = ast.get_child(0)
-    if group.type != GROUP or group.get_children_len() != 1:
+    if group.type != .group or group.get_children_len() != 1:
         return False
 
     ref wildcard = group.get_child(0)
-    if wildcard.type != WILDCARD:
+    if wildcard.type != .wildcard:
         return False
 
     # Check for quantifiers: *, +, ? or single (min=1, max=1)
@@ -3369,22 +3327,21 @@ def _is_common_prefix_alternation_pattern(
     Returns:
         True if pattern is a common prefix alternation pattern.
     """
-    from regex.ast import RE, GROUP, OR, ELEMENT
 
     # Pattern should be RE -> GROUP -> GROUP -> OR tree
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref outer_group = ast.get_child(0)
-    if outer_group.type != GROUP or outer_group.get_children_len() != 1:
+    if outer_group.type != .group or outer_group.get_children_len() != 1:
         return False
 
     ref inner_group = outer_group.get_child(0)
-    if inner_group.type != GROUP or inner_group.get_children_len() != 1:
+    if inner_group.type != .group or inner_group.get_children_len() != 1:
         return False
 
     ref or_node = inner_group.get_child(0)
-    if or_node.type != OR:
+    if or_node.type != .alternation:
         return False
 
     # Check if this is a literal-only alternation with potential common prefix
@@ -3407,19 +3364,18 @@ def _extract_literal_branches(
 ) -> Bool:
     """Extract literal string branches from OR tree. Returns False if non-literal elements found.
     """
-    from regex.ast import OR, GROUP, ELEMENT
 
-    if node.type == OR:
+    if node.type == .alternation:
         # Process both children
         return _extract_literal_branches(
             node.get_child(0), branches
         ) and _extract_literal_branches(node.get_child(1), branches)
-    elif node.type == GROUP:
+    elif node.type == .group:
         # Extract literal string from GROUP of ELEMENTs
         var branch_text = String("")
         for i in range(node.get_children_len()):
             ref element = node.get_child(i)
-            if element.type != ELEMENT:
+            if element.type != .element:
                 return False  # Non-literal element found
             ref char_value = element.get_value().value()
             branch_text += String(char_value)
@@ -3474,19 +3430,18 @@ def _is_quantified_alternation_group(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is a quantified alternation group.
     """
-    from regex.ast import RE, GROUP, OR
 
     # Pattern should be RE -> GROUP -> GROUP(quantified) -> OR
-    if ast.type != RE or ast.get_children_len() != 1:
+    if ast.type != .root or ast.get_children_len() != 1:
         return False
 
     ref outer_group = ast.get_child(0)
-    if outer_group.type != GROUP or outer_group.get_children_len() != 1:
+    if outer_group.type != .group or outer_group.get_children_len() != 1:
         return False
 
     ref quantified_group = outer_group.get_child(0)
     if (
-        quantified_group.type != GROUP
+        quantified_group.type != .group
         or quantified_group.get_children_len() != 1
     ):
         return False
@@ -3497,7 +3452,7 @@ def _is_quantified_alternation_group(ast: ASTNode) -> Bool:
 
     # Must contain alternation
     ref or_node = quantified_group.get_child(0)
-    if or_node.type != OR:
+    if or_node.type != .alternation:
         return False
 
     # Check if alternation contains only literal branches
@@ -3510,19 +3465,18 @@ def _extract_literal_alternation_branches(
 ) -> Bool:
     """Extract literal branches from alternation. Returns False if non-literal elements found.
     """
-    from regex.ast import OR, GROUP, ELEMENT
 
-    if node.type == OR:
+    if node.type == .alternation:
         # Process both children
         return _extract_literal_alternation_branches(
             node.get_child(0), branches
         ) and _extract_literal_alternation_branches(node.get_child(1), branches)
-    elif node.type == GROUP:
+    elif node.type == .group:
         # Extract literal string from GROUP of ELEMENTs
         var branch_text = String("")
         for i in range(node.get_children_len()):
             ref element = node.get_child(i)
-            if element.type != ELEMENT:
+            if element.type != .element:
                 return False  # Non-literal element found
             ref char_value = element.get_value().value()
             branch_text += String(char_value)

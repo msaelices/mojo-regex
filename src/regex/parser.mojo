@@ -2,6 +2,7 @@ from regex.aliases import CHAR_COLON, CHAR_ZERO, CHAR_NINE
 from regex.lexer import scan
 from regex.tokens import Token
 from regex.ast import (
+    NodeKind,
     ASTNode,
     Element,
     WildcardElement,
@@ -13,8 +14,6 @@ from regex.ast import (
     EndElement,
     OrNode,
     GroupNode,
-    RE,
-    GROUP,
 )
 
 
@@ -26,60 +25,63 @@ def check_for_quantifiers(
     if i + 1 >= len(tokens):
         return
     ref next_token = tokens[i + 1]
-    if next_token.type == Token.ASTERISK:
-        elem.min = 0
-        elem.max = -1  # -1 means unlimited
-        i += 1  # Skip quantifier
-    elif next_token.type == Token.PLUS:
-        elem.min = 1
-        elem.max = -1
-        i += 1  # Skip quantifier
-    elif next_token.type == Token.QUESTIONMARK:
-        elem.min = 0
-        elem.max = 1
-        i += 1  # Skip quantifier
-    elif next_token.type == Token.LEFTCURLYBRACE:
-        # Parse curly brace quantifiers
-        i += 2  # Skip element and {
-        var min_val = 0
-        var max_val = 0
-        var has_min = False
-        var has_max = False
+    match next_token.type:
+        case .asterisk:
+            elem.min = 0
+            elem.max = -1  # -1 means unlimited
+            i += 1  # Skip quantifier
+        case .plus:
+            elem.min = 1
+            elem.max = -1
+            i += 1  # Skip quantifier
+        case .question_mark:
+            elem.min = 0
+            elem.max = 1
+            i += 1  # Skip quantifier
+        case .left_curly_brace:
+            # Parse curly brace quantifiers
+            i += 2  # Skip element and {
+            var min_val = 0
+            var max_val = 0
+            var has_min = False
+            var has_max = False
 
-        # Parse min value directly as integer
-        while i < len(tokens) and tokens[i].type == Token.ELEMENT:
-            var digit_char = tokens[i].char
-            if digit_char >= CHAR_ZERO and digit_char <= CHAR_NINE:
-                min_val = min_val * 10 + (digit_char - CHAR_ZERO)
-                has_min = True
-            else:
-                raise Error("Invalid digit in quantifier")
-            i += 1
-
-        elem.min = min_val if has_min else 0
-
-        # Check for comma (range) or closing brace (exact)
-        if i < len(tokens) and tokens[i].type == Token.COMMA:
-            i += 1  # Skip comma
-            # Parse max value directly as integer
-            while i < len(tokens) and tokens[i].type == Token.ELEMENT:
+            # Parse min value directly as integer
+            while i < len(tokens) and tokens[i].type == .element:
                 var digit_char = tokens[i].char
-                if digit_char >= ord("0") and digit_char <= ord("9"):
-                    max_val = max_val * 10 + (digit_char - ord("0"))
-                    has_max = True
+                if digit_char >= CHAR_ZERO and digit_char <= CHAR_NINE:
+                    min_val = min_val * 10 + (digit_char - CHAR_ZERO)
+                    has_min = True
                 else:
                     raise Error("Invalid digit in quantifier")
                 i += 1
-            elem.max = max_val if has_max else -1
-        else:
-            # Exact quantifier {n}
-            elem.max = elem.min
 
-        # Skip closing brace
-        if i < len(tokens) and tokens[i].type == Token.RIGHTCURLYBRACE:
-            i += 1
-        # Don't increment i again - continue processing next token
-        i -= 1  # Compensate for the i += 1 at the end of the loop
+            elem.min = min_val if has_min else 0
+
+            # Check for comma (range) or closing brace (exact)
+            if i < len(tokens) and tokens[i].type == .comma:
+                i += 1  # Skip comma
+                # Parse max value directly as integer
+                while i < len(tokens) and tokens[i].type == .element:
+                    var digit_char = tokens[i].char
+                    if digit_char >= ord("0") and digit_char <= ord("9"):
+                        max_val = max_val * 10 + (digit_char - ord("0"))
+                        has_max = True
+                    else:
+                        raise Error("Invalid digit in quantifier")
+                    i += 1
+                elem.max = max_val if has_max else -1
+            else:
+                # Exact quantifier {n}
+                elem.max = elem.min
+
+            # Skip closing brace
+            if i < len(tokens) and tokens[i].type == .right_curly_brace:
+                i += 1
+            # Don't increment i again - continue processing next token
+            i -= 1  # Compensate for the i += 1 at the end of the loop
+        case _:
+            pass
 
 
 def _empty_group() -> ASTNode:
@@ -116,11 +118,11 @@ def parse_token_list(
     # Handle OR at the top level by finding the first OR token outside of groups
     var paren_depth = 0
     for k in range(len(tokens)):
-        if tokens[k].type == Token.LEFTPARENTHESIS:
+        if tokens[k].type == .left_parenthesis:
             paren_depth += 1
-        elif tokens[k].type == Token.RIGHTPARENTHESIS:
+        elif tokens[k].type == .right_parenthesis:
             paren_depth -= 1
-        elif tokens[k].type == Token.VERTICALBAR and paren_depth == 0:
+        elif tokens[k].type == .vertical_bar and paren_depth == 0:
             var left = parse_token_list(pattern, tokens[:k], group_counter)
             var right = parse_token_list(
                 pattern, tokens[k + 1 :], group_counter
@@ -131,24 +133,27 @@ def parse_token_list(
     var bracket_depth = 0
     var paren_depth_validation = 0
     for ref validation_token in tokens:
-        if validation_token.type == Token.LEFTBRACKET:
-            bracket_depth += 1
-        elif validation_token.type == Token.RIGHTBRACKET:
-            bracket_depth -= 1
-            if bracket_depth < 0:
-                raise Error(
-                    "Unescaped closing bracket ']' at position "
-                    + String(validation_token.start_pos)
-                )
-        elif validation_token.type == Token.LEFTPARENTHESIS:
-            paren_depth_validation += 1
-        elif validation_token.type == Token.RIGHTPARENTHESIS:
-            paren_depth_validation -= 1
-            if paren_depth_validation < 0:
-                raise Error(
-                    "Unescaped closing parenthesis ')' at position "
-                    + String(validation_token.start_pos)
-                )
+        match validation_token.type:
+            case .left_bracket:
+                bracket_depth += 1
+            case .right_bracket:
+                bracket_depth -= 1
+                if bracket_depth < 0:
+                    raise Error(
+                        "Unescaped closing bracket ']' at position "
+                        + String(validation_token.start_pos)
+                    )
+            case .left_parenthesis:
+                paren_depth_validation += 1
+            case .right_parenthesis:
+                paren_depth_validation -= 1
+                if paren_depth_validation < 0:
+                    raise Error(
+                        "Unescaped closing parenthesis ')' at position "
+                        + String(validation_token.start_pos)
+                    )
+            case _:
+                pass
 
     # No OR found, parse elements sequentially
     var elements = List[ASTNode](capacity=len(tokens))
@@ -158,31 +163,32 @@ def parse_token_list(
         ref token = tokens[i]
         var elem: ASTNode
 
-        if token.type == Token.ELEMENT or token.type == Token.DASH:
-            # A dash outside brackets is a literal '-'
-            elem = _literal(token)
-        elif token.type == Token.WILDCARD:
-            elem = WildcardElement()
-        elif token.type == Token.SPACE:
-            elem = SpaceElement()
-        elif token.type == Token.DIGIT:
-            elem = DigitElement()
-        elif token.type == Token.WORD:
-            elem = WordElement()
-        elif token.type == Token.START or token.type == Token.END:
-            # Anchors take no quantifier
-            elements.append(
-                StartElement() if token.type == Token.START else EndElement()
-            )
-            i += 1
-            continue
-        elif token.type == Token.LEFTBRACKET:
-            elem = _parse_bracket(pattern, tokens, i)
-        elif token.type == Token.LEFTPARENTHESIS:
-            elem = _parse_group(pattern, tokens, i, group_counter)
-        else:
-            i += 1
-            continue
+        match token.type:
+            case .element | .dash:
+                # A dash outside brackets is a literal '-'
+                elem = _literal(token)
+            case .wildcard:
+                elem = WildcardElement()
+            case .space:
+                elem = SpaceElement()
+            case .digit:
+                elem = DigitElement()
+            case .word:
+                elem = WordElement()
+            case .start | .end:
+                # Anchors take no quantifier
+                elements.append(
+                    StartElement() if token.type == .start else EndElement()
+                )
+                i += 1
+                continue
+            case .left_bracket:
+                elem = _parse_bracket(pattern, tokens, i)
+            case .left_parenthesis:
+                elem = _parse_group(pattern, tokens, i, group_counter)
+            case _:
+                i += 1
+                continue
 
         check_for_quantifiers(i, elem, tokens)
         elements.append(elem^)
@@ -200,17 +206,17 @@ def _parse_bracket(
     var positive_logic = True
 
     if i < len(tokens) and (
-        tokens[i].type == Token.NOTTOKEN or tokens[i].type == Token.CIRCUMFLEX
+        tokens[i].type == .not_token or tokens[i].type == .circumflex
     ):
         positive_logic = False
         i += 1
 
-    while i < len(tokens) and tokens[i].type != Token.RIGHTBRACKET:
+    while i < len(tokens) and tokens[i].type != .right_bracket:
         # Check for range pattern like 'a-z'
         if (
             i + 2 < len(tokens)
-            and tokens[i + 1].type == Token.DASH
-            and tokens[i + 2].type == Token.ELEMENT
+            and tokens[i + 1].type == .dash
+            and tokens[i + 2].type == .element
         ):
             i += 3  # Skip start, dash, and end
         else:
@@ -237,8 +243,8 @@ def _parse_group(
     # Check if this is a non-capturing group (?:...)
     if (
         i + 1 < len(tokens)
-        and tokens[i].type == Token.QUESTIONMARK
-        and tokens[i + 1].type == Token.ELEMENT
+        and tokens[i].type == .question_mark
+        and tokens[i + 1].type == .element
         and tokens[i + 1].char == CHAR_COLON
     ):
         is_capturing = False
@@ -248,9 +254,9 @@ def _parse_group(
     var start = i
     var paren_count = 1
     while i < len(tokens):
-        if tokens[i].type == Token.LEFTPARENTHESIS:
+        if tokens[i].type == .left_parenthesis:
             paren_count += 1
-        elif tokens[i].type == Token.RIGHTPARENTHESIS:
+        elif tokens[i].type == .right_parenthesis:
             paren_count -= 1
             if paren_count == 0:
                 break
@@ -266,7 +272,7 @@ def _parse_group(
         group_id = group_counter
 
     var content = parse_token_list(pattern, tokens[start:i], group_counter)
-    if content.type == GROUP:
+    if content.type == .group:
         # A plain sequence is already a group, so relabel it
         content.capturing_group = is_capturing
         content.group_id = group_id
@@ -292,4 +298,4 @@ def parse(pattern: String) raises -> ASTNode:
     var group_counter = 0
     var parsed = parse_token_list(pattern, tokens, group_counter)
     # The root is an RE node wrapping the parsed GROUP or OR
-    return ASTNode(RE, children=[parsed^], min=0, max=0)
+    return ASTNode(NodeKind.root, children=[parsed^], min=0, max=0)

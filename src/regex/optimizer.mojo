@@ -10,18 +10,8 @@ This module implements the optimization strategies outlined in the optimization 
 
 from regex.aliases import EMPTY_STRING
 from regex.ast import (
+    NodeKind,
     ASTNode,
-    RE,
-    ELEMENT,
-    WILDCARD,
-    SPACE,
-    DIGIT,
-    WORD,
-    RANGE,
-    START,
-    END,
-    OR,
-    GROUP,
 )
 from regex.literal_optimizer import (
     extract_literals,
@@ -35,43 +25,16 @@ comptime MAX_LITERAL_QUANT_REPETITIONS = 10
 routing. Patterns above this cap keep the MEDIUM/NFA classification."""
 
 
-struct PatternComplexity(Copyable, TrivialRegisterPassable, Writable):
+enum PatternComplexity(Writable):
     """Classification of regex pattern complexity for optimal execution strategy.
     """
 
-    comptime SIMPLE = 0  # "hello", "a+", "[a-z]*", "^start", "end$" - can use DFA
-    comptime MEDIUM = 1  # "(a|b)+", simple groups, basic quantifiers - hybrid approach
-    comptime COMPLEX = 2  # Backreferences, lookahead, nested groups - requires NFA
-
-    var value: Int
-
-    def __init__(out self, value: Int):
-        self.value = value
-
-    def __eq__(self, other: Self) -> Bool:
-        return self.value == other.value
-
-    def __ne__(self, other: Self) -> Bool:
-        return self.value != other.value
-
-    @no_inline
-    def write_to[W: Writer, //](self, mut writer: W):
-        """Writes a string representation of the PatternComplexity to the writer.
-
-        Parameters:
-            W: The type of the writer, conforming to the `Writer` trait.
-
-        Args:
-            writer: The writer instance to output the representation to.
-        """
-        if self.value == PatternComplexity.SIMPLE:
-            writer.write("SIMPLE")
-        elif self.value == PatternComplexity.MEDIUM:
-            writer.write("MEDIUM")
-        elif self.value == PatternComplexity.COMPLEX:
-            writer.write("COMPLEX")
-        else:
-            writer.write("UNKNOWN:", self.value)
+    case simple
+    """Such as "hello", "a+", "[a-z]*", "^start", "end$": can use the DFA."""
+    case medium
+    """Such as "(a|b)+", simple groups, basic quantifiers: hybrid approach."""
+    case complex
+    """Nested groups and alternations: requires the NFA."""
 
 
 struct OptimizationInfo(Movable):
@@ -150,13 +113,13 @@ struct PatternAnalyzer:
 
         # Determine suggested engine
         var complexity = self.classify(ast)
-        if complexity.value == PatternComplexity.SIMPLE:
+        if complexity == .simple:
             # For SIMPLE patterns, prefer pure DFA without SIMD overhead
             if info.has_literal_prefix and info.literal_prefix_length > 3:
                 info.suggested_engine = "DFA with literal prefilter"
             else:
                 info.suggested_engine = "DFA"
-        elif complexity.value == PatternComplexity.MEDIUM:
+        elif complexity == .medium:
             if info.has_required_literal and info.required_literal_length > 2:
                 info.suggested_engine = "NFA with literal prefilter"
             else:
@@ -181,7 +144,7 @@ struct PatternAnalyzer:
             True if pattern should use pure DFA without SIMD processing.
         """
         var complexity = self.classify(ast)
-        if complexity.value != PatternComplexity.SIMPLE:
+        if complexity != .simple:
             return False
 
         # Simple patterns with minimal character class usage should use pure DFA
@@ -201,14 +164,19 @@ struct PatternAnalyzer:
     def _is_single_quantified_char_class(self, ast: ASTNode) -> Bool:
         """Check if pattern is a single quantified character class."""
 
-        if ast.type != RE:
+        if ast.type != .root:
             return False
 
         if ast.get_children_len() != 1:
             return False
 
         ref child = ast.get_child(0)
-        if child.type in (RANGE, DIGIT, WORD, SPACE):
+        if child.type in (
+            NodeKind.range,
+            NodeKind.digit,
+            NodeKind.word,
+            NodeKind.space,
+        ):
             # Check if it has a quantifier
             return child.min != 1 or child.max != 1
 
@@ -233,25 +201,23 @@ struct PatternAnalyzer:
         """Count nodes that benefit from SIMD optimization."""
         var count = 0
 
-        if (
-            ast.type == RANGE
-            or ast.type == DIGIT
-            or ast.type == WORD
-            or ast.type == SPACE
-        ):
-            # Character classes benefit from SIMD
-            if ast.min > 1 or ast.max == -1:  # Repeated character classes
-                count += 2  # Extra benefit for repetition
-            else:
-                count += 1
-        elif ast.type == GROUP or ast.type == RE:
-            # Recursively count in children
-            for i in range(ast.get_children_len()):
-                count += self._count_simd_nodes(ast.get_child(i))
-        elif ast.type == OR:
-            # Count in all branches
-            for i in range(ast.get_children_len()):
-                count += self._count_simd_nodes(ast.get_child(i))
+        match ast.type:
+            case .range | .digit | .word | .space:
+                # Character classes benefit from SIMD
+                if ast.min > 1 or ast.max == -1:  # Repeated character classes
+                    count += 2  # Extra benefit for repetition
+                else:
+                    count += 1
+            case .group | .root:
+                # Recursively count in children
+                for i in range(ast.get_children_len()):
+                    count += self._count_simd_nodes(ast.get_child(i))
+            case .alternation:
+                # Count in all branches
+                for i in range(ast.get_children_len()):
+                    count += self._count_simd_nodes(ast.get_child(i))
+            case .element | .wildcard | .start | .end | .negation:
+                pass
 
         return count
 
@@ -265,55 +231,55 @@ struct PatternAnalyzer:
         Returns:
             PatternComplexity of this node and its children.
         """
-        if ast.type == RE:
+        if ast.type == .root:
             # Analyze root node - delegate to children
             if ast.get_children_len() == 0:
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             return self._analyze_node(ast.get_child(0), depth)
 
-        elif ast.type == ELEMENT:
+        elif ast.type == .element:
             # Literal character - always simple
             # Check for complex quantifiers
             return self._classify_quantifier(ast)
 
-        elif ast.type == WILDCARD:
+        elif ast.type == .wildcard:
             # Wildcard (.) - simple with basic quantifiers
             return self._classify_quantifier(ast)
 
-        elif ast.type == SPACE:
+        elif ast.type == .space:
             # Whitespace (\s) - simple with basic quantifiers
             return self._classify_quantifier(ast)
 
-        elif ast.type == DIGIT:
+        elif ast.type == .digit:
             # Digit (\d) - simple with basic quantifiers, optimized by DFA+SIMD
             return self._classify_quantifier(ast)
 
-        elif ast.type == WORD:
+        elif ast.type == .word:
             # Word (\w) - simple with basic quantifiers, optimized by DFA+SIMD
             return self._classify_quantifier(ast)
 
-        elif ast.type == RANGE:
+        elif ast.type == .range:
             # Character class [a-z] - simple with basic quantifiers, optimized by DFA+SIMD
             return self._classify_quantifier(ast)
 
-        elif ast.type == START or ast.type == END:
+        elif ast.type == .start or ast.type == .end:
             # Anchors ^ and $ - supported by DFA
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
 
-        elif ast.type == OR:
+        elif ast.type == .alternation:
             # Alternation (|) - analyze complexity of branches
             return self._analyze_alternation(ast, depth)
 
-        elif ast.type == GROUP:
+        elif ast.type == .group:
             # Groups (...) - analyze complexity based on nesting and content
             # First check if it's a multi-character class sequence
             if self._is_multi_char_class_sequence(ast):
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             return self._analyze_group(ast, depth)
 
         else:
             # Unknown node type - assume complex for safety
-            return PatternComplexity(PatternComplexity.COMPLEX)
+            return PatternComplexity.complex
 
     def _classify_quantifier(self, ast: ASTNode) -> PatternComplexity:
         """Classify pattern based on quantifier complexity.
@@ -327,24 +293,24 @@ struct PatternAnalyzer:
         # Simple quantifiers: *, +, ?, {n}, {n,m} with reasonable bounds
         if ast.min == 1 and ast.max == 1:
             # No quantifier - simple
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
         elif (ast.min == 0 and ast.max == -1) or (
             ast.min == 1 and ast.max == -1
         ):
             # * or + quantifiers - simple for DFA
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
         elif ast.min == 0 and ast.max == 1:
             # ? quantifier - simple
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
         elif ast.max != -1 and ast.max - ast.min <= 10:
             # Bounded quantifier with reasonable range - simple
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
         elif ast.max != -1 and ast.max - ast.min <= 100:
             # Larger bounded quantifier - medium complexity
-            return PatternComplexity(PatternComplexity.MEDIUM)
+            return PatternComplexity.medium
         else:
             # Very large or complex quantifiers - complex
-            return PatternComplexity(PatternComplexity.COMPLEX)
+            return PatternComplexity.complex
 
     def _analyze_alternation(
         self, ast: ASTNode, depth: Int
@@ -362,27 +328,27 @@ struct PatternAnalyzer:
             # Check if this is a literal-heavy alternation before giving up
             if self._is_literal_heavy_alternation(ast):
                 # Literal-heavy alternations can be handled efficiently by DFA
-                return PatternComplexity(PatternComplexity.MEDIUM)
+                return PatternComplexity.medium
             elif depth <= 4 and self._is_common_prefix_alternation_in_tree(ast):
                 # Common prefix alternation with pure literals (no char classes
                 # or nested alternation) - can be handled by specialized DFA.
                 # Depth > 4 means deeply nested alternation trees that the DFA
                 # compiler can't handle correctly (issue #120).
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             # Otherwise, deep nesting - too complex for simple DFA
-            return PatternComplexity(PatternComplexity.COMPLEX)
+            return PatternComplexity.complex
 
-        var max_complexity = PatternComplexity(PatternComplexity.SIMPLE)
+        var max_complexity = PatternComplexity.simple
 
         # Analyze all branches of the alternation
         for i in range(ast.get_children_len()):
             var branch_complexity = self._analyze_node(
                 ast.get_child(i), depth + 1
             )
-            if branch_complexity.value == PatternComplexity.COMPLEX:
-                return PatternComplexity(PatternComplexity.COMPLEX)
-            elif branch_complexity.value == PatternComplexity.MEDIUM:
-                max_complexity = PatternComplexity(PatternComplexity.MEDIUM)
+            if branch_complexity == .complex:
+                return PatternComplexity.complex
+            elif branch_complexity == .medium:
+                max_complexity = PatternComplexity.medium
 
         # Simple alternation between simple patterns can often be handled by DFA
         # Allow more alternations for better pattern coverage.
@@ -390,13 +356,13 @@ struct PatternAnalyzer:
         # compiler produces incorrect matches for deeply nested OR trees
         # with character classes (issue #120).
         if (
-            max_complexity.value == PatternComplexity.SIMPLE
+            max_complexity == .simple
             and ast.get_children_len() <= 8
             and not self._has_nested_alternation(ast)
         ):
-            return PatternComplexity(PatternComplexity.SIMPLE)
+            return PatternComplexity.simple
         else:
-            return PatternComplexity(PatternComplexity.MEDIUM)
+            return PatternComplexity.medium
 
     def _analyze_group(self, ast: ASTNode, depth: Int) -> PatternComplexity:
         """Analyze group complexity.
@@ -410,12 +376,12 @@ struct PatternAnalyzer:
         """
         if depth > 4:
             # Deep nesting - too complex
-            return PatternComplexity(PatternComplexity.COMPLEX)
+            return PatternComplexity.complex
 
         # Analyze group quantifier
         var quantifier_complexity = self._classify_quantifier(ast)
-        if quantifier_complexity.value == PatternComplexity.COMPLEX:
-            return PatternComplexity(PatternComplexity.COMPLEX)
+        if quantifier_complexity == .complex:
+            return PatternComplexity.complex
 
         # Check if group has quantifier and whether it's a simple quantified group that DFA can handle
         if ast.min != 1 or ast.max != 1:
@@ -425,36 +391,31 @@ struct PatternAnalyzer:
                 pass  # Continue analysis below
             elif self._is_quantified_alternation_group_in_optimizer(ast):
                 # Quantified alternation groups like (a|b)* can use DFA
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             else:
                 # Complex quantified groups still need NFA
-                return PatternComplexity(PatternComplexity.MEDIUM)
+                return PatternComplexity.medium
 
         # Fast path: group containing a single OR of literal branches
         if ast.get_children_len() == 1:
             ref only_child = ast.get_child(0)
-            if only_child.type == OR or only_child.type == GROUP:
+            if only_child.type == .alternation or only_child.type == .group:
                 if self._is_all_literal_branches(only_child):
-                    return PatternComplexity(PatternComplexity.SIMPLE)
+                    return PatternComplexity.simple
 
         # Analyze group contents
-        var max_child_complexity = PatternComplexity(PatternComplexity.SIMPLE)
+        var max_child_complexity = PatternComplexity.simple
         for i in range(ast.get_children_len()):
             var child_complexity = self._analyze_node(
                 ast.get_child(i), depth + 1
             )
-            if child_complexity.value == PatternComplexity.COMPLEX:
-                return PatternComplexity(PatternComplexity.COMPLEX)
-            elif child_complexity.value == PatternComplexity.MEDIUM:
-                max_child_complexity = PatternComplexity(
-                    PatternComplexity.MEDIUM
-                )
+            if child_complexity == .complex:
+                return PatternComplexity.complex
+            elif child_complexity == .medium:
+                max_child_complexity = PatternComplexity.medium
 
         # Simple groups with simple contents can often be handled efficiently
-        if (
-            max_child_complexity.value == PatternComplexity.SIMPLE
-            and quantifier_complexity.value == PatternComplexity.SIMPLE
-        ):
+        if max_child_complexity == .simple and quantifier_complexity == .simple:
             # For literal groups (like "hello" parsed as group of chars), be more generous
             # Check if all children are literal elements or anchors. ELEMENTs
             # with fixed bounded quantifiers (`c{N}` with N == max <= 10) also
@@ -464,14 +425,14 @@ struct PatternAnalyzer:
             for i in range(ast.get_children_len()):
                 ref child = ast.get_child(i)
                 var is_literal_element = (
-                    child.type == ELEMENT
+                    child.type == .element
                     and child.min == child.max
                     and 1 <= child.min <= MAX_LITERAL_QUANT_REPETITIONS
                 )
                 if not (
                     is_literal_element
-                    or child.type == START
-                    or child.type == END
+                    or child.type == .start
+                    or child.type == .end
                 ):
                     all_literal = False
                     break
@@ -479,31 +440,31 @@ struct PatternAnalyzer:
             if (
                 all_literal and ast.get_children_len() <= 20
             ):  # Allow longer literal strings
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             elif ast.get_children_len() <= 5:
-                return PatternComplexity(PatternComplexity.SIMPLE)
+                return PatternComplexity.simple
             else:
-                return PatternComplexity(PatternComplexity.MEDIUM)
+                return PatternComplexity.medium
         else:
-            return PatternComplexity(PatternComplexity.MEDIUM)
+            return PatternComplexity.medium
 
     def _is_all_literal_branches(self, ast: ASTNode) -> Bool:
         """Check if a node is a pure literal alternation tree (possibly nested
         binary ORs). Unwraps GROUPs and recurses into nested ORs."""
-        if ast.type == GROUP:
+        if ast.type == .group:
             if ast.get_children_len() == 1:
                 return self._is_all_literal_branches(ast.get_child(0))
             # Multi-child group: all must be ELEMENTs
             for j in range(ast.get_children_len()):
-                if ast.get_child(j).type != ELEMENT:
+                if ast.get_child(j).type != .element:
                     return False
             return True
-        if ast.type == OR:
+        if ast.type == .alternation:
             for i in range(ast.get_children_len()):
                 if not self._is_all_literal_branches(ast.get_child(i)):
                     return False
             return True
-        if ast.type == ELEMENT:
+        if ast.type == .element:
             return True
         return False
 
@@ -516,7 +477,7 @@ struct PatternAnalyzer:
         Returns:
             True if it's a sequence of character classes
         """
-        if ast.type != GROUP:
+        if ast.type != .group:
             return False
 
         # Must have at least 2 elements to be a sequence
@@ -530,15 +491,15 @@ struct PatternAnalyzer:
         for i in range(ast.get_children_len()):
             ref element = ast.get_child(i)
             if (
-                element.type == RANGE
-                or element.type == DIGIT
-                or element.type == WORD
-                or element.type == SPACE
-                or element.type == WILDCARD
+                element.type == .range
+                or element.type == .digit
+                or element.type == .word
+                or element.type == .space
+                or element.type == .wildcard
             ):
                 char_class_count += 1
             elif (
-                element.type == ELEMENT
+                element.type == .element
                 and element.min == 1
                 and element.max == 1
             ):
@@ -565,7 +526,6 @@ struct PatternAnalyzer:
         Returns:
             True if the quantified group can be handled by DFA.
         """
-        from regex.ast import ELEMENT
 
         # Check for simple quantifier patterns
         if not (
@@ -578,7 +538,7 @@ struct PatternAnalyzer:
         # Check that all children are simple literal elements
         for i in range(ast.get_children_len()):
             ref child = ast.get_child(i)
-            if child.type != ELEMENT or child.min != 1 or child.max != 1:
+            if child.type != .element or child.min != 1 or child.max != 1:
                 return False
 
         return True
@@ -588,16 +548,15 @@ struct PatternAnalyzer:
         inside a GROUP. The DFA compiler produces incorrect matches for
         alternation trees where branches themselves contain alternation
         (e.g. `(?:2(?:0[1-9]|1[0-9])|6(?:5[0-9]))[2-9]\\d{6}`)."""
-        from regex.ast import OR, GROUP
 
         # Walk the binary OR tree to reach each leaf branch
         for i in range(ast.get_children_len()):
             ref child = ast.get_child(i)
             # Right child of OR is another OR in the binary tree — recurse
-            if child.type == OR:
+            if child.type == .alternation:
                 if self._has_nested_alternation(child):
                     return True
-            elif child.type == GROUP:
+            elif child.type == .group:
                 # Check if this GROUP branch contains any nested OR
                 if self._group_contains_or(child):
                     return True
@@ -605,13 +564,12 @@ struct PatternAnalyzer:
 
     def _group_contains_or(self, ast: ASTNode) -> Bool:
         """Recursively check if a GROUP contains any OR node."""
-        from regex.ast import OR, GROUP
 
         for i in range(ast.get_children_len()):
             ref child = ast.get_child(i)
-            if child.type == OR:
+            if child.type == .alternation:
                 return True
-            if child.type == GROUP:
+            if child.type == .group:
                 if self._group_contains_or(child):
                     return True
         return False
@@ -628,7 +586,6 @@ struct PatternAnalyzer:
         Returns:
             True if this is a common prefix alternation that DFA can handle efficiently
         """
-        from regex.ast import OR, GROUP, ELEMENT
 
         # Extract all literal branches from the OR tree
         var branches = List[String]()
@@ -647,21 +604,20 @@ struct PatternAnalyzer:
         self, node: ASTNode, mut branches: List[String]
     ) -> Bool:
         """Extract literal string branches from OR tree."""
-        from regex.ast import OR, GROUP, ELEMENT
 
-        if node.type == OR:
+        if node.type == .alternation:
             # Process both children
             return self._extract_literal_branches_from_tree(
                 node.get_child(0), branches
             ) and self._extract_literal_branches_from_tree(
                 node.get_child(1), branches
             )
-        elif node.type == GROUP:
+        elif node.type == .group:
             # Extract literal string from GROUP of ELEMENTs
             var branch_text = String()
             for i in range(node.get_children_len()):
                 ref element = node.get_child(i)
-                if element.type != ELEMENT:
+                if element.type != .element:
                     return False  # Non-literal element found
                 ref char_value = element.get_value().value()
                 branch_text += String(char_value)
@@ -720,7 +676,6 @@ struct PatternAnalyzer:
         Returns:
             True if this group is a quantified alternation group.
         """
-        from regex.ast import GROUP, OR, ELEMENT
 
         # Must be quantified (not 1,1)
         if ast.min == 1 and ast.max == 1:
@@ -731,7 +686,7 @@ struct PatternAnalyzer:
             return False
 
         ref or_node = ast.get_child(0)
-        if or_node.type != OR:
+        if or_node.type != .alternation:
             return False
 
         # Check if alternation contains only literal branches
@@ -742,21 +697,20 @@ struct PatternAnalyzer:
         self, node: ASTNode, mut branches: List[String]
     ) -> Bool:
         """Extract literal branches from OR node for optimizer."""
-        from regex.ast import OR, GROUP, ELEMENT
 
-        if node.type == OR:
+        if node.type == .alternation:
             # Process both children
             return self._extract_literal_branches_from_or(
                 node.get_child(0), branches
             ) and self._extract_literal_branches_from_or(
                 node.get_child(1), branches
             )
-        elif node.type == GROUP:
+        elif node.type == .group:
             # Extract literal string from GROUP of ELEMENTs
             var branch_text = String("")
             for i in range(node.get_children_len()):
                 ref element = node.get_child(i)
-                if element.type != ELEMENT:
+                if element.type != .element:
                     return False  # Non-literal element found
                 ref char_value = element.get_value().value()
                 branch_text += String(char_value)
@@ -774,7 +728,7 @@ struct PatternAnalyzer:
         Returns:
             True if 80%+ branches are DFA-compatible literal patterns
         """
-        if ast.type != OR:
+        if ast.type != .alternation:
             return False
 
         var dfa_compatible_branches = 0
@@ -798,13 +752,18 @@ struct PatternAnalyzer:
         Returns:
             True if branch can be efficiently handled by DFA
         """
-        if ast.type == ELEMENT:
+        if ast.type == .element:
             # Simple literal characters are always DFA-compatible
             return True
-        elif ast.type in (RANGE, DIGIT, WORD, SPACE):
+        elif ast.type in (
+            NodeKind.range,
+            NodeKind.digit,
+            NodeKind.word,
+            NodeKind.space,
+        ):
             # Character classes are DFA-compatible
             return True
-        elif ast.type == GROUP:
+        elif ast.type == .group:
             # Simple groups containing literals/character classes are DFA-compatible
             if ast.get_children_len() <= 4:  # Reasonable group size
                 for i in range(ast.get_children_len()):
@@ -812,7 +771,7 @@ struct PatternAnalyzer:
                     if not self._is_simple_dfa_node(child):
                         return False
                 return True
-        elif ast.type == OR:
+        elif ast.type == .alternation:
             # Nested alternations are DFA-compatible if they're simple
             if ast.get_children_len() <= 4:  # Small nested alternations
                 for i in range(ast.get_children_len()):
@@ -831,12 +790,19 @@ struct PatternAnalyzer:
         Returns:
             True if node is DFA-friendly
         """
-        if ast.type in (ELEMENT, RANGE, DIGIT, WORD, SPACE, WILDCARD):
+        if ast.type in (
+            NodeKind.element,
+            NodeKind.range,
+            NodeKind.digit,
+            NodeKind.word,
+            NodeKind.space,
+            NodeKind.wildcard,
+        ):
             # Basic literal and character class nodes
             return (
                 ast.max <= 10 or ast.max == -1
             )  # Reasonable quantifier bounds
-        elif ast.type in (START, END):
+        elif ast.type in (NodeKind.start, NodeKind.end):
             # Anchors are DFA-friendly
             return True
 
@@ -852,7 +818,7 @@ def is_literal_pattern(ast: ASTNode) -> Bool:
     Returns:
         True if pattern is just literal characters, possibly with ^ or $ anchors.
     """
-    if ast.type != RE:
+    if ast.type != .root:
         return False
 
     if not ast.has_children():
@@ -870,32 +836,36 @@ def _is_literal_sequence(ast: ASTNode) -> Bool:
     Returns:
         True if node represents literal characters only
     """
-    if ast.type == ELEMENT:
-        # Single character (no quantifier) — always literal.
-        if ast.min == 1 and ast.max == 1:
+    match ast.type:
+        case .element:
+            # Single character (no quantifier) — always literal.
+            if ast.min == 1 and ast.max == 1:
+                return True
+            # Fixed-bounded quantifier `c{N}` is also literal: it expands to
+            # `cccc...` of length N, capped at MAX_LITERAL_QUANT_REPETITIONS.
+            if (
+                ast.min == ast.max
+                and 1 <= ast.min <= MAX_LITERAL_QUANT_REPETITIONS
+            ):
+                return True
+            return False
+        case .start | .end:
+            # Anchors are fine in literal patterns
             return True
-        # Fixed-bounded quantifier `c{N}` is also literal: it expands to
-        # `cccc...` of length N, capped at MAX_LITERAL_QUANT_REPETITIONS.
-        if ast.min == ast.max and 1 <= ast.min <= MAX_LITERAL_QUANT_REPETITIONS:
+        case .group:
+            # For literal pattern detection, check if this group contains nested GROUP nodes
+            # If it does, it means there are explicit capturing groups, making it non-literal
+            for i in range(ast.get_children_len()):
+                ref child = ast.get_child(i)
+                if child.type == .group:
+                    # Nested groups make the pattern non-literal (explicit capturing groups)
+                    return False
+                elif not _is_literal_sequence(child):
+                    return False
             return True
-        return False
-    elif ast.type == START or ast.type == END:
-        # Anchors are fine in literal patterns
-        return True
-    elif ast.type == GROUP:
-        # For literal pattern detection, check if this group contains nested GROUP nodes
-        # If it does, it means there are explicit capturing groups, making it non-literal
-        for i in range(ast.get_children_len()):
-            ref child = ast.get_child(i)
-            if child.type == GROUP:
-                # Nested groups make the pattern non-literal (explicit capturing groups)
-                return False
-            elif not _is_literal_sequence(child):
-                return False
-        return True
-    else:
-        # Any other node type makes it non-literal
-        return False
+        case _:
+            # Any other node type makes it non-literal
+            return False
 
 
 def get_literal_string(ast: ASTNode) -> String:
@@ -910,7 +880,7 @@ def get_literal_string(ast: ASTNode) -> String:
     Note:
         Should only be called on patterns where is_literal_pattern() returns True.
     """
-    if ast.type == RE and ast.get_children_len() > 0:
+    if ast.type == .root and ast.get_children_len() > 0:
         return _extract_literal_chars(ast.get_child(0))
     else:
         return ""
@@ -925,30 +895,30 @@ def _extract_literal_chars(ast: ASTNode) -> String:
     Returns:
         String containing the literal characters
     """
-    if ast.type == ELEMENT:
-        var v = ast.get_value()
-        if not v:
+    match ast.type:
+        case .element:
+            var v = ast.get_value()
+            guard case .some(ch) = v else:
+                return EMPTY_STRING
+            # Fixed-bounded `c{N}` expands to `cccc...` of length N. Single
+            # char (min=max=1) hits the same code path with one repeat.
+            var repeats = ast.min
+            if repeats <= 1:
+                return String(ch)
+            var out = String(capacity_bytes=repeats * ch.byte_length())
+            for _ in range(repeats):
+                out += ch
+            return out
+        case .group:
+            var result = String()
+            for i in range(ast.get_children_len()):
+                result += _extract_literal_chars(ast.get_child(i))
+            return result
+        case .start | .end:
+            # Anchors don't contribute to literal string
             return EMPTY_STRING
-        ref ch = v.value()
-        # Fixed-bounded `c{N}` expands to `cccc...` of length N. Single
-        # char (min=max=1) hits the same code path with one repeat.
-        var repeats = ast.min
-        if repeats <= 1:
-            return String(ch)
-        var out = String(capacity_bytes=repeats * ch.byte_length())
-        for _ in range(repeats):
-            out += ch
-        return out
-    elif ast.type == GROUP:
-        var result = String()
-        for i in range(ast.get_children_len()):
-            result += _extract_literal_chars(ast.get_child(i))
-        return result
-    elif ast.type == START or ast.type == END:
-        # Anchors don't contribute to literal string
-        return EMPTY_STRING
-    else:
-        return EMPTY_STRING  # Non-literal nodes return empty string
+        case _:
+            return EMPTY_STRING  # Non-literal nodes return empty string
 
 
 def pattern_has_anchors(ast: ASTNode) -> Tuple[Bool, Bool]:
@@ -963,7 +933,7 @@ def pattern_has_anchors(ast: ASTNode) -> Tuple[Bool, Bool]:
     var has_start = False
     var has_end = False
 
-    if ast.type == RE and ast.has_children():
+    if ast.type == .root and ast.has_children():
         ref child = ast.get_child(0)
         has_start, has_end = _check_anchors_recursive(child)
 
@@ -979,19 +949,20 @@ def _check_anchors_recursive(ast: ASTNode) -> Tuple[Bool, Bool]:
     Returns:
         Tuple of (has_start_anchor, has_end_anchor)
     """
-    if ast.type == START:
-        return (True, False)
-    elif ast.type == END:
-        return (False, True)
-    elif ast.type == GROUP:
-        var has_start = False
-        var has_end = False
-        for i in range(ast.get_children_len()):
-            var child_start, child_end = _check_anchors_recursive(
-                ast.get_child(i)
-            )
-            has_start = has_start or child_start
-            has_end = has_end or child_end
-        return (has_start, has_end)
-    else:
-        return (False, False)
+    match ast.type:
+        case .start:
+            return (True, False)
+        case .end:
+            return (False, True)
+        case .group:
+            var has_start = False
+            var has_end = False
+            for i in range(ast.get_children_len()):
+                var child_start, child_end = _check_anchors_recursive(
+                    ast.get_child(i)
+                )
+                has_start = has_start or child_start
+                has_end = has_end or child_end
+            return (has_start, has_end)
+        case _:
+            return (False, False)

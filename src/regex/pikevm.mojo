@@ -13,17 +13,6 @@ This module provides:
 
 from regex.ast import (
     ASTNode,
-    RE,
-    GROUP,
-    OR,
-    ELEMENT,
-    RANGE,
-    DIGIT,
-    WORD,
-    SPACE,
-    WILDCARD,
-    START,
-    END,
 )
 from regex.matching import Match, MatchList
 from regex.aliases import WORD_CHARS
@@ -35,38 +24,41 @@ from regex.simd_ops import build_nibble_tables, find_first_in_nibble_tables
 # Bytecode Instructions
 # ===-----------------------------------------------------------------------===#
 
-# Instruction opcodes
-comptime OP_BYTE = 0
-"""Match a specific byte."""
-comptime OP_RANGE = 1
-"""Match byte in range [lo, hi]."""
-comptime OP_CLASS = 2
-"""Match byte using a 256-bit lookup table (index into class_tables)."""
-comptime OP_ANY = 3
-"""Match any byte except newline."""
-comptime OP_SPLIT = 4
-"""Fork: add both targets to active states."""
-comptime OP_JUMP = 5
-"""Unconditional jump."""
-comptime OP_MATCH = 6
-"""Accepting state."""
-comptime OP_START_ANCHOR = 7
-"""Match only at start of text."""
-comptime OP_END_ANCHOR = 8
-"""Match only at end of text."""
+
+enum Opcode(Writable):
+    """Operation of a PikeVM instruction."""
+
+    case byte
+    """Match a specific byte."""
+    case range
+    """Match byte in range [lo, hi]."""
+    case char_class
+    """Match byte using a 256-bit lookup table (index into class_tables)."""
+    case any_char
+    """Match any byte except newline."""
+    case split
+    """Fork: add both targets to active states."""
+    case jump
+    """Unconditional jump."""
+    case accept
+    """Accepting state."""
+    case start_anchor
+    """Match only at start of text."""
+    case end_anchor
+    """Match only at end of text."""
 
 
 struct Instruction(Copyable, Movable, TrivialRegisterPassable):
     """A single PikeVM bytecode instruction."""
 
-    var opcode: Int
-    """Instruction opcode (OP_BYTE, OP_SPLIT, etc.)."""
+    var opcode: Opcode
+    """What the instruction does."""
     var arg0: Int
     """First argument (byte value, jump target, range lo, class index)."""
     var arg1: Int
     """Second argument (split second target, range hi)."""
 
-    def __init__(out self, opcode: Int, arg0: Int = 0, arg1: Int = 0):
+    def __init__(out self, opcode: Opcode, arg0: Int = 0, arg1: Int = 0):
         self.opcode = opcode
         self.arg0 = arg0
         self.arg1 = arg1
@@ -83,7 +75,7 @@ struct Program(Copyable, Movable, Sized):
     var instructions: List[Instruction]
     """Flat instruction array, pre-allocated to avoid reallocs during compilation."""
     var class_tables: List[SIMD[DType.uint8, 256]]
-    """Lookup tables for OP_CLASS instructions."""
+    """Lookup tables for Opcode.char_class instructions."""
 
     def __init__(out self):
         self.instructions = List[Instruction](capacity=MAX_STATES)
@@ -92,7 +84,7 @@ struct Program(Copyable, Movable, Sized):
     def __len__(self) -> Int:
         return len(self.instructions)
 
-    def emit(mut self, opcode: Int, arg0: Int = 0, arg1: Int = 0) -> Int:
+    def emit(mut self, opcode: Opcode, arg0: Int = 0, arg1: Int = 0) -> Int:
         """Emit an instruction and return its index."""
         var idx = len(self.instructions)
         self.instructions.append(Instruction(opcode, arg0, arg1))
@@ -132,36 +124,39 @@ def compile_ast(ast: ASTNode) -> Program:
     """
     var program = Program()
 
-    if ast.type == RE and ast.get_children_len() > 0:
+    if ast.type == .root and ast.get_children_len() > 0:
         _compile_node(ast.get_child(0), program)
 
-    _ = program.emit(OP_MATCH)
+    _ = program.emit(Opcode.accept)
     return program^
 
 
 def _compile_node(node: ASTNode, mut program: Program):
     """Compile a single AST node into bytecode."""
 
-    if node.type == GROUP:
-        _compile_group(node, program)
-    elif node.type == OR:
-        _compile_or(node, program)
-    elif node.type == ELEMENT:
-        _compile_element(node, program)
-    elif node.type == DIGIT:
-        _compile_char_class_node(node, program)
-    elif node.type == WORD:
-        _compile_char_class_node(node, program)
-    elif node.type == SPACE:
-        _compile_char_class_node(node, program)
-    elif node.type == RANGE:
-        _compile_char_class_node(node, program)
-    elif node.type == WILDCARD:
-        _compile_wildcard(node, program)
-    elif node.type == START:
-        _ = program.emit(OP_START_ANCHOR)
-    elif node.type == END:
-        _ = program.emit(OP_END_ANCHOR)
+    match node.type:
+        case .group:
+            _compile_group(node, program)
+        case .alternation:
+            _compile_or(node, program)
+        case .element:
+            _compile_element(node, program)
+        case .digit:
+            _compile_char_class_node(node, program)
+        case .word:
+            _compile_char_class_node(node, program)
+        case .space:
+            _compile_char_class_node(node, program)
+        case .range:
+            _compile_char_class_node(node, program)
+        case .wildcard:
+            _compile_wildcard(node, program)
+        case .start:
+            _ = program.emit(Opcode.start_anchor)
+        case .end:
+            _ = program.emit(Opcode.end_anchor)
+        case .root | .negation:
+            pass
 
 
 def _compile_group(node: ASTNode, mut program: Program):
@@ -183,7 +178,7 @@ def _compile_quantified(node: ASTNode, mut program: Program):
 
     # {0,1} = ? (optional)
     if min_rep == 0 and max_rep == 1:
-        var split_pc = program.emit(OP_SPLIT, 0, 0)
+        var split_pc = program.emit(Opcode.split, 0, 0)
         var body_start = len(program)
         _compile_node(node, program)
         var after = len(program)
@@ -205,7 +200,7 @@ def _compile_quantified(node: ASTNode, mut program: Program):
         # Emit (max - min) optional copies
         var splits = List[Int](capacity=max_rep - min_rep)
         for _ in range(max_rep - min_rep):
-            var split_pc = program.emit(OP_SPLIT, 0, 0)
+            var split_pc = program.emit(Opcode.split, 0, 0)
             splits.append(split_pc)
             _compile_node(node, program)
         # Patch all splits to jump past the optional parts
@@ -220,10 +215,10 @@ def _compile_quantified(node: ASTNode, mut program: Program):
         for _ in range(min_rep):
             _compile_node(node, program)
         # Greedy loop: SPLIT(body, after); body; JUMP(split)
-        var split_pc = program.emit(OP_SPLIT, 0, 0)
+        var split_pc = program.emit(Opcode.split, 0, 0)
         var body_start = len(program)
         _compile_node(node, program)
-        _ = program.emit(OP_JUMP, split_pc)
+        _ = program.emit(Opcode.jump, split_pc)
         var after = len(program)
         program.patch(split_pc, arg0=body_start, arg1=after)
         return
@@ -242,10 +237,10 @@ def _compile_or(node: ASTNode, mut program: Program):
     ref left = node.get_child(0)
     ref right = node.get_child(1)
 
-    var split_pc = program.emit(OP_SPLIT, 0, 0)
+    var split_pc = program.emit(Opcode.split, 0, 0)
     var left_start = len(program)
     _compile_node(left, program)
-    var jump_pc = program.emit(OP_JUMP, 0)
+    var jump_pc = program.emit(Opcode.jump, 0)
     var right_start = len(program)
     _compile_node(right, program)
     var after = len(program)
@@ -257,15 +252,14 @@ def _compile_or(node: ASTNode, mut program: Program):
 def _compile_element(node: ASTNode, mut program: Program):
     """Compile an ELEMENT node (literal byte)."""
     var val = node.get_value()
-    if val:
-        var ch = val.value()
+    if case .some(ch) = val:
         if ch.byte_length() > 0:
-            _ = program.emit(OP_BYTE, Int(ch.unsafe_ptr()[unsafe_offset=0]))
+            _ = program.emit(Opcode.byte, Int(ch.unsafe_ptr()[unsafe_offset=0]))
 
 
 def _compile_wildcard(node: ASTNode, mut program: Program):
     """Compile a WILDCARD node (. matches any except newline)."""
-    _ = program.emit(OP_ANY)
+    _ = program.emit(Opcode.any_char)
 
 
 def _compile_char_class_node(node: ASTNode, mut program: Program):
@@ -273,12 +267,12 @@ def _compile_char_class_node(node: ASTNode, mut program: Program):
     256-byte lookup table for O(1) membership testing."""
     var table = SIMD[DType.uint8, 256](0)
 
-    if node.type == DIGIT or node.type == WORD or node.type == SPACE:
+    if node.type == .digit or node.type == .word or node.type == .space:
         # Use _expand_character_range which handles these via fast paths
         var expanded = _expand_character_range(node.type, "")
         for b in expanded.bytes():
             table[Int(b)] = 1
-    elif node.type == RANGE and node.get_value():
+    elif node.type == .range and node.get_value():
         var raw = node.get_value().value()
         # Strip brackets if present
         var inner = raw
@@ -330,7 +324,7 @@ def _compile_char_class_node(node: ASTNode, mut program: Program):
             table[c] = 1 - table[c]
 
     var class_idx = program.add_class_table(table)
-    _ = program.emit(OP_CLASS, class_idx)
+    _ = program.emit(Opcode.char_class, class_idx)
 
 
 # ===-----------------------------------------------------------------------===#
@@ -383,34 +377,35 @@ struct PikeVMEngine(Copyable, Movable):
             seen[pc] = 1
             ref inst = self.program.instructions[pc]
 
-            if inst.opcode == OP_BYTE:
-                self.first_byte_filter[inst.arg0] = 1
-                matching_bytes += 1
-            elif inst.opcode == OP_CLASS:
-                ref table = self.program.class_tables[inst.arg0]
-                for c in range(256):
-                    if table[c] != 0:
+            match inst.opcode:
+                case .byte:
+                    self.first_byte_filter[inst.arg0] = 1
+                    matching_bytes += 1
+                case .char_class:
+                    ref table = self.program.class_tables[inst.arg0]
+                    for c in range(256):
+                        if table[c] != 0:
+                            self.first_byte_filter[c] = 1
+                            matching_bytes += 1
+                case .range:
+                    for c in range(inst.arg0, inst.arg1 + 1):
                         self.first_byte_filter[c] = 1
                         matching_bytes += 1
-            elif inst.opcode == OP_RANGE:
-                for c in range(inst.arg0, inst.arg1 + 1):
-                    self.first_byte_filter[c] = 1
-                    matching_bytes += 1
-            elif inst.opcode == OP_ANY:
-                # Matches everything except newline - filter won't help
-                self.has_filter = False
-                return
-            elif inst.opcode == OP_MATCH:
-                # Empty match possible - filter won't help
-                self.has_filter = False
-                return
-            elif inst.opcode == OP_SPLIT:
-                stack.append(inst.arg0)
-                stack.append(inst.arg1)
-            elif inst.opcode == OP_JUMP:
-                stack.append(inst.arg0)
-            elif inst.opcode == OP_START_ANCHOR or inst.opcode == OP_END_ANCHOR:
-                stack.append(pc + 1)
+                case .any_char:
+                    # Matches everything except newline - filter won't help
+                    self.has_filter = False
+                    return
+                case .accept:
+                    # Empty match possible - filter won't help
+                    self.has_filter = False
+                    return
+                case .split:
+                    stack.append(inst.arg0)
+                    stack.append(inst.arg1)
+                case .jump:
+                    stack.append(inst.arg0)
+                case .start_anchor | .end_anchor:
+                    stack.append(pc + 1)
 
         # Filter is useful if it excludes at least half the byte values
         self.has_filter = matching_bytes < 128
@@ -469,8 +464,7 @@ struct PikeVMEngine(Copyable, Movable):
                     pos += 1
                     continue
                 var result = self._run(text, pos)
-                if result:
-                    ref m = result.value()
+                if case .some(m) = result:
                     matches.append(m)
                     if m.end_idx == m.start_idx:
                         pos += 1
@@ -482,8 +476,7 @@ struct PikeVMEngine(Copyable, Movable):
 
         while pos <= text_len:
             var result = self._run(text, pos)
-            if result:
-                ref m = result.value()
+            if case .some(m) = result:
                 matches.append(m)
                 if m.end_idx == m.start_idx:
                     pos += 1
@@ -530,7 +523,7 @@ struct PikeVMEngine(Copyable, Movable):
 
             # Check for match states
             for i in range(cur_count):
-                if self.program.instructions[cur_pcs[i]].opcode == OP_MATCH:
+                if self.program.instructions[cur_pcs[i]].opcode == .accept:
                     match_end = pos
 
             if pos == text_len:
@@ -543,50 +536,53 @@ struct PikeVMEngine(Copyable, Movable):
                 var pc = cur_pcs[i]
                 ref inst = self.program.instructions[pc]
 
-                if inst.opcode == OP_BYTE:
-                    if ch == inst.arg0:
-                        self._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                elif inst.opcode == OP_CLASS:
-                    if self.program.class_tables[inst.arg0][ch] != 0:
-                        self._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                elif inst.opcode == OP_ANY:
-                    if ch != 10:
-                        self._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                elif inst.opcode == OP_RANGE:
-                    if ch >= inst.arg0 and ch <= inst.arg1:
-                        self._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
+                match inst.opcode:
+                    case .byte:
+                        if ch == inst.arg0:
+                            self._add_state(
+                                nxt_pcs,
+                                nxt_count,
+                                nxt_seen,
+                                pc + 1,
+                                text_ptr,
+                                pos + 1,
+                                text_len,
+                            )
+                    case .char_class:
+                        if self.program.class_tables[inst.arg0][ch] != 0:
+                            self._add_state(
+                                nxt_pcs,
+                                nxt_count,
+                                nxt_seen,
+                                pc + 1,
+                                text_ptr,
+                                pos + 1,
+                                text_len,
+                            )
+                    case .any_char:
+                        if ch != 10:
+                            self._add_state(
+                                nxt_pcs,
+                                nxt_count,
+                                nxt_seen,
+                                pc + 1,
+                                text_ptr,
+                                pos + 1,
+                                text_len,
+                            )
+                    case .range:
+                        if ch >= inst.arg0 and ch <= inst.arg1:
+                            self._add_state(
+                                nxt_pcs,
+                                nxt_count,
+                                nxt_seen,
+                                pc + 1,
+                                text_ptr,
+                                pos + 1,
+                                text_len,
+                            )
+                    case .split | .jump | .accept | .start_anchor | .end_anchor:
+                        pass
 
             # Swap: copy next -> current, zero next
             for i in range(nxt_count):
@@ -616,35 +612,36 @@ struct PikeVMEngine(Copyable, Movable):
 
         ref inst = self.program.instructions[pc]
 
-        if inst.opcode == OP_SPLIT:
-            seen[pc] = 1
-            self._add_state(
-                pcs, count, seen, inst.arg0, text_ptr, pos, text_len
-            )
-            self._add_state(
-                pcs, count, seen, inst.arg1, text_ptr, pos, text_len
-            )
-        elif inst.opcode == OP_JUMP:
-            seen[pc] = 1
-            self._add_state(
-                pcs, count, seen, inst.arg0, text_ptr, pos, text_len
-            )
-        elif inst.opcode == OP_START_ANCHOR:
-            if pos == 0:
+        match inst.opcode:
+            case .split:
                 seen[pc] = 1
                 self._add_state(
-                    pcs, count, seen, pc + 1, text_ptr, pos, text_len
+                    pcs, count, seen, inst.arg0, text_ptr, pos, text_len
                 )
-        elif inst.opcode == OP_END_ANCHOR:
-            if pos == text_len:
+                self._add_state(
+                    pcs, count, seen, inst.arg1, text_ptr, pos, text_len
+                )
+            case .jump:
                 seen[pc] = 1
                 self._add_state(
-                    pcs, count, seen, pc + 1, text_ptr, pos, text_len
+                    pcs, count, seen, inst.arg0, text_ptr, pos, text_len
                 )
-        else:
-            seen[pc] = 1
-            pcs[count] = pc
-            count += 1
+            case .start_anchor:
+                if pos == 0:
+                    seen[pc] = 1
+                    self._add_state(
+                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
+                    )
+            case .end_anchor:
+                if pos == text_len:
+                    seen[pc] = 1
+                    self._add_state(
+                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
+                    )
+            case _:
+                seen[pc] = 1
+                pcs[count] = pc
+                count += 1
 
 
 # ===-----------------------------------------------------------------------===#
@@ -694,7 +691,7 @@ struct LazyDFA(Copyable, Movable):
     var _filter_hi_nibble: SIMD[DType.uint8, 16]
     """High-nibble lookup table for SIMD first-byte scan."""
     var has_end_anchor: Bool
-    """True if program contains OP_END_ANCHOR. The lazy DFA's cached
+    """True if program contains Opcode.end_anchor. The lazy DFA's cached
     is_match flag is position-dependent for $ patterns, so we skip
     lazy DFA and fall back to backtracking NFA for correctness."""
 
@@ -703,7 +700,7 @@ struct LazyDFA(Copyable, Movable):
         self._filter_hi_nibble = SIMD[DType.uint8, 16](0)
         self.has_end_anchor = False
         for i in range(len(pikevm.program)):
-            if pikevm.program.instructions[i].opcode == OP_END_ANCHOR:
+            if pikevm.program.instructions[i].opcode == .end_anchor:
                 self.has_end_anchor = True
                 break
         self.pikevm = pikevm^
@@ -797,8 +794,7 @@ struct LazyDFA(Copyable, Movable):
                     break
                 pos = candidate
                 var result = self._run_lazy(text, pos)
-                if result:
-                    ref m = result.value()
+                if case .some(m) = result:
                     matches.append(m)
                     pos = max(pos + 1, m.end_idx)
                 else:
@@ -807,8 +803,7 @@ struct LazyDFA(Copyable, Movable):
 
         while pos <= text_len:
             var result = self._run_lazy(text, pos)
-            if result:
-                ref m = result.value()
+            if case .some(m) = result:
                 matches.append(m)
                 pos = max(pos + 1, m.end_idx)
             else:
@@ -889,50 +884,53 @@ struct LazyDFA(Copyable, Movable):
                 continue
             ref inst = self.pikevm.program.instructions[pc]
 
-            if inst.opcode == OP_BYTE:
-                if ch == inst.arg0:
-                    self.pikevm._add_state(
-                        nxt_pcs,
-                        nxt_count,
-                        nxt_seen,
-                        pc + 1,
-                        text_ptr,
-                        pos + 1,
-                        text_len,
-                    )
-            elif inst.opcode == OP_CLASS:
-                if self.pikevm.program.class_tables[inst.arg0][ch] != 0:
-                    self.pikevm._add_state(
-                        nxt_pcs,
-                        nxt_count,
-                        nxt_seen,
-                        pc + 1,
-                        text_ptr,
-                        pos + 1,
-                        text_len,
-                    )
-            elif inst.opcode == OP_ANY:
-                if ch != 10:
-                    self.pikevm._add_state(
-                        nxt_pcs,
-                        nxt_count,
-                        nxt_seen,
-                        pc + 1,
-                        text_ptr,
-                        pos + 1,
-                        text_len,
-                    )
-            elif inst.opcode == OP_RANGE:
-                if ch >= inst.arg0 and ch <= inst.arg1:
-                    self.pikevm._add_state(
-                        nxt_pcs,
-                        nxt_count,
-                        nxt_seen,
-                        pc + 1,
-                        text_ptr,
-                        pos + 1,
-                        text_len,
-                    )
+            match inst.opcode:
+                case .byte:
+                    if ch == inst.arg0:
+                        self.pikevm._add_state(
+                            nxt_pcs,
+                            nxt_count,
+                            nxt_seen,
+                            pc + 1,
+                            text_ptr,
+                            pos + 1,
+                            text_len,
+                        )
+                case .char_class:
+                    if self.pikevm.program.class_tables[inst.arg0][ch] != 0:
+                        self.pikevm._add_state(
+                            nxt_pcs,
+                            nxt_count,
+                            nxt_seen,
+                            pc + 1,
+                            text_ptr,
+                            pos + 1,
+                            text_len,
+                        )
+                case .any_char:
+                    if ch != 10:
+                        self.pikevm._add_state(
+                            nxt_pcs,
+                            nxt_count,
+                            nxt_seen,
+                            pc + 1,
+                            text_ptr,
+                            pos + 1,
+                            text_len,
+                        )
+                case .range:
+                    if ch >= inst.arg0 and ch <= inst.arg1:
+                        self.pikevm._add_state(
+                            nxt_pcs,
+                            nxt_count,
+                            nxt_seen,
+                            pc + 1,
+                            text_ptr,
+                            pos + 1,
+                            text_len,
+                        )
+                case .split | .jump | .accept | .start_anchor | .end_anchor:
+                    pass
 
         if nxt_count == 0:
             return LAZY_DFA_DEAD
@@ -981,6 +979,6 @@ struct LazyDFA(Copyable, Movable):
         """Check if any PC in the NFA set is a MATCH instruction."""
         for pc in range(len(self.pikevm.program)):
             if nfa_set[pc] != 0:
-                if self.pikevm.program.instructions[pc].opcode == OP_MATCH:
+                if self.pikevm.program.instructions[pc].opcode == .accept:
                     return True
         return False

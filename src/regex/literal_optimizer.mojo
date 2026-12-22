@@ -7,16 +7,6 @@ including literal extraction, selection of optimal search strings, and prefilter
 
 from regex.ast import (
     ASTNode,
-    RE,
-    ELEMENT,
-    WILDCARD,
-    SPACE,
-    DIGIT,
-    RANGE,
-    START,
-    END,
-    OR,
-    GROUP,
 )
 
 
@@ -134,10 +124,10 @@ def extract_literals(ast: ASTNode) -> LiteralSet:
     """
     var result = LiteralSet()
 
-    if ast.type == RE and ast.has_children():
+    if ast.type == .root and ast.has_children():
         ref child = ast.get_child(0)
         _extract_from_node(child, result, 0, True, True)
-    elif ast.type == GROUP:
+    elif ast.type == .group:
         # Handle case where AST is already a GROUP
         _extract_from_node(ast, result, 0, True, True)
 
@@ -161,7 +151,7 @@ def _extract_from_node(
         is_required: Whether literals in this branch are required
         at_start: Whether we're still at the start of the pattern
     """
-    if node.type == ELEMENT:
+    if node.type == .element:
         # Single literal character
         if node.min >= 1 and node.get_value():
             if node.max == 1:
@@ -184,14 +174,14 @@ def _extract_from_node(
                         is_required=is_required,
                     )
 
-    elif node.type == GROUP:
+    elif node.type == .group:
         # Handle groups - extract literals from group contents
         if node.min >= 1:  # Group must appear at least once
             # Check if this is a nested structure
             if node.get_children_len() == 1:
                 ref child = node.get_child(0)
                 # If single child is GROUP or OR, process it directly
-                if child.type == GROUP or child.type == OR:
+                if child.type == .group or child.type == .alternation:
                     _extract_from_node(
                         child, result, offset, is_required, at_start
                     )
@@ -200,7 +190,7 @@ def _extract_from_node(
             # Regular group - extract sequence
             _extract_sequence(node, offset, is_required, at_start, result)
 
-    elif node.type == OR:
+    elif node.type == .alternation:
         # For alternation, literals are only required if they appear in ALL branches
         # Simplified: just check direct children of OR node
         var common_prefix = _find_common_prefix_simple(node)
@@ -218,11 +208,11 @@ def _extract_from_node(
             ref child = node.get_child(i)
             _extract_from_node(child, result, offset, False, at_start)
 
-    elif node.type == START:
+    elif node.type == .start:
         # Start anchor doesn't contribute literals but maintains position info
         pass
 
-    elif node.type == END:
+    elif node.type == .end:
         # End anchor doesn't contribute literals
         pass
 
@@ -248,7 +238,7 @@ def _extract_sequence(
         ref child = group.get_child(i)
 
         if (
-            child.type == ELEMENT
+            child.type == .element
             and child.min == 1
             and child.max == 1
             and child.get_value()
@@ -270,9 +260,9 @@ def _extract_sequence(
                 current_literal = ""
 
             # Handle non-literal child
-            if child.type == START:
+            if child.type == .start:
                 continue  # Anchors don't affect offset
-            elif child.type == END:
+            elif child.type == .end:
                 continue
             else:
                 # Other types break the sequence and add to offset
@@ -312,7 +302,7 @@ def _find_common_prefix_simple(or_node: ASTNode) -> String:
 
 def _collect_or_prefixes(node: ASTNode, mut prefixes: List[String]):
     """Recursively collect prefixes from OR tree structure."""
-    if node.type != OR:
+    if node.type != .alternation:
         # This is a leaf - get its prefix
         var prefix = _get_prefix_literal(node)
         if prefix.byte_length() > 0:
@@ -327,13 +317,13 @@ def _collect_or_prefixes(node: ASTNode, mut prefixes: List[String]):
 def _get_prefix_literal(node: ASTNode) -> String:
     """Get the literal prefix of a node, if any."""
     if (
-        node.type == ELEMENT
+        node.type == .element
         and node.min >= 1
         and node.max >= 1
         and node.get_value()
     ):
         return String(node.get_value().value())
-    elif node.type == GROUP and node.min >= 1:
+    elif node.type == .group and node.min >= 1:
         # For groups, extract the full literal sequence
         var literals = LiteralSet(capacity=node.get_children_len())
         _extract_sequence(node, 0, True, True, literals)
@@ -364,7 +354,7 @@ def has_literal_prefix(ast: ASTNode) -> Bool:
     Returns:
         True if pattern has a literal prefix suitable for optimization.
     """
-    if ast.type != RE or not ast.has_children():
+    if ast.type != .root or not ast.has_children():
         return False
 
     ref first_child = ast.get_child(0)
@@ -373,23 +363,24 @@ def has_literal_prefix(ast: ASTNode) -> Bool:
 
 def _has_literal_prefix_node(node: ASTNode) -> Bool:
     """Check if a node represents or starts with a literal prefix."""
-    if node.type == START:
-        # Skip start anchor and check next
-        # Note: This is simplified - would need to check siblings in full impl
-        return False
-    elif node.type == ELEMENT:
-        return node.min >= 1 and node.max >= 1
-    elif node.type == GROUP:
-        if node.min >= 1 and node.get_children_len() > 0:
-            # Check if first child is START anchor, if so check second child
-            ref first_child = node.get_child(0)
-            if first_child.type == START and node.get_children_len() > 1:
-                return _has_literal_prefix_node(node.get_child(1))
-            else:
-                return _has_literal_prefix_node(first_child)
-        return False
-    else:
-        return False
+    match node.type:
+        case .start:
+            # Skip start anchor and check next
+            # Note: This is simplified - would need to check siblings in full impl
+            return False
+        case .element:
+            return node.min >= 1 and node.max >= 1
+        case .group:
+            if node.min >= 1 and node.get_children_len() > 0:
+                # Check if first child is START anchor, if so check second child
+                ref first_child = node.get_child(0)
+                if first_child.type == .start and node.get_children_len() > 1:
+                    return _has_literal_prefix_node(node.get_child(1))
+                else:
+                    return _has_literal_prefix_node(first_child)
+            return False
+        case _:
+            return False
 
 
 def extract_literal_prefix(ast: ASTNode) -> String:

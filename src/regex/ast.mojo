@@ -18,51 +18,60 @@ from regex.aliases import (
 )
 
 
-comptime RE = 0
-comptime ELEMENT = 1
-comptime WILDCARD = 2
-comptime SPACE = 3
-comptime DIGIT = 4
-comptime WORD = 5
-comptime RANGE = 6
-comptime START = 7
-comptime END = 8
-comptime OR = 9
-comptime NOT = 10
-comptime GROUP = 11
+enum NodeKind(Writable):
+    """The kind of an AST node."""
 
-# Range classification tags, precomputed at AST build time so that
-# _match_range / _apply_quantifier_simd can switch on an Int instead
-# of doing per-character string comparisons.
-comptime RANGE_KIND_NONE = 0  # not a RANGE node
-comptime RANGE_KIND_LOWERCASE = 1  # [a-z]
-comptime RANGE_KIND_UPPERCASE = 2  # [A-Z]
-comptime RANGE_KIND_DIGITS = 3  # [0-9]
-comptime RANGE_KIND_ALNUM = 4  # [a-zA-Z0-9]
-comptime RANGE_KIND_ALPHA = 5  # [a-zA-Z]
-comptime RANGE_KIND_COMPLEX_ALNUM = 6  # [a-zA-Z0-9...] with extra chars
-comptime RANGE_KIND_OTHER = 7  # anything else
+    case root
+    """The whole pattern, wrapping a single GROUP or OR child."""
+    case element
+    """A one-byte literal."""
+    case wildcard
+    """`.`"""
+    case space
+    """`\\s`"""
+    case digit
+    """`\\d`"""
+    case word
+    """`\\w`"""
+    case range
+    """A bracketed character class."""
+    case start
+    """The `^` anchor."""
+    case end
+    """The `$` anchor."""
+    case alternation
+    """`a|b`, always with two children."""
+    case negation
+    """Negation of its only child."""
+    case group
+    """A sequence, capturing or not."""
+
+
+enum RangeKind(Writable):
+    """Classification of a character class, precomputed when the AST is built so
+    that matching never compares pattern text per character."""
+
+    case none
+    """Not a character class."""
+    case lowercase
+    """`[a-z]`."""
+    case uppercase
+    """`[A-Z]`."""
+    case digits
+    """`[0-9]`."""
+    case alnum
+    """`[a-zA-Z0-9]`."""
+    case alpha
+    """`[a-zA-Z]`."""
+    case complex_alnum
+    """[a-zA-Z0-9...] with extra characters."""
+    case other
+    """Anything else."""
+
 
 # Threshold for complex character class patterns (e.g. [a-zA-Z0-9._%+-]).
 # Shared between classify_range_kind() and nfa.mojo's _match_range fallback.
 comptime COMPLEX_CHAR_CLASS_THRESHOLD = 10
-
-comptime LEAF_ELEMS: SIMD[DType.int8, 8] = [
-    Int8(ELEMENT),
-    Int8(WILDCARD),
-    Int8(SPACE),
-    Int8(DIGIT),
-    Int8(WORD),
-    Int8(RANGE),
-    Int8(START),
-    Int8(END),
-]
-comptime SIMD_QUANTIFIERS: SIMD[DType.int8, 4] = [
-    Int8(SPACE),
-    Int8(DIGIT),
-    Int8(WORD),
-    Int8(RANGE),
-]
 
 
 struct ASTNode(Copyable, Equatable, Writable):
@@ -72,7 +81,7 @@ struct ASTNode(Copyable, Equatable, Writable):
     copying, moving and destroying a tree need no hand-written code and
     children are borrowed with `get_child()` under the parent's origin."""
 
-    var type: Int
+    var type: NodeKind
     """The type of AST node (e.g., ELEMENT, GROUP, RANGE, etc.)."""
     var value: String
     """Pattern text of a leaf node. Empty for GROUP, OR, NOT and RE."""
@@ -86,15 +95,15 @@ struct ASTNode(Copyable, Equatable, Writable):
     """Maximum number of matches for quantifiers (-1 for unlimited)."""
     var positive_logic: Bool
     """For character ranges: True for [abc], False for [^abc]."""
-    var range_kind: Int
-    """Precomputed RANGE_KIND_* tag for RANGE nodes. Eliminates per-character
+    var range_kind: RangeKind
+    """Precomputed RangeKind for RANGE nodes. Eliminates per-character
     string comparisons in _match_range / _apply_quantifier_simd."""
     var group_id: Int
     """1-based capturing group ID for GROUP nodes (-1 if non-capturing)."""
 
     def __init__(
         out self,
-        type: Int,
+        type: NodeKind,
         var value: String = "",
         var children: List[Self] = List[Self](),
         *,
@@ -102,7 +111,7 @@ struct ASTNode(Copyable, Equatable, Writable):
         min: Int = 1,
         max: Int = 1,
         positive_logic: Bool = True,
-        range_kind: Int = RANGE_KIND_NONE,
+        range_kind: RangeKind = RangeKind.none,
         group_id: Int = -1,
     ):
         """Initialize a node. It matches exactly once by default."""
@@ -129,10 +138,11 @@ struct ASTNode(Copyable, Equatable, Writable):
     @always_inline
     def is_leaf(self) -> Bool:
         """Check if the AST node is a leaf node."""
-        if LEAF_ELEMS.eq(SIMD[DType.int8, 8](self.type)).reduce_or():
-            return True
-        else:
-            return False
+        match self.type:
+            case .root | .alternation | .negation | .group:
+                return False
+            case _:
+                return True
 
     @always_inline
     def is_simd_optimizable(self, min_matches: Int, max_matches: Int) -> Bool:
@@ -141,7 +151,12 @@ struct ASTNode(Copyable, Equatable, Writable):
         Only use SIMD for patterns that will truly benefit, avoiding overhead
         for simple cases that can be handled more efficiently by regular matching.
         """
-        if not SIMD_QUANTIFIERS.eq(Int8(self.type)).reduce_or():
+        if self.type not in (
+            NodeKind.space,
+            NodeKind.digit,
+            NodeKind.word,
+            NodeKind.range,
+        ):
             return False
 
         if min_matches == 1 and max_matches == 1:
@@ -151,13 +166,13 @@ struct ASTNode(Copyable, Equatable, Writable):
         if max_matches == -1:  # Unlimited quantifiers like *, +
             # Predefined types (DIGIT, WORD, SPACE) use cached SIMD matchers
             # so the overhead is minimal even for small min_matches
-            if self.type == DIGIT or self.type == WORD or self.type == SPACE:
+            if self.type == .digit or self.type == .word or self.type == .space:
                 return min_matches >= 1
             # For RANGE and other types, require more repetition to justify SIMD
             return min_matches > 3
         elif max_matches > 8:  # Large bounded quantifiers {9,} or {5,20}
             return True
-        elif self.type == RANGE and self.get_value():
+        elif self.type == .range and self.get_value():
             # Complex character classes benefit more from SIMD
             return (
                 self.get_value().value().byte_length() > 8
@@ -167,13 +182,13 @@ struct ASTNode(Copyable, Equatable, Writable):
 
     def is_match(self, value: String, str_i: Int = 0, str_len: Int = 0) -> Bool:
         """Check if the node matches a given value."""
-        if self.type == START:
+        if self.type == .start:
             return str_i == 0
-        elif self.type == END:
+        elif self.type == .end:
             return str_i == str_len
         elif value.byte_length() == 1:
             return self.is_match_char(Int(value.as_bytes()[0]), str_i, str_len)
-        elif self.type == ELEMENT:
+        elif self.type == .element:
             return self.get_value() and (self.get_value().value() == value)
         return False
 
@@ -182,50 +197,49 @@ struct ASTNode(Copyable, Equatable, Writable):
         self, ch_code: Int, str_i: Int = 0, str_len: Int = 0
     ) -> Bool:
         """Check if the node matches a character code without allocating."""
-        if self.type == ELEMENT:
-            var value = self.get_value()
-            if value:
-                ref val = value.value()
+        match self.type:
+            case .element:
+                var value = self.get_value()
+                if case .some(val) = value:
+                    return (
+                        val.byte_length() == 1
+                        and Int(val.unsafe_ptr()[unsafe_offset=0]) == ch_code
+                    )
+                return False
+            case .wildcard:
+                return ch_code != CHAR_NEWLINE
+            case .space:
                 return (
-                    val.byte_length() == 1
-                    and Int(val.unsafe_ptr()[unsafe_offset=0]) == ch_code
+                    ch_code == CHAR_SPACE
+                    or ch_code == CHAR_TAB_CHAR
+                    or ch_code == CHAR_NEWLINE
+                    or ch_code == CHAR_CR
+                    or ch_code == CHAR_FF
                 )
-            return False
-        elif self.type == WILDCARD:
-            return ch_code != CHAR_NEWLINE
-        elif self.type == SPACE:
-            return (
-                ch_code == CHAR_SPACE
-                or ch_code == CHAR_TAB_CHAR
-                or ch_code == CHAR_NEWLINE
-                or ch_code == CHAR_CR
-                or ch_code == CHAR_FF
-            )
-        elif self.type == DIGIT:
-            return CHAR_ZERO <= ch_code <= CHAR_NINE
-        elif self.type == WORD:
-            # O(1) range checks instead of O(n) string search
-            return (
-                (CHAR_A <= ch_code <= CHAR_Z)
-                or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-                or ch_code == CHAR_UNDERSCORE
-            )
-        elif self.type == RANGE:
-            var ch_found = False
-            var value = self.get_value()
-            if value:
-                ref range_pattern = value.value()
-                ch_found = self._is_char_in_range_by_code(
-                    ch_code, range_pattern
+            case .digit:
+                return CHAR_ZERO <= ch_code <= CHAR_NINE
+            case .word:
+                # O(1) range checks instead of O(n) string search
+                return (
+                    (CHAR_A <= ch_code <= CHAR_Z)
+                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
+                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                    or ch_code == CHAR_UNDERSCORE
                 )
-            return not (ch_found ^ self.positive_logic)
-        elif self.type == START:
-            return str_i == 0
-        elif self.type == END:
-            return str_i == str_len
-        else:
-            return False
+            case .range:
+                var ch_found = False
+                var value = self.get_value()
+                if case .some(range_pattern) = value:
+                    ch_found = self._is_char_in_range_by_code(
+                        ch_code, range_pattern
+                    )
+                return not (ch_found ^ self.positive_logic)
+            case .start:
+                return str_i == 0
+            case .end:
+                return str_i == str_len
+            case _:
+                return False
 
     def _is_char_in_range_by_code(
         self,
@@ -304,27 +318,27 @@ struct ASTNode(Copyable, Equatable, Writable):
 
 def Element(var value: String) -> ASTNode:
     """Create a literal node."""
-    return ASTNode(ELEMENT, value^)
+    return ASTNode(NodeKind.element, value^)
 
 
 def WildcardElement() -> ASTNode:
     """Create a `.` node."""
-    return ASTNode(WILDCARD, ".")
+    return ASTNode(NodeKind.wildcard, ".")
 
 
 def SpaceElement() -> ASTNode:
     """Create a `\\s` node."""
-    return ASTNode(SPACE, "\\s")
+    return ASTNode(NodeKind.space, "\\s")
 
 
 def DigitElement() -> ASTNode:
     """Create a `\\d` node."""
-    return ASTNode(DIGIT, "\\d")
+    return ASTNode(NodeKind.digit, "\\d")
 
 
 def WordElement() -> ASTNode:
     """Create a `\\w` node."""
-    return ASTNode(WORD, "\\w")
+    return ASTNode(NodeKind.word, "\\w")
 
 
 @always_inline
@@ -352,22 +366,22 @@ def _has_range_seq(pattern: StringSpan, lo: Int, hi: Int) -> Bool:
 
 
 @always_inline
-def classify_range_kind(pattern: StringSpan) -> Int:
-    """Classify a RANGE pattern into a RANGE_KIND_* tag at build time.
+def classify_range_kind(pattern: StringSpan) -> RangeKind:
+    """Classify a RANGE pattern into a RangeKind at build time.
 
     This runs once when the AST is constructed so that per-character matching
     can switch on an Int instead of doing string comparisons.
     """
     if pattern == "[a-z]":
-        return RANGE_KIND_LOWERCASE
+        return RangeKind.lowercase
     if pattern == "[A-Z]":
-        return RANGE_KIND_UPPERCASE
+        return RangeKind.uppercase
     if pattern == "[0-9]":
-        return RANGE_KIND_DIGITS
+        return RangeKind.digits
     if pattern == "[a-zA-Z0-9]" or pattern == "[0-9a-zA-Z]":
-        return RANGE_KIND_ALNUM
+        return RangeKind.alnum
     if pattern == "[a-zA-Z]":
-        return RANGE_KIND_ALPHA
+        return RangeKind.alpha
     # Check for complex alphanumeric patterns like [a-zA-Z0-9._%+-].
     # The length gate (inner length = pattern length minus the two
     # brackets) short-circuits short explicit classes before the byte
@@ -380,15 +394,15 @@ def classify_range_kind(pattern: StringSpan) -> Int:
             and _has_range_seq(pattern, ord("A"), ord("Z"))
             and _has_range_seq(pattern, ord("0"), ord("9"))
         ):
-            return RANGE_KIND_COMPLEX_ALNUM
-    return RANGE_KIND_OTHER
+            return RangeKind.complex_alnum
+    return RangeKind.other
 
 
 def RangeElement(var value: String, is_positive_logic: Bool = True) -> ASTNode:
     """Create a character class node, classifying its range up front."""
     var kind = classify_range_kind(value)
     return ASTNode(
-        RANGE,
+        NodeKind.range,
         value^,
         positive_logic=is_positive_logic,
         range_kind=kind,
@@ -397,22 +411,22 @@ def RangeElement(var value: String, is_positive_logic: Bool = True) -> ASTNode:
 
 def StartElement() -> ASTNode:
     """Create a `^` anchor node."""
-    return ASTNode(START, "^")
+    return ASTNode(NodeKind.start, "^")
 
 
 def EndElement() -> ASTNode:
     """Create a `$` anchor node."""
-    return ASTNode(END, "$")
+    return ASTNode(NodeKind.end, "$")
 
 
 def OrNode(var left: ASTNode, var right: ASTNode) -> ASTNode:
     """Create an alternation between two branches."""
-    return ASTNode(OR, children=[left^, right^])
+    return ASTNode(NodeKind.alternation, children=[left^, right^])
 
 
 def NotNode(var child: ASTNode) -> ASTNode:
     """Create a negation of `child`."""
-    return ASTNode(NOT, children=[child^], min=0, max=0)
+    return ASTNode(NodeKind.negation, children=[child^], min=0, max=0)
 
 
 def GroupNode(
@@ -422,7 +436,7 @@ def GroupNode(
 ) -> ASTNode:
     """Create a group matching `children` in sequence."""
     return ASTNode(
-        GROUP,
+        NodeKind.group,
         children=children^,
         capturing_group=capturing_group,
         group_id=group_id,

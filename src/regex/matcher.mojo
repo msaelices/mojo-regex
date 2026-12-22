@@ -36,7 +36,6 @@ from regex.pikevm import (
     PikeVMEngine,
     LazyDFA,
     Program,
-    OP_END_ANCHOR,
 )
 from regex.onepass import OnePassNFA, compile_onepass
 from regex.simd_ops import simd_find_byte
@@ -107,12 +106,12 @@ def create_optimized_prefilter(
 
 
 def _program_has_end_anchor(program: Program) -> Bool:
-    """True iff `program` contains an OP_END_ANCHOR instruction. Used to
+    """True iff `program` contains an Opcode.end_anchor instruction. Used to
     gate OnePass NFA compilation at NFAMatcher construction: only
     `$`-anchored patterns benefit, and skipping the compile for others
     avoids a Program copy + state-graph walk on every regex build."""
     for i in range(len(program)):
-        if program.instructions[i].opcode == OP_END_ANCHOR:
+        if program.instructions[i].opcode == .end_anchor:
             return True
     return False
 
@@ -129,22 +128,17 @@ def _find_rare_required_byte(
     Used to enable the memchr-style sparse-findall prefilter for patterns
     like `[a-zA-Z0-9._%+-]+@[...]\\.[...]` where `@` is a rare required
     byte outside the first-element class."""
-    from regex.ast import (
-        RE as RE_KIND,
-        GROUP as GROUP_KIND,
-        ELEMENT as ELEMENT_KIND,
-    )
 
     # Unwrap RE -> single GROUP child (typical parser output)
-    if ast.type == RE_KIND and ast.get_children_len() == 1:
+    if ast.type == .root and ast.get_children_len() == 1:
         return _find_rare_required_byte(ast.get_child(0), first_class_lookup)
     ref node = ast
-    if node.type != GROUP_KIND:
+    if node.type != .group:
         return -1
 
     for i in range(node.get_children_len()):
         ref child = node.get_child(i)
-        if child.type != ELEMENT_KIND:
+        if child.type != .element:
             continue
         # Required: min >= 1 and not optional. max == 1 means fixed one
         # occurrence; max == -1 with min >= 1 means `+` quantifier,
@@ -152,9 +146,8 @@ def _find_rare_required_byte(
         if child.min < 1:
             continue
         var val = child.get_value()
-        if not val:
+        guard case .some(s) = val else:
             continue
-        ref s = val.value()
         if s.byte_length() != 1:
             continue
         var byte = Int(s.unsafe_ptr()[unsafe_offset=0])
@@ -165,11 +158,10 @@ def _find_rare_required_byte(
 
 def check_ast_for_anchors(ast: ASTNode) -> Bool:
     """Check if AST contains start or end anchors."""
-    from regex.ast import START, END, RE, GROUP
 
-    if ast.type == START or ast.type == END:
+    if ast.type == .start or ast.type == .end:
         return True
-    elif ast.type == GROUP or ast.type == RE:
+    elif ast.type == .group or ast.type == .root:
         for i in range(ast.get_children_len()):
             if check_ast_for_anchors(ast.get_child(i)):
                 return True
@@ -569,7 +561,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             self.literal_info = OptimizedLiteralInfo(None, False, False)
             self.is_exact_literal = False
             self.prefilter = None
-            self.complexity = PatternComplexity(PatternComplexity.SIMPLE)
+            self.complexity = PatternComplexity.simple
             self.dfa_matcher = DFAMatcher()
             self.use_pure_dfa = False  # Special wildcard handling
             self._use_dfa = False
@@ -652,7 +644,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         self.nfa_matcher = NFAMatcher(ast, pattern)
 
         # Create DFA matcher if pattern is simple enough
-        if self.complexity.value == PatternComplexity.SIMPLE:
+        if self.complexity == .simple:
             try:
                 self.dfa_matcher = DFAMatcher(ast, pattern)
                 self._use_dfa = Bool(self.dfa_matcher)
@@ -757,8 +749,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # Fast path: Exact literal bypass (only for non-anchored patterns)
         if self.is_exact_literal and not self.literal_info.has_anchors:
             var best_literal = self.literal_info.get_best_required_literal()
-            if best_literal:
-                var literal = best_literal.value()
+            if case .some(literal) = best_literal:
                 # Simple bounds check to avoid issues
                 if start >= text.byte_length():
                     return None
@@ -774,10 +765,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             var candidate_pos = self.prefilter.value().find_first_candidate(
                 text, start
             )
-            if not candidate_pos:
+            guard case .some(search_start) = candidate_pos else:
                 return None  # No candidates found
-
-            var search_start = candidate_pos.value()
             # Use appropriate engine for the filtered position
             if self._use_dfa:
                 return self.dfa_matcher.match_next(text, search_start)
@@ -807,8 +796,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 capacity=text_len >> 7 if text_len >= 1024 else 0
             )
             var best_literal = self.literal_info.get_best_required_literal()
-            if best_literal:
-                var literal = best_literal.value()
+            if case .some(literal) = best_literal:
                 var literal_len = literal.byte_length()
                 var text_len = text.byte_length()
 
@@ -1133,9 +1121,9 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         var complexity = self.matcher.get_complexity()
 
         var complexity_str: String
-        if complexity.value == PatternComplexity.SIMPLE:
+        if complexity == .simple:
             complexity_str = "SIMPLE"
-        elif complexity.value == PatternComplexity.MEDIUM:
+        elif complexity == .medium:
             complexity_str = "MEDIUM"
         else:
             complexity_str = "COMPLEX"

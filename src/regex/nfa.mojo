@@ -2,16 +2,6 @@ from std.memory import Pointer
 
 from regex.ast import (
     ASTNode,
-    DIGIT,
-    WORD,
-    SPACE,
-    RANGE_KIND_LOWERCASE,
-    RANGE_KIND_UPPERCASE,
-    RANGE_KIND_DIGITS,
-    RANGE_KIND_ALNUM,
-    RANGE_KIND_ALPHA,
-    RANGE_KIND_COMPLEX_ALNUM,
-    RANGE_KIND_OTHER,
     COMPLEX_CHAR_CLASS_THRESHOLD,
 )
 from regex.aliases import (
@@ -27,8 +17,6 @@ from regex.aliases import (
     CHAR_Z,
     CHAR_Z_UPPER,
     CHAR_ZERO,
-    SIMD_MATCHER_DIGITS,
-    SIMD_MATCHER_WHITESPACE,
     byte_in_string,
 )
 from regex.engine import Engine
@@ -100,8 +88,7 @@ struct NFAEngine(Copyable, Engine):
                 var literal_set = extract_literals(ast)
 
                 var best_literal = literal_set.get_best_literal()
-                if best_literal:
-                    ref best = best_literal.value()
+                if case .some(best) = best_literal:
                     if (
                         best.is_prefix
                         and best.is_required
@@ -657,80 +644,68 @@ struct NFAEngine(Copyable, Engine):
         Returns:
             Tuple of (success, final_position)
         """
-        from regex.ast import (
-            RE,
-            ELEMENT,
-            WILDCARD,
-            SPACE,
-            DIGIT,
-            WORD,
-            RANGE,
-            START,
-            END,
-            OR,
-            GROUP,
-        )
 
         # DEBUG: Uncomment to debug
         # print("DEBUG: _match_node type =", ast.type, "str_i =", str_i, "min =", ast.min, "max =", ast.max)
 
-        if ast.type == ELEMENT:
-            return self._match_element(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == WILDCARD:
-            return self._match_wildcard(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == SPACE:
-            return self._match_space(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == DIGIT:
-            return self._match_digit(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == WORD:
-            return self._match_word(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == RANGE:
-            return self._match_range(
-                ast, str, str_i, match_first_mode, required_start_pos
-            )
-        elif ast.type == START:
-            return self._match_start(ast, str_i)
-        elif ast.type == END:
-            return self._match_end(ast, str, str_i)
-        elif ast.type == OR:
-            return self._match_or(
-                ast,
-                str,
-                str_i,
-                matches,
-                match_first_mode,
-                required_start_pos,
-            )
-        elif ast.type == GROUP:
-            return self._match_group(
-                ast,
-                str,
-                str_i,
-                matches,
-                match_first_mode,
-                required_start_pos,
-            )
-        elif ast.type == RE:
-            return self._match_re(
-                ast,
-                str,
-                str_i,
-                matches,
-                match_first_mode,
-                required_start_pos,
-            )
-        else:
-            return (False, str_i)
+        match ast.type:
+            case .element:
+                return self._match_element(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .wildcard:
+                return self._match_wildcard(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .space:
+                return self._match_space(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .digit:
+                return self._match_digit(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .word:
+                return self._match_word(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .range:
+                return self._match_range(
+                    ast, str, str_i, match_first_mode, required_start_pos
+                )
+            case .start:
+                return self._match_start(ast, str_i)
+            case .end:
+                return self._match_end(ast, str, str_i)
+            case .alternation:
+                return self._match_or(
+                    ast,
+                    str,
+                    str_i,
+                    matches,
+                    match_first_mode,
+                    required_start_pos,
+                )
+            case .group:
+                return self._match_group(
+                    ast,
+                    str,
+                    str_i,
+                    matches,
+                    match_first_mode,
+                    required_start_pos,
+                )
+            case .root:
+                return self._match_re(
+                    ast,
+                    str,
+                    str_i,
+                    matches,
+                    match_first_mode,
+                    required_start_pos,
+                )
+            case _:
+                return (False, str_i)
 
     @always_inline
     def _match_element[
@@ -925,46 +900,47 @@ struct NFAEngine(Copyable, Engine):
         var ch_found = False
 
         var kind = ast.range_kind
-        if kind == RANGE_KIND_ALNUM:
-            ch_found = (
-                (CHAR_A <= ch_code <= CHAR_Z)
-                or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-            )
-        elif kind == RANGE_KIND_LOWERCASE:
-            ch_found = CHAR_A <= ch_code <= CHAR_Z
-        elif kind == RANGE_KIND_UPPERCASE:
-            ch_found = CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
-        elif kind == RANGE_KIND_DIGITS:
-            ch_found = CHAR_ZERO <= ch_code <= CHAR_NINE
-        elif kind == RANGE_KIND_ALPHA:
-            ch_found = (CHAR_A <= ch_code <= CHAR_Z) or (
-                CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
-            )
-        elif kind == RANGE_KIND_COMPLEX_ALNUM:
-            # Check alphanumeric first (common case), then special chars
-            if (
-                (CHAR_A <= ch_code <= CHAR_Z)
-                or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-            ):
-                ch_found = True
-            else:
+        match kind:
+            case .alnum:
+                ch_found = (
+                    (CHAR_A <= ch_code <= CHAR_Z)
+                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
+                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                )
+            case .lowercase:
+                ch_found = CHAR_A <= ch_code <= CHAR_Z
+            case .uppercase:
+                ch_found = CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
+            case .digits:
+                ch_found = CHAR_ZERO <= ch_code <= CHAR_NINE
+            case .alpha:
+                ch_found = (CHAR_A <= ch_code <= CHAR_Z) or (
+                    CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
+                )
+            case .complex_alnum:
+                # Check alphanumeric first (common case), then special chars
+                if (
+                    (CHAR_A <= ch_code <= CHAR_Z)
+                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
+                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                ):
+                    ch_found = True
+                else:
+                    var opt = ast.get_value()
+                    if case .some(range_pattern) = opt:
+                        var inner = range_pattern[
+                            byte = 1 : range_pattern.byte_length() - 1
+                        ]
+                        ch_found = byte_in_string(ch_code, inner)
+            case _:
+                # RangeKind.other: use direct byte-level range matching.
+                # _create_range_matcher returns None for all bracket patterns,
+                # so skip the indirection and go straight to the AST fallback.
                 var opt = ast.get_value()
-                if opt:
-                    ref range_pattern = opt.value()
-                    var inner = range_pattern[
-                        byte = 1 : range_pattern.byte_length() - 1
-                    ]
-                    ch_found = byte_in_string(ch_code, inner)
-        else:
-            # RANGE_KIND_OTHER: use direct byte-level range matching.
-            # _create_range_matcher returns None for all bracket patterns,
-            # so skip the indirection and go straight to the AST fallback.
-            var opt = ast.get_value()
-            if opt:
-                ref range_pattern = opt.value()
-                ch_found = ast._is_char_in_range_by_code(ch_code, range_pattern)
+                if case .some(range_pattern) = opt:
+                    ch_found = ast._is_char_in_range_by_code(
+                        ch_code, range_pattern
+                    )
 
         if ch_found == ast.positive_logic:
             return self._apply_quantifier(
@@ -1373,7 +1349,6 @@ struct NFAEngine(Copyable, Engine):
             return (True, str_i + char_consumed)
 
         # Try SIMD optimization for quantified character classes
-        from regex.ast import DIGIT, SPACE, RANGE
 
         if ast.is_simd_optimizable(min_matches, max_matches):
             # DEBUG: Uncomment to debug
@@ -1440,184 +1415,186 @@ struct NFAEngine(Copyable, Engine):
         Returns:
             Tuple of (success, final_position).
         """
-        from regex.ast import DIGIT, SPACE, WORD, RANGE
 
         var str_ptr = str.unsafe_ptr()
 
         # Use specialized matchers for better performance
-        if ast.type == DIGIT:
+        if ast.type == .digit:
             var digit_matcher = get_digit_matcher()
             return apply_quantifier_simd_generic(
                 digit_matcher, str, str_i, min_matches, max_matches
             )
-        elif ast.type == SPACE:
+        elif ast.type == .space:
             var whitespace_matcher = get_whitespace_matcher()
             return apply_quantifier_simd_generic(
                 whitespace_matcher, str, str_i, min_matches, max_matches
             )
-        elif ast.type == WORD:
+        elif ast.type == .word:
             var word_matcher = get_word_matcher()
             return apply_quantifier_simd_generic(
                 word_matcher, str, str_i, min_matches, max_matches
             )
-        elif ast.type == RANGE and ast.get_value():
+        elif ast.type == .range and ast.get_value():
             ref range_pattern = ast.get_value().value()
 
             # Switch on precomputed range_kind tag instead of per-invocation
             # string comparisons. Classification done at AST build time.
             var kind = ast.range_kind
-            if kind == RANGE_KIND_ALNUM:
-                var alnum_matcher = get_alnum_matcher()
-                if ast.positive_logic:
-                    return apply_quantifier_simd_generic(
-                        alnum_matcher, str, str_i, min_matches, max_matches
-                    )
-                else:
-                    return self._quantifier_negated_loop(
-                        alnum_matcher,
-                        str_ptr,
-                        str,
-                        str_i,
-                        min_matches,
-                        max_matches,
-                    )
-            elif kind == RANGE_KIND_LOWERCASE:
-                return self._quantifier_range_loop(
-                    CHAR_A,
-                    CHAR_Z,
-                    ast.positive_logic,
-                    str_ptr,
-                    str,
-                    str_i,
-                    min_matches,
-                    max_matches,
-                )
-            elif kind == RANGE_KIND_UPPERCASE:
-                return self._quantifier_range_loop(
-                    CHAR_A_UPPER,
-                    CHAR_Z_UPPER,
-                    ast.positive_logic,
-                    str_ptr,
-                    str,
-                    str_i,
-                    min_matches,
-                    max_matches,
-                )
-            elif kind == RANGE_KIND_DIGITS:
-                var digit_matcher = get_digit_matcher()
-                if ast.positive_logic:
-                    return apply_quantifier_simd_generic(
-                        digit_matcher, str, str_i, min_matches, max_matches
-                    )
-                else:
-                    return self._quantifier_negated_loop(
-                        digit_matcher,
-                        str_ptr,
-                        str,
-                        str_i,
-                        min_matches,
-                        max_matches,
-                    )
-            elif kind == RANGE_KIND_ALPHA:
-                var alpha_matcher = get_alpha_matcher()
-                if ast.positive_logic:
-                    return apply_quantifier_simd_generic(
-                        alpha_matcher, str, str_i, min_matches, max_matches
-                    )
-                else:
-                    return self._quantifier_negated_loop(
-                        alpha_matcher,
-                        str_ptr,
-                        str,
-                        str_i,
-                        min_matches,
-                        max_matches,
-                    )
-            elif kind == RANGE_KIND_COMPLEX_ALNUM:
-                var inner = range_pattern[
-                    byte = 1 : range_pattern.byte_length() - 1
-                ]
-                var pos = str_i
-                var match_count = 0
-                var actual_max = max_matches
-                if actual_max == -1:
-                    actual_max = str.byte_length() - str_i
-
-                while pos < str.byte_length() and match_count < actual_max:
-                    var ch_code = Int(str_ptr[unsafe_offset=pos])
-                    var is_match: Bool
-                    if (
-                        (CHAR_A <= ch_code <= CHAR_Z)
-                        or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                        or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-                    ):
-                        is_match = True
-                    else:
-                        is_match = byte_in_string(ch_code, inner)
-
-                    if is_match == ast.positive_logic:
-                        match_count += 1
-                        pos += 1
-                    else:
-                        break
-
-                if match_count >= min_matches:
-                    return (True, pos)
-                else:
-                    return (False, str_i)
-            else:
-                # RANGE_KIND_OTHER: try SIMD matcher, then general fallback
-                var range_matcher = self._create_range_matcher(range_pattern)
-                if range_matcher:
-                    ref matcher = range_matcher.value()
+            match kind:
+                case .alnum:
+                    var alnum_matcher = get_alnum_matcher()
                     if ast.positive_logic:
                         return apply_quantifier_simd_generic(
-                            matcher, str, str_i, min_matches, max_matches
+                            alnum_matcher, str, str_i, min_matches, max_matches
                         )
                     else:
-                        # CharacterClassSIMD negated loop (can't use
-                        # _quantifier_negated_loop which takes RangeBasedMatcher)
-                        var pos = str_i
-                        var match_count = 0
-                        var actual_max = max_matches
-                        if actual_max == -1:
-                            actual_max = str.byte_length() - str_i
-                        while (
-                            pos < str.byte_length() and match_count < actual_max
-                        ):
-                            var ch_code = Int(str_ptr[unsafe_offset=pos])
-                            if not matcher.contains(ch_code):
-                                match_count += 1
-                                pos += 1
-                            else:
-                                break
-                        if match_count >= min_matches:
-                            return (True, pos)
-                        else:
-                            return (False, str_i)
-
-                # Scalar fallback for ranges without SIMD matchers
-                var pos = str_i
-                var match_count = 0
-                var actual_max = max_matches
-                if actual_max == -1:
-                    actual_max = str.byte_length() - str_i
-
-                while pos < str.byte_length() and match_count < actual_max:
-                    var ch_code = Int(str_ptr[unsafe_offset=pos])
-                    var is_match = self._match_char_in_range(
-                        range_pattern, ch_code
+                        return self._quantifier_negated_loop(
+                            alnum_matcher,
+                            str_ptr,
+                            str,
+                            str_i,
+                            min_matches,
+                            max_matches,
+                        )
+                case .lowercase:
+                    return self._quantifier_range_loop(
+                        CHAR_A,
+                        CHAR_Z,
+                        ast.positive_logic,
+                        str_ptr,
+                        str,
+                        str_i,
+                        min_matches,
+                        max_matches,
                     )
-                    if is_match == ast.positive_logic:
-                        match_count += 1
-                        pos += 1
+                case .uppercase:
+                    return self._quantifier_range_loop(
+                        CHAR_A_UPPER,
+                        CHAR_Z_UPPER,
+                        ast.positive_logic,
+                        str_ptr,
+                        str,
+                        str_i,
+                        min_matches,
+                        max_matches,
+                    )
+                case .digits:
+                    var digit_matcher = get_digit_matcher()
+                    if ast.positive_logic:
+                        return apply_quantifier_simd_generic(
+                            digit_matcher, str, str_i, min_matches, max_matches
+                        )
                     else:
-                        break
+                        return self._quantifier_negated_loop(
+                            digit_matcher,
+                            str_ptr,
+                            str,
+                            str_i,
+                            min_matches,
+                            max_matches,
+                        )
+                case .alpha:
+                    var alpha_matcher = get_alpha_matcher()
+                    if ast.positive_logic:
+                        return apply_quantifier_simd_generic(
+                            alpha_matcher, str, str_i, min_matches, max_matches
+                        )
+                    else:
+                        return self._quantifier_negated_loop(
+                            alpha_matcher,
+                            str_ptr,
+                            str,
+                            str_i,
+                            min_matches,
+                            max_matches,
+                        )
+                case .complex_alnum:
+                    var inner = range_pattern[
+                        byte = 1 : range_pattern.byte_length() - 1
+                    ]
+                    var pos = str_i
+                    var match_count = 0
+                    var actual_max = max_matches
+                    if actual_max == -1:
+                        actual_max = str.byte_length() - str_i
 
-                if match_count >= min_matches:
-                    return (True, pos)
-                else:
-                    return (False, str_i)
+                    while pos < str.byte_length() and match_count < actual_max:
+                        var ch_code = Int(str_ptr[unsafe_offset=pos])
+                        var is_match: Bool
+                        if (
+                            (CHAR_A <= ch_code <= CHAR_Z)
+                            or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
+                            or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                        ):
+                            is_match = True
+                        else:
+                            is_match = byte_in_string(ch_code, inner)
+
+                        if is_match == ast.positive_logic:
+                            match_count += 1
+                            pos += 1
+                        else:
+                            break
+
+                    if match_count >= min_matches:
+                        return (True, pos)
+                    else:
+                        return (False, str_i)
+                case _:
+                    # RangeKind.other: try SIMD matcher, then general fallback
+                    var range_matcher = self._create_range_matcher(
+                        range_pattern
+                    )
+                    if case .some(matcher) = range_matcher:
+                        if ast.positive_logic:
+                            return apply_quantifier_simd_generic(
+                                matcher, str, str_i, min_matches, max_matches
+                            )
+                        else:
+                            # CharacterClassSIMD negated loop (can't use
+                            # _quantifier_negated_loop which takes RangeBasedMatcher)
+                            var pos = str_i
+                            var match_count = 0
+                            var actual_max = max_matches
+                            if actual_max == -1:
+                                actual_max = str.byte_length() - str_i
+                            while (
+                                pos < str.byte_length()
+                                and match_count < actual_max
+                            ):
+                                var ch_code = Int(str_ptr[unsafe_offset=pos])
+                                if not matcher.contains(ch_code):
+                                    match_count += 1
+                                    pos += 1
+                                else:
+                                    break
+                            if match_count >= min_matches:
+                                return (True, pos)
+                            else:
+                                return (False, str_i)
+
+                    # Scalar fallback for ranges without SIMD matchers
+                    var pos = str_i
+                    var match_count = 0
+                    var actual_max = max_matches
+                    if actual_max == -1:
+                        actual_max = str.byte_length() - str_i
+
+                    while pos < str.byte_length() and match_count < actual_max:
+                        var ch_code = Int(str_ptr[unsafe_offset=pos])
+                        var is_match = self._match_char_in_range(
+                            range_pattern, ch_code
+                        )
+                        if is_match == ast.positive_logic:
+                            match_count += 1
+                            pos += 1
+                        else:
+                            break
+
+                    if match_count >= min_matches:
+                        return (True, pos)
+                    else:
+                        return (False, str_i)
 
         return (False, str_i)
 
@@ -1737,8 +1714,7 @@ def match_first[
     var result = engine.match_first(text, 0)
 
     # Python's re.match only succeeds if match starts at position 0
-    if result:
-        ref m = result.value()
+    if case .some(m) = result:
         if m.start_idx == 0:
             return result
     return None

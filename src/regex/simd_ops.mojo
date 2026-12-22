@@ -21,17 +21,7 @@ from std.sys.info import simd_width_of
 from std.ffi import _Global
 
 from regex.aliases import (
-    SIMD_MATCHER_NONE,
-    SIMD_MATCHER_WHITESPACE,
-    SIMD_MATCHER_DIGITS,
-    SIMD_MATCHER_ALPHA_LOWER,
-    SIMD_MATCHER_ALPHA_UPPER,
-    SIMD_MATCHER_ALPHA,
-    SIMD_MATCHER_ALNUM,
-    SIMD_MATCHER_ALNUM_LOWER,
-    SIMD_MATCHER_ALNUM_UPPER,
-    SIMD_MATCHER_CUSTOM,
-    SIMD_MATCHER_WORD_CHARS,
+    SimdMatcherKind,
     DIGITS,
     WORD_CHARS,
     CHAR_A,
@@ -1114,7 +1104,7 @@ def simd_count_char(text: String, target_char: StringSpan) -> Int:
 
 
 # Global SIMD matchers dictionary type
-comptime SIMDMatchers = Dict[Int, CharacterClassSIMD]
+comptime SIMDMatchers = Dict[SimdMatcherKind, CharacterClassSIMD]
 
 # Global SIMD matchers cache
 comptime _SIMD_MATCHERS_GLOBAL = _Global["SIMDMatchers", _init_simd_matchers]
@@ -1135,10 +1125,10 @@ def _get_simd_matchers() -> Pointer[SIMDMatchers, MutUntrackedOrigin]:
 
 
 @always_inline
-def get_simd_matcher(matcher_type: Int) -> CharacterClassSIMD:
+def get_simd_matcher(matcher_type: SimdMatcherKind) -> CharacterClassSIMD:
     """Get a SIMD matcher by type from the global cache.
     Args:
-        matcher_type: One of the SIMD_MATCHER_* constants.
+        matcher_type: The predefined class.
     Returns:
         The corresponding CharacterClassSIMD matcher.
     """
@@ -1149,27 +1139,28 @@ def get_simd_matcher(matcher_type: Int) -> CharacterClassSIMD:
         return matchers_ptr[][matcher_type]
     except:
         var matcher: CharacterClassSIMD
-        if matcher_type == SIMD_MATCHER_WHITESPACE:
-            matcher = _create_whitespace()
-        elif matcher_type == SIMD_MATCHER_DIGITS:
-            matcher = _create_ascii_digits()
-        elif matcher_type == SIMD_MATCHER_ALPHA_LOWER:
-            matcher = _create_ascii_lowercase()
-        elif matcher_type == SIMD_MATCHER_ALPHA_UPPER:
-            matcher = _create_ascii_uppercase()
-        elif matcher_type == SIMD_MATCHER_ALPHA:
-            matcher = _create_ascii_alpha()
-        elif matcher_type == SIMD_MATCHER_ALNUM:
-            matcher = _create_ascii_alphanumeric()
-        elif matcher_type == SIMD_MATCHER_ALNUM_LOWER:
-            matcher = _create_ascii_alnum_lower()
-        elif matcher_type == SIMD_MATCHER_ALNUM_UPPER:
-            matcher = _create_ascii_alnum_upper()
-        elif matcher_type == SIMD_MATCHER_WORD_CHARS:
-            matcher = _create_word_chars()
-        else:
-            # Custom matcher, create empty one
-            matcher = CharacterClassSIMD("")
+        match matcher_type:
+            case .whitespace:
+                matcher = _create_whitespace()
+            case .digits:
+                matcher = _create_ascii_digits()
+            case .alpha_lower:
+                matcher = _create_ascii_lowercase()
+            case .alpha_upper:
+                matcher = _create_ascii_uppercase()
+            case .alpha:
+                matcher = _create_ascii_alpha()
+            case .alnum:
+                matcher = _create_ascii_alphanumeric()
+            case .alnum_lower:
+                matcher = _create_ascii_alnum_lower()
+            case .alnum_upper:
+                matcher = _create_ascii_alnum_upper()
+            case .word_chars:
+                matcher = _create_word_chars()
+            case _:
+                # Custom matcher, create empty one
+                matcher = CharacterClassSIMD("")
         matchers_ptr[][matcher_type] = matcher
         return matcher
 
@@ -1190,26 +1181,26 @@ def get_character_class_matcher(char_class: StringSpan) -> CharacterClassSIMD:
     """
     # Most common patterns - use cached SIMD matchers
     if char_class == DIGITS:
-        return get_simd_matcher(SIMD_MATCHER_DIGITS)
+        return get_simd_matcher(SimdMatcherKind.digits)
     elif char_class == WORD_CHARS:
-        return get_simd_matcher(SIMD_MATCHER_WORD_CHARS)
+        return get_simd_matcher(SimdMatcherKind.word_chars)
     elif char_class == " \t\n\r\f":  # Common whitespace pattern
-        return get_simd_matcher(SIMD_MATCHER_WHITESPACE)
+        return get_simd_matcher(SimdMatcherKind.whitespace)
     elif char_class == " \t\n\r\f\v":  # Extended whitespace with vertical tab
-        return get_simd_matcher(SIMD_MATCHER_WHITESPACE)
+        return get_simd_matcher(SimdMatcherKind.whitespace)
     elif char_class == "abcdefghijklmnopqrstuvwxyz":  # [a-z]
-        return get_simd_matcher(SIMD_MATCHER_ALPHA_LOWER)
+        return get_simd_matcher(SimdMatcherKind.alpha_lower)
     elif char_class == "ABCDEFGHIJKLMNOPQRSTUVWXYZ":  # [A-Z]
-        return get_simd_matcher(SIMD_MATCHER_ALPHA_UPPER)
+        return get_simd_matcher(SimdMatcherKind.alpha_upper)
     elif (
         char_class == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
     ):  # [a-zA-Z]
-        return get_simd_matcher(SIMD_MATCHER_ALPHA)
+        return get_simd_matcher(SimdMatcherKind.alpha)
     elif (
         char_class
         == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     ):  # [a-zA-Z0-9]
-        return get_simd_matcher(SIMD_MATCHER_ALNUM)
+        return get_simd_matcher(SimdMatcherKind.alnum)
     else:
         # Custom character class - create new matcher instance
         # These are not cached as they can be arbitrary patterns

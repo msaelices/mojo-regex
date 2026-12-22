@@ -18,7 +18,7 @@ def test_hybrid_matcher_simple_pattern() raises:
     var matcher = HybridMatcher("hello")
 
     # Should classify as SIMPLE and use DFA
-    assert_equal(matcher.get_complexity().value, PatternComplexity.SIMPLE)
+    assert_equal(matcher.get_complexity(), PatternComplexity.simple)
     assert_equal(matcher.get_engine_type(), "DFA")
 
     # Test matching

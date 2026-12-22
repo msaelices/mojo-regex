@@ -4,19 +4,11 @@ SIMD-optimized matchers for character classes using advanced byte lookup techniq
 Based on techniques from: http://0x80.pl/notesen/2018-10-18-simd-byte-lookup.html
 """
 
+from regex.aliases import SimdMatcherKind
 from std.os import abort
 from std.sys.info import simd_width_of
 from std.ffi import _Global
 from std.memory import Pointer
-from regex.aliases import (
-    SIMD_MATCHER_NONE,
-    SIMD_MATCHER_WHITESPACE,
-    SIMD_MATCHER_DIGITS,
-    SIMD_MATCHER_ALPHA,
-    SIMD_MATCHER_ALNUM,
-    SIMD_MATCHER_HEX_DIGITS,
-    SIMD_MATCHER_WORD_CHARS,
-)
 
 comptime SIMD_WIDTH = simd_width_of[DType.uint8]()
 
@@ -379,7 +371,7 @@ def analyze_character_class_pattern(pattern: String) -> String:
 
 
 # Global cache for RangeBasedMatcher instances
-comptime RangeMatchers = Dict[Int, RangeBasedMatcher]
+comptime RangeMatchers = Dict[SimdMatcherKind, RangeBasedMatcher]
 comptime _RANGE_MATCHERS_GLOBAL = _Global["RangeMatchers", _init_range_matchers]
 
 
@@ -398,7 +390,7 @@ def _get_range_matchers() -> Pointer[RangeMatchers, MutUntrackedOrigin]:
 
 
 # Global cache for NibbleBasedMatcher instances
-comptime NibbleMatchers = Dict[Int, NibbleBasedMatcher]
+comptime NibbleMatchers = Dict[SimdMatcherKind, NibbleBasedMatcher]
 comptime _NIBBLE_MATCHERS_GLOBAL = _Global[
     "NibbleMatchers", _init_nibble_matchers
 ]
@@ -418,40 +410,45 @@ def _get_nibble_matchers() -> Pointer[NibbleMatchers, MutUntrackedOrigin]:
         abort[prefix="ERROR:"](String(e))
 
 
-def _create_range_matcher_for_type(matcher_type: Int) -> RangeBasedMatcher:
+def _create_range_matcher_for_type(
+    matcher_type: SimdMatcherKind,
+) -> RangeBasedMatcher:
     """Create a new range matcher for the given type."""
     var matcher = RangeBasedMatcher()
 
-    if matcher_type == SIMD_MATCHER_DIGITS:
-        matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-    elif matcher_type == SIMD_MATCHER_ALPHA:
-        matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-        matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-    elif matcher_type == SIMD_MATCHER_ALNUM:
-        matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-        matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-        matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-    elif matcher_type == SIMD_MATCHER_HEX_DIGITS:
-        matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-        matcher.add_range(UInt8(ord("A")), UInt8(ord("F")))
-        matcher.add_range(UInt8(ord("a")), UInt8(ord("f")))
-    elif matcher_type == SIMD_MATCHER_WORD_CHARS:
-        matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-        matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-        matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-        matcher.add_range(
-            UInt8(ord("_")), UInt8(ord("_"))
-        )  # Single character range for underscore
+    match matcher_type:
+        case .digits:
+            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+        case .alpha:
+            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
+            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
+        case .alnum:
+            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
+            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
+            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+        case .hex_digits:
+            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+            matcher.add_range(UInt8(ord("A")), UInt8(ord("F")))
+            matcher.add_range(UInt8(ord("a")), UInt8(ord("f")))
+        case .word_chars:
+            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
+            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
+            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+            matcher.add_range(
+                UInt8(ord("_")), UInt8(ord("_"))
+            )  # Single character range for underscore
+        case _:
+            pass
 
     return matcher
 
 
 @always_inline
-def get_range_matcher(matcher_type: Int) -> RangeBasedMatcher:
+def get_range_matcher(matcher_type: SimdMatcherKind) -> RangeBasedMatcher:
     """Get a range matcher by type from the global cache.
 
     Args:
-        matcher_type: One of the SIMD_MATCHER_* constants.
+        matcher_type: The predefined class.
 
     Returns:
         The corresponding RangeBasedMatcher instance.
@@ -472,31 +469,31 @@ def get_range_matcher(matcher_type: Int) -> RangeBasedMatcher:
 @always_inline
 def get_digit_matcher() -> RangeBasedMatcher:
     """Get cached digit matcher instance."""
-    return get_range_matcher(SIMD_MATCHER_DIGITS)
+    return get_range_matcher(SimdMatcherKind.digits)
 
 
 @always_inline
 def get_alpha_matcher() -> RangeBasedMatcher:
     """Get cached alpha matcher instance."""
-    return get_range_matcher(SIMD_MATCHER_ALPHA)
+    return get_range_matcher(SimdMatcherKind.alpha)
 
 
 @always_inline
 def get_alnum_matcher() -> RangeBasedMatcher:
     """Get cached alphanumeric matcher instance."""
-    return get_range_matcher(SIMD_MATCHER_ALNUM)
+    return get_range_matcher(SimdMatcherKind.alnum)
 
 
 @always_inline
 def get_hex_digit_matcher() -> RangeBasedMatcher:
     """Get cached hex digit matcher instance."""
-    return get_range_matcher(SIMD_MATCHER_HEX_DIGITS)
+    return get_range_matcher(SimdMatcherKind.hex_digits)
 
 
 @always_inline
 def get_word_matcher() -> RangeBasedMatcher:
     """Get cached word character matcher instance."""
-    return get_range_matcher(SIMD_MATCHER_WORD_CHARS)
+    return get_range_matcher(SimdMatcherKind.word_chars)
 
 
 @always_inline
@@ -507,9 +504,9 @@ def get_whitespace_matcher() -> NibbleBasedMatcher:
 
     # Try to get from cache
     try:
-        return matchers[SIMD_MATCHER_WHITESPACE]
+        return matchers[SimdMatcherKind.whitespace]
     except:
         # Create and cache the matcher
         var matcher = _create_whitespace_matcher()
-        matchers[SIMD_MATCHER_WHITESPACE] = matcher
+        matchers[SimdMatcherKind.whitespace] = matcher
         return matcher
