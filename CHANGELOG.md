@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Mojo 1.3.0, recursive AST and enums
+
+- Moves to **Mojo 1.3.0**. `mojo package` is deprecated, so CI builds a `.mojoc` with `mojo precompile`.
+- `ASTNode` is an owned recursive value (`List[Self]` children) instead of a 560 byte handle into a leaked arena. 20,000 parses grew the process by 472 MiB before and by 4 KiB now, and sequences are no longer limited to 256 elements.
+- Node kinds, range kinds, opcodes, token kinds, SIMD matcher kinds and `PatternComplexity` are enums dispatched with exhaustive `match`.
+- Fixes: `|` and other empty alternations crashed the process, `\t` matched a backslash instead of a tab, and `sub()` applied a stale template when a replacement buffer was reused.
+- Stable bench, 3-run medians over 88 benchmarks against 1.0.0: geometric mean ratio 0.974, 32 faster and 23 slower by more than 10%. Several of the slower ones run identical machine code at a different alignment.
+
 ## v0.21.0 (2026-08-01)
 
 ### Stable Mojo 1.0.0 (PR #180)
