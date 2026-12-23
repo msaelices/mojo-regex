@@ -1,4 +1,4 @@
-from std.memory import Pointer
+from std.memory import ArcPointer, Pointer
 
 from regex.ast import (
     ASTNode,
@@ -56,8 +56,9 @@ struct NFAEngine(Copyable, Engine):
 
     var pattern: String
     """The regex pattern string to match against."""
-    var regex: Optional[ASTNode]
-    """Compiled AST representation of the current regex pattern."""
+    var regex: Optional[ArcPointer[ASTNode]]
+    """AST of the pattern, or None if it does not parse. Never modified, so
+    copies share it: `compile_regex` copies the engine on every cache hit."""
     var literal_prefix: String
     """Extracted literal prefix for optimization."""
     var has_literal_optimization: Bool
@@ -78,10 +79,10 @@ struct NFAEngine(Copyable, Engine):
         self.is_prefix_literal = False
 
         try:
-            self.regex = parse(pattern)
+            self.regex = ArcPointer(parse(pattern))
 
             if self.regex:
-                ref ast = self.regex.value()
+                ref ast = self.regex.value()[]
                 var analyzer = PatternAnalyzer()
                 _ = analyzer.classify(ast)
 
@@ -167,7 +168,7 @@ struct NFAEngine(Copyable, Engine):
         )
         if not self.regex:
             return matches^
-        ref ast = self.regex.value()
+        ref ast = self.regex.value()[]
 
         # Use smart MatchList container with lazy allocation
         var current_pos = 0
@@ -342,7 +343,7 @@ struct NFAEngine(Copyable, Engine):
                 pass
             return None
 
-        ref ast = self.regex.value()
+        ref ast = self.regex.value()[]
         var result = self._match_node(
             ast,
             text,
@@ -376,7 +377,7 @@ struct NFAEngine(Copyable, Engine):
         if not self.regex:
             return None
 
-        ref ast = self.regex.value()
+        ref ast = self.regex.value()[]
         var search_pos = start
 
         # Fast path: .* prefix with literal suffix. Only safe without newlines.
@@ -482,7 +483,7 @@ struct NFAEngine(Copyable, Engine):
         var empty_groups = List[Match[O]]()
         if not self.regex:
             return (None, empty_groups^)
-        ref ast = self.regex.value()
+        ref ast = self.regex.value()[]
 
         var search_pos = start
         var matches = List[Match[O]](capacity=8)
