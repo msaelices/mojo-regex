@@ -1,16 +1,25 @@
 # Changelog
 
-## Unreleased
+## v0.22.0 (2026-12-23)
 
-### Mojo 1.3.0, recursive AST and enums
+### Mojo 1.3.0, recursive AST and enums (PR #186)
 
-- Moves to **Mojo 1.3.0**. `mojo package` is deprecated, so CI builds a `.mojoc` with `mojo precompile`.
+- Moves to **Mojo 1.3.0** (pin `mojo ==1.3.0`), which is now required; stay on v0.21.0 for Mojo 1.0.0. The regex functions keep the same names and arguments. `mojo package` is deprecated, so CI builds a `.mojoc` with `mojo precompile`.
 - `ASTNode` is an owned recursive value (`List[Self]` children) instead of a 560 byte handle into a leaked arena. 20,000 parses grew the process by 472 MiB before and by 4 KiB now, and sequences are no longer limited to 256 elements.
 - Node kinds, range kinds, opcodes, token kinds, SIMD matcher kinds and `PatternComplexity` are enums dispatched with exhaustive `match`.
 - Fixes: `|` and other empty alternations crashed the process, `\t` matched a backslash instead of a tab, and `sub()` applied a stale template when a replacement buffer was reused.
 - Stable bench, 5-run medians over 88 benchmarks against 1.0.0: overall a tie (geometric mean ratio 0.984, within run-to-run noise), with 18 faster and 24 slower by more than 10%. The slowest (`*_quantifiers`, up to 1.5x) are branch alignment on a CPU with the JCC erratum: with branches aligned that group is 6% faster than before. `literal_prefix_long` is slower because of the standard library `find`.
 
 ## v0.21.0 (2026-08-01)
+
+### `split()` (PR #182)
+
+- New top-level `split(pattern, text, maxsplit=0)`, equivalent to Python's `re.split`: it returns the text between matches, with empty fields for adjacent, leading and trailing separators. A negative `maxsplit` performs no split, as in Python. Capture groups are not added to the result.
+
+### Packaging and benchmark fixes for Mojo 1.0.0 (PRs #183, #184)
+
+- `mojo package src/regex` failed under 1.0.0 with 33 errors, mostly `len()` on strings, which is now `byte_length()`. CI builds the package on every run so this cannot regress unnoticed (#184).
+- The benchmark harness no longer crashes on an out-of-bounds slice when printing a median (#183).
 
 ### Stable Mojo 1.0.0 (PR #180)
 
