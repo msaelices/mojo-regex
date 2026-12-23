@@ -12,9 +12,9 @@ byte.
 Unlike `LazyDFA`, this engine:
 - Compiles all transitions ahead of time (eagerly), so there is no
   cache-miss cost during matching.
-- Handles `$` anchor correctly by keeping `OP_END_ANCHOR` in the state
+- Handles `$` anchor correctly by keeping `Opcode.end_anchor` in the state
   set and firing it only at `pos == text_len`, whereas `LazyDFA` drops
-  `OP_END_ANCHOR` from cached state sets (correctness issue PR #132).
+  `Opcode.end_anchor` from cached state sets (correctness issue PR #132).
 - Rejects patterns that are not one-pass (returns `None` from
   `compile_onepass`), in which case callers fall back to `LazyDFA` or
   the backtracking NFA.
@@ -31,15 +31,6 @@ from regex.matching import Match, MatchList
 from regex.pikevm import (
     Program,
     Instruction,
-    OP_BYTE,
-    OP_RANGE,
-    OP_CLASS,
-    OP_ANY,
-    OP_SPLIT,
-    OP_JUMP,
-    OP_MATCH,
-    OP_START_ANCHOR,
-    OP_END_ANCHOR,
     MAX_STATES,
 )
 
@@ -68,10 +59,10 @@ def _epsilon_close(
     at_end: Bool = False,
 ) -> SIMD[DType.uint8, MAX_STATES]:
     """Compute the set of PCs reachable from `start_pcs` via epsilon
-    transitions only. Byte-consuming ops (OP_BYTE, OP_CLASS, OP_ANY,
-    OP_RANGE) are kept in the closure (they are "waiting for input");
-    `OP_START_ANCHOR` fires when `at_start`, `OP_END_ANCHOR` fires when
-    `at_end`. Other ops are either traversed (OP_SPLIT, OP_JUMP) or
+    transitions only. Byte-consuming ops (Opcode.byte, Opcode.char_class, Opcode.any_char,
+    Opcode.range) are kept in the closure (they are "waiting for input");
+    `Opcode.start_anchor` fires when `at_start`, `Opcode.end_anchor` fires when
+    `at_end`. Other ops are either traversed (Opcode.split, Opcode.jump) or
     retained in the set.
     """
     var result = SIMD[DType.uint8, MAX_STATES](0)
@@ -87,23 +78,26 @@ def _epsilon_close(
             continue
         result[pc] = 1
         ref inst = program.instructions[pc]
-        if inst.opcode == OP_SPLIT:
-            stack[stack_len] = inst.arg0
-            stack_len += 1
-            stack[stack_len] = inst.arg1
-            stack_len += 1
-        elif inst.opcode == OP_JUMP:
-            stack[stack_len] = inst.arg0
-            stack_len += 1
-        elif inst.opcode == OP_START_ANCHOR:
-            if at_start:
-                stack[stack_len] = pc + 1
+        match inst.opcode:
+            case .split:
+                stack[stack_len] = inst.arg0
                 stack_len += 1
-        elif inst.opcode == OP_END_ANCHOR:
-            if at_end:
-                stack[stack_len] = pc + 1
+                stack[stack_len] = inst.arg1
                 stack_len += 1
-        # OP_BYTE, OP_CLASS, OP_ANY, OP_RANGE, OP_MATCH: retain in
+            case .jump:
+                stack[stack_len] = inst.arg0
+                stack_len += 1
+            case .start_anchor:
+                if at_start:
+                    stack[stack_len] = pc + 1
+                    stack_len += 1
+            case .end_anchor:
+                if at_end:
+                    stack[stack_len] = pc + 1
+                    stack_len += 1
+            case .byte | .range | .char_class | .any_char | .accept:
+                pass
+        # Opcode.byte, Opcode.char_class, Opcode.any_char, Opcode.range, Opcode.accept: retain in
         # closure, do not advance past.
     return result
 
@@ -113,10 +107,10 @@ def _set_contains_match(
     program: Program,
     nfa_set: SIMD[DType.uint8, MAX_STATES],
 ) -> Bool:
-    """True iff any PC in `nfa_set` is an OP_MATCH instruction."""
+    """True iff any PC in `nfa_set` is an Opcode.accept instruction."""
     for pc in range(len(program)):
         if nfa_set[pc] != 0:
-            if program.instructions[pc].opcode == OP_MATCH:
+            if program.instructions[pc].opcode == .accept:
                 return True
     return False
 
@@ -125,8 +119,8 @@ def _closure_reaches_match_with_end_anchor(
     program: Program,
     nfa_set: SIMD[DType.uint8, MAX_STATES],
 ) -> Bool:
-    """True iff the epsilon closure of `nfa_set` with `OP_END_ANCHOR`
-    fired reaches OP_MATCH. Used at compile time to precompute the
+    """True iff the epsilon closure of `nfa_set` with `Opcode.end_anchor`
+    fired reaches Opcode.accept. Used at compile time to precompute the
     per-state answer; at match time the cached Bool is a single load."""
     var start_pcs = Array[Int, MAX_STATES](uninitialized=True)
     var count = 0
@@ -161,19 +155,16 @@ def _hash_set(nfa_set: SIMD[DType.uint8, MAX_STATES]) -> UInt64:
 
     var u64_view = bitcast[DType.uint64, NUM_U64](nfa_set)
 
-    @parameter
-    def xor_op[
-        w: Int
-    ](a: SIMD[DType.uint64, w], b: SIMD[DType.uint64, w]) -> SIMD[
-        DType.uint64, w
-    ]:
-        return a ^ b
-
     # XOR reduction is native on AVX2 (vpxor on ymm registers). A SIMD
     # multiply over 64 u64 lanes would fall back to scalar without
     # AVX-512 (vpmullq), so skip it in the reduction and apply one
     # scalar mix to diffuse bits at the end.
-    var reduced = (u64_view ^ mixers).reduce[xor_op]()
+    var reduced = (u64_view ^ mixers).reduce(
+        lambda [w: SIMDLength](
+            a: SIMD[DType.uint64, w], b: SIMD[DType.uint64, w]
+        ) -> SIMD[DType.uint64, w]: a
+        ^ b
+    )
     return (reduced ^ 0xCBF29CE484222325) * 0x100000001B3
 
 
@@ -199,9 +190,9 @@ def compile_onepass(
     var has_end_anchor = False
     for i in range(prog_len):
         ref op = program.instructions[i].opcode
-        if op == OP_START_ANCHOR:
+        if op == .start_anchor:
             has_start_anchor = True
-        elif op == OP_END_ANCHOR:
+        elif op == .end_anchor:
             has_end_anchor = True
 
     # Seed the worklist with the start state.
@@ -242,10 +233,10 @@ def compile_onepass(
                 continue
             var opc = program.instructions[pc].opcode
             if (
-                opc == OP_BYTE
-                or opc == OP_CLASS
-                or opc == OP_ANY
-                or opc == OP_RANGE
+                opc == .byte
+                or opc == .char_class
+                or opc == .any_char
+                or opc == .range
             ):
                 active_pcs[active_count] = pc
                 active_count += 1
@@ -257,14 +248,17 @@ def compile_onepass(
                 var pc = active_pcs[i]
                 ref inst = program.instructions[pc]
                 var fires = False
-                if inst.opcode == OP_BYTE:
-                    fires = byte == inst.arg0
-                elif inst.opcode == OP_CLASS:
-                    fires = program.class_tables[inst.arg0][byte] != 0
-                elif inst.opcode == OP_ANY:
-                    fires = byte != 10  # `.` excludes newline
-                elif inst.opcode == OP_RANGE:
-                    fires = inst.arg0 <= byte <= inst.arg1
+                match inst.opcode:
+                    case .byte:
+                        fires = byte == inst.arg0
+                    case .char_class:
+                        fires = program.class_tables[inst.arg0][byte] != 0
+                    case .any_char:
+                        fires = byte != 10  # `.` excludes newline
+                    case .range:
+                        fires = inst.arg0 <= byte <= inst.arg1
+                    case .split | .jump | .accept | .start_anchor | .end_anchor:
+                        pass
                 if fires:
                     next_pcs[next_count] = pc + 1
                     next_count += 1
@@ -403,13 +397,13 @@ struct OnePassState(Copyable, Movable):
 
     var nfa_set: SIMD[DType.uint8, MAX_STATES]
     """PCs active in this state. Only consulted at end of text to fire
-    pending OP_END_ANCHOR transitions. Also used to flag accepting."""
+    pending Opcode.end_anchor transitions. Also used to flag accepting."""
     var is_match: Bool
-    """True when OP_MATCH is in `nfa_set` (the pattern can complete
+    """True when Opcode.accept is in `nfa_set` (the pattern can complete
     here without consuming more input, ignoring any pending `$`)."""
     var is_end_match: Bool
     """True when the `$`-anchor end-of-text fixup starting from this
-    state reaches OP_MATCH. Precomputed at compile_onepass time so the
+    state reaches Opcode.accept. Precomputed at compile_onepass time so the
     per-call `match_first` end-of-text fixup is a single field load
     instead of a state-set DFS walk."""
     var transitions: Array[Int, 256]
@@ -468,7 +462,7 @@ struct OnePassNFA(Copyable, Movable):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Match the pattern starting exactly at `start`. Returns None
         if the pattern cannot match here (e.g. `^` anchor with start > 0,
         or no accepting state reached).
@@ -513,7 +507,7 @@ struct OnePassNFA(Copyable, Movable):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Search for the first match at or after `start` (like
         `re.search`). Honours `^` by only trying position 0."""
         if self.has_start_anchor:
@@ -528,7 +522,7 @@ struct OnePassNFA(Copyable, Movable):
         return None
 
     @always_inline
-    def match_all[O: ImmOrigin](self, text: StringSlice[O]) -> MatchList[O]:
+    def match_all[O: ImmOrigin](self, text: StringSpan[O]) -> MatchList[O]:
         var text_len = text.byte_length()
         var matches = MatchList[O](
             capacity=text_len >> 7 if text_len >= 1024 else 0
@@ -541,8 +535,7 @@ struct OnePassNFA(Copyable, Movable):
         var pos = 0
         while pos <= text_len:
             var m = self.match_first(text, pos)
-            if m:
-                ref mref = m.value()
+            if case .some(mref) = m:
                 matches.append(mref)
                 if mref.end_idx == mref.start_idx:
                     pos += 1  # avoid infinite loop on zero-width

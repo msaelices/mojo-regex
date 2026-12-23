@@ -1,7 +1,7 @@
 from std.time import perf_counter_ns as now
 from std.sys.info import simd_width_of
 
-alias SIMD_WIDTH = 16  # Test with 16-byte chunks for optimal performance
+comptime SIMD_WIDTH = 16  # Test with 16-byte chunks for optimal performance
 
 
 trait SIMDMatcher:
@@ -46,8 +46,7 @@ struct NibbleBasedMatcher(
         var low_nibbles = chunk & 0x0F
         var high_nibbles = (chunk >> 4) & 0x0F
 
-        @parameter
-        if size == 16:
+        comptime if size == 16:
             # Fast path for 16-byte chunks
             var low_match = self.low_nibble_lut._dynamic_shuffle(low_nibbles)
             var high_match = self.high_nibble_lut._dynamic_shuffle(high_nibbles)
@@ -56,11 +55,8 @@ struct NibbleBasedMatcher(
             # Process in 16-byte sub-chunks
             var result = SIMD[DType.bool, size](False)
 
-            @parameter
-            for offset in range(0, size, 16):
-
-                @parameter
-                if offset + 16 <= size:
+            comptime for offset in range(0, size, 16):
+                comptime if offset + 16 <= size:
                     var sub_low = low_nibbles.slice[16, offset=offset]()
                     var sub_high = high_nibbles.slice[16, offset=offset]()
                     var low_match = self.low_nibble_lut._dynamic_shuffle(
@@ -155,14 +151,14 @@ def test_hex_matcher() raises:
 
     # Convert to SIMD chunk
     var chunk = SIMD[DType.uint8, SIMD_WIDTH](0)
-    for i in range(min(len(test_data), SIMD_WIDTH)):
-        chunk[i] = UInt8(ord(test_data[byte=i]))
+    for i in range(min(test_data.byte_length(), SIMD_WIDTH)):
+        chunk[i] = UInt8(Int(test_data.as_bytes()[i]))
 
     # Test matching
     var matches = hex_matcher.match_chunk[SIMD_WIDTH](chunk)
 
     print("\nCharacter analysis:")
-    for i in range(min(len(test_data), SIMD_WIDTH)):
+    for i in range(min(test_data.byte_length(), SIMD_WIDTH)):
         var ch = test_data[byte=i]
         var is_match = matches[i]
         var expected = (
@@ -202,14 +198,14 @@ def test_performance_comparison() raises:
         else:
             test_data += "X"
 
-    print("Test data size:", len(test_data))
+    print("Test data size:", test_data.byte_length())
 
     # Test nibble-based matcher
     var hex_matcher = create_hex_digit_matcher()
     var start = now()
     var count = 0
 
-    for offset in range(0, len(test_data) - SIMD_WIDTH, SIMD_WIDTH):
+    for offset in range(0, test_data.byte_length() - SIMD_WIDTH, SIMD_WIDTH):
         var chunk = SIMD[DType.uint8, SIMD_WIDTH](0)
         for i in range(SIMD_WIDTH):
             chunk[i] = UInt8(ord(test_data[byte=offset + i]))
@@ -224,7 +220,7 @@ def test_performance_comparison() raises:
 
     # Verify with manual count
     var manual_count = 0
-    for i in range(len(test_data)):
+    for i in range(test_data.byte_length()):
         var ch = test_data[byte=i]
         if (
             (ord(ch) >= ord("0") and ord(ch) <= ord("9"))

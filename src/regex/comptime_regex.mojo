@@ -30,7 +30,6 @@ call goes through the returned pointer. See the proposal's
 from std.ffi import _Global
 from std.os import abort
 
-from regex.aliases import ImmSlice, imm_slice_from_ptr
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.matching import Match, MatchList
 from regex.matcher import (
@@ -142,14 +141,6 @@ def _get_ct_engine[
         abort(String(e))
 
 
-def _pattern_slice[pattern: StaticString]() -> ImmSlice:
-    """View the comptime pattern as an `ImmSlice` for the runtime API,
-    without allocating a `String` per call."""
-    return imm_slice_from_ptr(
-        pattern.unsafe_ptr().as_unsafe_any_origin(), pattern.byte_length()
-    )
-
-
 # ===----------------------------------------------------------------=== #
 # Public API
 # ===----------------------------------------------------------------=== #
@@ -157,7 +148,7 @@ def _pattern_slice[pattern: StaticString]() -> ImmSlice:
 
 def search[
     O: ImmOrigin, //, pattern: StaticString
-](text: StringSlice[O]) raises -> Optional[Match[O]]:
+](text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Search for `pattern` in `text` (equivalent to `re.search`).
 
     Same semantics as `regex.search(pattern, text)`, with the pattern
@@ -178,12 +169,12 @@ def search[
     comptime if probe.dfa_ok:
         return _get_ct_engine[pattern]()[].match_next(text)
     else:
-        return _runtime_search(_pattern_slice[pattern](), text)
+        return _runtime_search(pattern, text)
 
 
 def match_first[
     O: ImmOrigin, //, pattern: StaticString
-](text: StringSlice[O]) raises -> Optional[Match[O]]:
+](text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Match `pattern` at the beginning of `text` (like `re.match`).
 
     Parameters:
@@ -207,12 +198,12 @@ def match_first[
         else:
             return None
     else:
-        return _runtime_match_first(_pattern_slice[pattern](), text)
+        return _runtime_match_first(pattern, text)
 
 
 def findall[
     O: ImmOrigin, //, pattern: StaticString
-](text: StringSlice[O]) raises -> MatchList[O]:
+](text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of `pattern` in `text` (like `re.findall`).
 
     Parameters:
@@ -230,4 +221,4 @@ def findall[
     comptime if probe.dfa_ok:
         return _get_ct_engine[pattern]()[].match_all(text)
     else:
-        return _runtime_findall(_pattern_slice[pattern](), text)
+        return _runtime_findall(pattern, text)

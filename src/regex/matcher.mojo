@@ -5,7 +5,6 @@ This module provides the unified interface for different regex matching engines
 and implements the hybrid routing system that selects the optimal engine based
 on pattern complexity.
 """
-from std.hashlib import hash
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
@@ -13,8 +12,7 @@ from std.ffi import _Global
 from std.time import monotonic
 
 from regex.aliases import (
-    ImmSlice,
-    imm_slice_from_ptr,
+    slice_from_ptr,
     CHAR_SLASH,
     CHAR_ZERO,
     CHAR_NINE,
@@ -38,7 +36,6 @@ from regex.pikevm import (
     PikeVMEngine,
     LazyDFA,
     Program,
-    OP_END_ANCHOR,
 )
 from regex.onepass import OnePassNFA, compile_onepass
 from regex.simd_ops import simd_find_byte
@@ -109,18 +106,18 @@ def create_optimized_prefilter(
 
 
 def _program_has_end_anchor(program: Program) -> Bool:
-    """True iff `program` contains an OP_END_ANCHOR instruction. Used to
+    """True iff `program` contains an Opcode.end_anchor instruction. Used to
     gate OnePass NFA compilation at NFAMatcher construction: only
     `$`-anchored patterns benefit, and skipping the compile for others
     avoids a Program copy + state-graph walk on every regex build."""
     for i in range(len(program)):
-        if program.instructions[i].opcode == OP_END_ANCHOR:
+        if program.instructions[i].opcode == .end_anchor:
             return True
     return False
 
 
 def _find_rare_required_byte(
-    ast: ASTNode[MutUntrackedOrigin],
+    ast: ASTNode,
     first_class_lookup: SIMD[DType.uint8, 256],
 ) -> Int:
     """Walk the top-level sequence of `ast` looking for a required,
@@ -131,22 +128,17 @@ def _find_rare_required_byte(
     Used to enable the memchr-style sparse-findall prefilter for patterns
     like `[a-zA-Z0-9._%+-]+@[...]\\.[...]` where `@` is a rare required
     byte outside the first-element class."""
-    from regex.ast import (
-        RE as RE_KIND,
-        GROUP as GROUP_KIND,
-        ELEMENT as ELEMENT_KIND,
-    )
 
     # Unwrap RE -> single GROUP child (typical parser output)
-    var node = ast
-    if node.type == RE_KIND and node.get_children_len() == 1:
-        node = node.get_child(0)
-    if node.type != GROUP_KIND:
+    if ast.type == .root and ast.get_children_len() == 1:
+        return _find_rare_required_byte(ast.get_child(0), first_class_lookup)
+    ref node = ast
+    if node.type != .group:
         return -1
 
     for i in range(node.get_children_len()):
-        var child = node.get_child(i)
-        if child.type != ELEMENT_KIND:
+        ref child = node.get_child(i)
+        if child.type != .element:
             continue
         # Required: min >= 1 and not optional. max == 1 means fixed one
         # occurrence; max == -1 with min >= 1 means `+` quantifier,
@@ -154,9 +146,8 @@ def _find_rare_required_byte(
         if child.min < 1:
             continue
         var val = child.get_value()
-        if not val:
+        guard case .some(s) = val else:
             continue
-        ref s = val.value()
         if s.byte_length() != 1:
             continue
         var byte = Int(s.unsafe_ptr()[unsafe_offset=0])
@@ -165,13 +156,12 @@ def _find_rare_required_byte(
     return -1
 
 
-def check_ast_for_anchors(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def check_ast_for_anchors(ast: ASTNode) -> Bool:
     """Check if AST contains start or end anchors."""
-    from regex.ast import START, END, RE, GROUP
 
-    if ast.type == START or ast.type == END:
+    if ast.type == .start or ast.type == .end:
         return True
-    elif ast.type == GROUP or ast.type == RE:
+    elif ast.type == .group or ast.type == .root:
         for i in range(ast.get_children_len()):
             if check_ast_for_anchors(ast.get_child(i)):
                 return True
@@ -183,7 +173,7 @@ trait RegexMatcher:
 
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find the first match in text starting from the given position.
 
         Args:
@@ -197,7 +187,7 @@ trait RegexMatcher:
 
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all non-overlapping matches in text.
 
         Args:
@@ -222,9 +212,7 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
         """Default constructor for empty DFA matcher."""
         self.engine_ptr = None
 
-    def __init__(
-        out self, var ast: ASTNode[MutUntrackedOrigin], pattern: String
-    ) raises:
+    def __init__(out self, ast: ASTNode, pattern: String) raises:
         """Initialize DFA matcher by compiling the AST.
 
         Args:
@@ -245,27 +233,27 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
         return Bool(self.engine_ptr)
 
     @always_inline
-    def is_match(self, text: ImmSlice, start: Int = 0) -> Bool:
+    def is_match(self, text: StringSpan, start: Int = 0) -> Bool:
         """Check if pattern matches without computing boundaries."""
         return self.engine_ptr.value()[].is_match(text, start)
 
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match using DFA execution."""
         return self.engine_ptr.value()[].match_first(text, start)
 
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match using DFA execution."""
         return self.engine_ptr.value()[].match_next(text, start)
 
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches using DFA execution."""
         return self.engine_ptr.value()[].match_all(text)
 
@@ -286,8 +274,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
 
     var engine: NFAEngine
     """The underlying NFA engine for pattern matching."""
-    var ast: ASTNode[MutUntrackedOrigin]
-    """The parsed AST representation of the regex pattern."""
     var _lazy_dfa_ptr: Optional[Pointer[LazyDFA, MutUntrackedOrigin]]
     """Heap-allocated lazy DFA. None when the pattern is not eligible
     for lazy-DFA acceleration (e.g., PikeVM program exceeds MAX_STATES).
@@ -298,10 +284,9 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     and the backtracking NFA when available since it does not pay per-
     call setup cost or rely on state-set caching."""
 
-    def __init__(out self, ast: ASTNode[MutUntrackedOrigin], pattern: String):
+    def __init__(out self, ast: ASTNode, pattern: String):
         """Initialize NFA matcher with OnePass and LazyDFA acceleration."""
         self.engine = NFAEngine(pattern)
-        self.ast = ast
         var vm = PikeVMEngine(compile_ast(ast))
         # OnePass is only consulted for `$`-anchored patterns (the narrow
         # case LazyDFA mishandles). Skip the compile for other patterns
@@ -324,7 +309,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""
         self.engine = copy.engine.copy()
-        self.ast = copy.ast
         if copy._lazy_dfa_ptr:
             var ptr = unsafe_alloc[LazyDFA](1)
             ptr.unsafe_write(copy._lazy_dfa_ptr.value()[].copy())
@@ -342,7 +326,6 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         """Move constructor. Transfers ownership of the heap-allocated
         engines from `move` to `self`."""
         self.engine = move.engine^
-        self.ast = move.ast^
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
         self._onepass_ptr = move._onepass_ptr
 
@@ -360,7 +343,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match. Routing order:
         - LazyDFA when available and the pattern has no `$` anchor
           (cached is_match is position-dependent otherwise).
@@ -411,7 +394,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Search for match."""
         if self._use_lazy_dfa_for_search():
             return self._lazy_dfa_ptr.value()[].match_next(text, start)
@@ -422,7 +405,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     @always_inline
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches."""
         if self._use_lazy_dfa_for_search():
             return self._lazy_dfa_ptr.value()[].match_all(text)
@@ -578,7 +561,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             self.literal_info = OptimizedLiteralInfo(None, False, False)
             self.is_exact_literal = False
             self.prefilter = None
-            self.complexity = PatternComplexity(PatternComplexity.SIMPLE)
+            self.complexity = PatternComplexity.simple
             self.dfa_matcher = DFAMatcher()
             self.use_pure_dfa = False  # Special wildcard handling
             self._use_dfa = False
@@ -608,7 +591,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
         if should_analyze_prefilter:
             # Extract literal information using optimized implementation
-            # Use MutUntrackedOrigin since that's what the AST has
             var literal_set = extract_literals(ast)
             var has_anchors = check_ast_for_anchors(ast)
 
@@ -618,7 +600,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
             var best_literal_info = literal_set.get_best_literal()
             if best_literal_info:
-                var literal = best_literal_info.value().get_literal(literal_set)
+                var literal = best_literal_info.value().literal
                 if literal.byte_length() > 0:
                     best_literal_opt = literal
                     # Simple heuristic: if we have a required literal and no complex regex constructs
@@ -662,7 +644,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         self.nfa_matcher = NFAMatcher(ast, pattern)
 
         # Create DFA matcher if pattern is simple enough
-        if self.complexity.value == PatternComplexity.SIMPLE:
+        if self.complexity == .simple:
             try:
                 self.dfa_matcher = DFAMatcher(ast, pattern)
                 self._use_dfa = Bool(self.dfa_matcher)
@@ -719,7 +701,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         self._required_byte = move._required_byte
 
     @always_inline
-    def is_match(self, text: ImmSlice, start: Int = 0) -> Bool:
+    def is_match(self, text: StringSpan, start: Int = 0) -> Bool:
         """Check if pattern matches without computing boundaries."""
         if self.is_wildcard_match_any:
             return start <= text.byte_length()
@@ -733,7 +715,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match using optimal engine. This equivalent to re.match in Python.
         """
 
@@ -755,7 +737,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match using optimal engine. This is equivalent to re.search in Python.
         """
         # Fast path: Wildcard match any (.* pattern) always matches from start to end
@@ -767,13 +749,11 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # Fast path: Exact literal bypass (only for non-anchored patterns)
         if self.is_exact_literal and not self.literal_info.has_anchors:
             var best_literal = self.literal_info.get_best_required_literal()
-            if best_literal:
-                var literal = best_literal.value()
+            if case .some(literal) = best_literal:
                 # Simple bounds check to avoid issues
                 if start >= text.byte_length():
                     return None
-                var pos = text.find(literal, start)
-                if pos != -1:
+                if case .some(pos) = text.find(literal, start):
                     # Ensure we don't exceed text bounds
                     var end_pos = pos + literal.byte_length()
                     if end_pos <= text.byte_length():
@@ -785,10 +765,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             var candidate_pos = self.prefilter.value().find_first_candidate(
                 text, start
             )
-            if not candidate_pos:
+            guard case .some(search_start) = candidate_pos else:
                 return None  # No candidates found
-
-            var search_start = candidate_pos.value()
             # Use appropriate engine for the filtered position
             if self._use_dfa:
                 return self.dfa_matcher.match_next(text, search_start)
@@ -803,7 +781,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches using optimal engine."""
         # Fast path: Wildcard match any (.* pattern) matches entire text once
         if self.is_wildcard_match_any:
@@ -818,8 +796,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 capacity=text_len >> 7 if text_len >= 1024 else 0
             )
             var best_literal = self.literal_info.get_best_required_literal()
-            if best_literal:
-                var literal = best_literal.value()
+            if case .some(literal) = best_literal:
                 var literal_len = literal.byte_length()
                 var text_len = text.byte_length()
 
@@ -832,8 +809,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
                 # Safe loop with explicit bounds checking
                 while start <= max_start:
-                    var pos = text.find(literal, start)
-                    if pos == -1:
+                    guard case .some(pos) = text.find(literal, start) else:
                         break
                     # Double-check bounds before creating Match
                     var end_pos = pos + literal_len
@@ -863,7 +839,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
     def _match_all_required_byte[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """findall fast path for patterns with a rare required byte."""
         var text_len = text.byte_length()
         var matches = MatchList[O](
@@ -1007,8 +983,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         literal separators, enabling an additional whole-text-match
         fast path that validates digits and emits the template
         without any engine dispatch."""
-        var pat_slice = rebind[ImmSlice](StringSlice(self.pattern))
-        var fixed = _detect_fixed_width_groups(pat_slice)
+        var fixed = _detect_fixed_width_groups(self.pattern)
         if not fixed:
             return
 
@@ -1048,7 +1023,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     @always_inline
     def match_first[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match in text. This is equivalent to re.match in Python.
 
         Args:
@@ -1063,7 +1038,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     @always_inline
     def match_next[
         O: ImmOrigin
-    ](self, text: StringSlice[O], start: Int = 0) -> Optional[Match[O]]:
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match in text. This is equivalent to re.search in Python.
 
         Args:
@@ -1077,7 +1052,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
 
     def match_all[
         O: ImmOrigin
-    ](self, text: StringSlice[O]) raises -> MatchList[O]:
+    ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches in text.
 
         Args:
@@ -1088,7 +1063,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         return self.matcher.match_all(text)
 
-    def test(mut self, text: ImmSlice) -> Bool:
+    def test(mut self, text: StringSpan) -> Bool:
         """Test if pattern matches anywhere in text.
 
         Args:
@@ -1101,7 +1076,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         return result.__bool__()
 
     @always_inline
-    def is_match(self, text: ImmSlice, start: Int = 0) -> Bool:
+    def is_match(self, text: StringSpan, start: Int = 0) -> Bool:
         """Check if pattern matches at the given position without computing
         match boundaries. Much faster than match_first for simple existence checks.
 
@@ -1117,8 +1092,8 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     @always_inline
     def sub(
         self,
-        repl: ImmSlice,
-        text: ImmSlice,
+        repl: StringSpan,
+        text: StringSpan,
         count: Int = 0,
     ) raises -> String:
         """Replace matches with repl, bypassing the regex cache lookup.
@@ -1146,9 +1121,9 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         var complexity = self.matcher.get_complexity()
 
         var complexity_str: String
-        if complexity.value == PatternComplexity.SIMPLE:
+        if complexity == .simple:
             complexity_str = "SIMPLE"
-        elif complexity.value == PatternComplexity.MEDIUM:
+        elif complexity == .medium:
             complexity_str = "MEDIUM"
         else:
             complexity_str = "COMPLEX"
@@ -1166,7 +1141,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
 # Global pattern cache for improved performance.
 #
 # Keyed on `hash(pattern) -> UInt64` rather than `String` so that cache
-# lookups from a `StringSlice` caller do not require allocating a new
+# lookups from a `StringSpan` caller do not require allocating a new
 # `String` just to probe the map. On a cache hit we verify that the
 # stored `CompiledRegex.pattern` byte-equals the caller's pattern, which
 # handles (astronomically unlikely) 64-bit hash collisions by falling
@@ -1189,13 +1164,12 @@ def _get_regex_cache() -> Pointer[RegexCache, MutUntrackedOrigin]:
         abort[prefix="ERROR:"](String(e))
 
 
-# One-slot identity cache for the module-level `sub()` hot path.
-# Keyed on `(unsafe_ptr address, byte length)` of pattern and repl.
-# Same address + same length implies same bytes for `StaticString`
-# literals and other immutable buffers; callers that mutate a buffer
-# in place and then re-pass the same address would break this, but
-# the public API only accepts `StringSlice` which is read-only, so
-# such misuse requires going out of the typed API.
+# One-slot cache for the module-level `sub()` hot path.
+#
+# The pattern hash is keyed on `(address, byte length)` of the pattern. A
+# reused buffer can make it stale, which is harmless: the regex cache compares
+# the pattern bytes on every hit and recompiles on a mismatch. The parsed
+# template has no such second check, so it is keyed on the bytes of `repl`.
 #
 # We cannot cache the `Pointer[CompiledRegex]` returned from the
 # regex Dict across calls: an intervening `compile_regex` on a
@@ -1214,8 +1188,7 @@ struct _LastSubCache(Copyable, Movable):
     var pattern_len: Int
     var pattern_hash: UInt64
 
-    var repl_addr: Int
-    var repl_len: Int
+    var repl: String
     var repl_has_groups: Bool
     var repl_template: List[_ReplSegment]
 
@@ -1228,8 +1201,7 @@ def _init_last_sub_cache() -> _LastSubCache:
         pattern_addr=0,
         pattern_len=0,
         pattern_hash=UInt64(0),
-        repl_addr=0,
-        repl_len=0,
+        repl="",
         repl_has_groups=False,
         repl_template=List[_ReplSegment](),
     )
@@ -1243,7 +1215,7 @@ def _get_last_sub_cache() -> Pointer[_LastSubCache, MutUntrackedOrigin]:
 
 
 def _compile_and_cache(
-    pattern: ImmSlice,
+    pattern: StringSpan,
 ) raises -> Pointer[CompiledRegex, MutUntrackedOrigin]:
     """Compile a regex pattern and return a pointer into the global cache.
 
@@ -1257,7 +1229,7 @@ def _compile_and_cache(
 
 @always_inline
 def _compile_and_cache_with_key(
-    pattern: ImmSlice,
+    pattern: StringSpan,
     key: UInt64,
 ) raises -> Pointer[CompiledRegex, MutUntrackedOrigin]:
     """Variant of `_compile_and_cache` that takes a precomputed hash.
@@ -1289,7 +1261,7 @@ def _compile_and_cache_with_key(
         raise e
 
 
-def compile_regex(pattern: ImmSlice) raises -> CompiledRegex:
+def compile_regex(pattern: StringSpan) raises -> CompiledRegex:
     """Compile a regex pattern with caching for repeated use.
 
     Args:
@@ -1324,7 +1296,7 @@ def clear_regex_cache():
 # High-level convenience functions that match Python's re module interface
 def search[
     O: ImmOrigin
-](pattern: ImmSlice, text: StringSlice[O]) raises -> Optional[Match[O]]:
+](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Search for pattern in text (equivalent to re.search in Python).
 
     Args:
@@ -1340,7 +1312,7 @@ def search[
 
 def findall[
     O: ImmOrigin
-](pattern: ImmSlice, text: StringSlice[O]) raises -> MatchList[O]:
+](pattern: StringSpan, text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of pattern in text (equivalent to re.findall in Python).
 
     Args:
@@ -1356,7 +1328,7 @@ def findall[
 
 def split[
     O: ImmOrigin
-](pattern: ImmSlice, text: StringSlice[O], maxsplit: Int = 0) raises -> List[
+](pattern: StringSpan, text: StringSpan[O], maxsplit: Int = 0) raises -> List[
     String
 ]:
     """Split `text` by the occurrences of `pattern` (equivalent to re.split).
@@ -1395,7 +1367,7 @@ def split[
 
 def match_first[
     O: ImmOrigin
-](pattern: ImmSlice, text: StringSlice[O]) raises -> Optional[Match[O]]:
+](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Match pattern at beginning of text (equivalent to re.match in Python).
 
     Args:
@@ -1421,7 +1393,7 @@ struct _ReplSegment(Copyable, Movable, TrivialRegisterPassable):
     group_ref == 0: literal bytes at [start, start+length) in repl.
     """
 
-    comptime __copy_ctor_is_trivial = True
+    comptime __unsafe_is_trivially_copyable = True
     var group_ref: Int
     var start: Int
     var length: Int
@@ -1434,7 +1406,7 @@ struct _ReplSegment(Copyable, Movable, TrivialRegisterPassable):
 
 
 @always_inline
-def _parse_repl_template(repl: ImmSlice) -> List[_ReplSegment]:
+def _parse_repl_template(repl: StringSpan) -> List[_ReplSegment]:
     """Pre-parse replacement string into template segments.
 
     Returns a list of _ReplSegment. Literal runs are batched into single
@@ -1470,7 +1442,7 @@ def _parse_repl_template(repl: ImmSlice) -> List[_ReplSegment]:
 
 
 @always_inline
-def _has_group_refs(repl: ImmSlice) -> Bool:
+def _has_group_refs(repl: StringSpan) -> Bool:
     """Check if repl contains \\1..\\9 backreferences."""
     var repl_ptr = repl.unsafe_ptr()
     var repl_len = repl.byte_length()
@@ -1484,7 +1456,7 @@ def _has_group_refs(repl: ImmSlice) -> Bool:
 
 @always_inline
 def _detect_fixed_width_groups(
-    pattern: ImmSlice,
+    pattern: StringSpan,
 ) -> Optional[List[Int]]:
     """Detect if pattern is a sequence of fixed-width \\d{N} capture groups
     with optional fixed-width literals/escapes between them.
@@ -1592,8 +1564,8 @@ def _detect_fixed_width_groups(
 @always_inline
 def _apply_template_fixed(
     template: List[_ReplSegment],
-    repl_ptr: Pointer[Byte, ImmutAnyOrigin],
-    text_ptr: Pointer[Byte, ImmutAnyOrigin],
+    repl_ptr: ImmPointer[Byte, _],
+    text_ptr: ImmPointer[Byte, _],
     match_start: Int,
     group_offsets: Array[Int, 10],
     group_widths: Array[Int, 10],
@@ -1604,7 +1576,7 @@ def _apply_template_fixed(
 
     No repl scanning. Walks the template list and emits slices.
     """
-    var out = String(capacity=output_estimate + 4)
+    var out = String(capacity_bytes=output_estimate + 4)
     var tpl_ptr = template.unsafe_ptr()
     var tpl_len = len(template)
 
@@ -1613,11 +1585,9 @@ def _apply_template_fixed(
         if seg.group_ref > 0 and seg.group_ref <= num_groups:
             var gs = match_start + group_offsets[seg.group_ref]
             var gw = group_widths[seg.group_ref]
-            out += imm_slice_from_ptr(text_ptr.unsafe_offset(gs), gw)
+            out += slice_from_ptr(text_ptr.unsafe_offset(gs), gw)
         else:
-            out += imm_slice_from_ptr(
-                repl_ptr.unsafe_offset(seg.start), seg.length
-            )
+            out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
     return out
 
 
@@ -1626,12 +1596,12 @@ def _apply_template_groups[
     O: ImmOrigin
 ](
     template: List[_ReplSegment],
-    repl_ptr: Pointer[Byte, ImmutAnyOrigin],
+    repl_ptr: ImmPointer[Byte, _],
     groups: List[Match[O]],
     group_idx: Array[Int, 10],
 ) -> String:
     """Apply pre-parsed template using NFA-extracted group matches."""
-    var out = String(capacity=32)
+    var out = String(capacity_bytes=32)
     var tpl_ptr = template.unsafe_ptr()
     var tpl_len = len(template)
 
@@ -1642,15 +1612,13 @@ def _apply_template_groups[
             if idx >= 0:
                 out += groups[idx].get_match_text()
         else:
-            out += imm_slice_from_ptr(
-                repl_ptr.unsafe_offset(seg.start), seg.length
-            )
+            out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
     return out
 
 
 @always_inline
 def _parse_repl_info(
-    repl: ImmSlice,
+    repl: StringSpan,
 ) -> Tuple[Bool, List[_ReplSegment]]:
     """Scan repl for `\\1..\\9` group references and pre-parse the
     template when any are present. Returns (use_groups, template);
@@ -1664,8 +1632,8 @@ def _parse_repl_info(
 @always_inline
 def _sub_impl(
     compiled: CompiledRegex,
-    repl: ImmSlice,
-    text: ImmSlice,
+    repl: StringSpan,
+    text: StringSpan,
     count: Int = 0,
 ) raises -> String:
     """Parse repl and delegate to `_sub_impl_with_repl`. Module-level
@@ -1678,8 +1646,8 @@ def _sub_impl(
 @always_inline
 def _sub_impl_with_repl(
     compiled: CompiledRegex,
-    repl: ImmSlice,
-    text: ImmSlice,
+    repl: StringSpan,
+    text: StringSpan,
     count: Int,
     use_groups: Bool,
     imm template: List[_ReplSegment],
@@ -1698,7 +1666,7 @@ def _sub_impl_with_repl(
         return String(text)
 
     var text_ptr = text.unsafe_ptr()
-    var result = String(capacity=text_len + 64)
+    var result = String(capacity_bytes=text_len + 64)
     var pos = 0
     var replacements = 0
 
@@ -1752,7 +1720,7 @@ def _sub_impl_with_repl(
                 var match_end = m.value().end_idx
 
                 if match_start > pos:
-                    result += imm_slice_from_ptr(
+                    result += slice_from_ptr(
                         text_ptr.unsafe_offset(pos), match_start - pos
                     )
 
@@ -1770,9 +1738,7 @@ def _sub_impl_with_repl(
 
                 if match_end == match_start:
                     if pos < text_len:
-                        result += imm_slice_from_ptr(
-                            text_ptr.unsafe_offset(pos), 1
-                        )
+                        result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
                     pos = match_end + 1
                 else:
                     pos = match_end
@@ -1792,7 +1758,7 @@ def _sub_impl_with_repl(
                 var m = mg[0].value()
 
                 if m.start_idx > pos:
-                    result += imm_slice_from_ptr(
+                    result += slice_from_ptr(
                         text_ptr.unsafe_offset(pos), m.start_idx - pos
                     )
 
@@ -1810,9 +1776,7 @@ def _sub_impl_with_repl(
 
                 if m.end_idx == m.start_idx:
                     if pos < text_len:
-                        result += imm_slice_from_ptr(
-                            text_ptr.unsafe_offset(pos), 1
-                        )
+                        result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
                     pos = m.end_idx + 1
                 else:
                     pos = m.end_idx
@@ -1829,7 +1793,7 @@ def _sub_impl_with_repl(
             var match_end = m.value().end_idx
 
             if match_start > pos:
-                result += imm_slice_from_ptr(
+                result += slice_from_ptr(
                     text_ptr.unsafe_offset(pos), match_start - pos
                 )
 
@@ -1838,7 +1802,7 @@ def _sub_impl_with_repl(
 
             if match_end == match_start:
                 if pos < text_len:
-                    result += imm_slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
+                    result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
                 pos = match_end + 1
             else:
                 pos = match_end
@@ -1847,17 +1811,15 @@ def _sub_impl_with_repl(
                 break
 
     if pos < text_len:
-        result += imm_slice_from_ptr(
-            text_ptr.unsafe_offset(pos), text_len - pos
-        )
+        result += slice_from_ptr(text_ptr.unsafe_offset(pos), text_len - pos)
 
     return result
 
 
 def sub(
-    pattern: ImmSlice,
-    repl: ImmSlice,
-    text: ImmSlice,
+    pattern: StringSpan,
+    repl: StringSpan,
+    text: StringSpan,
     count: Int = 0,
 ) raises -> String:
     """Replace occurrences of pattern in text with repl (equivalent to re.sub).
@@ -1892,15 +1854,11 @@ def sub(
 
     var compiled_ptr = _compile_and_cache_with_key(pattern, pattern_hash)
 
-    var repl_addr = Int(repl.unsafe_ptr())
-    var repl_len = repl.byte_length()
-
-    if cache[].repl_addr != repl_addr or cache[].repl_len != repl_len:
+    if cache[].repl != repl:
         # Cache miss: parse into the cache slot directly so the template
         # is stored without an extra `.copy()`. _sub_impl_with_repl then
         # reads it back through the cache ref.
-        cache[].repl_addr = repl_addr
-        cache[].repl_len = repl_len
+        cache[].repl = String(repl)
         cache[].repl_has_groups = _has_group_refs(repl)
         if cache[].repl_has_groups:
             cache[].repl_template = _parse_repl_template(repl)

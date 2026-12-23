@@ -46,7 +46,7 @@ comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
 
 
 @always_inline
-def byte_in_string[O: Origin](ch_code: Int, s: StringSlice[O]) -> Bool:
+def byte_in_string(ch_code: Int, s: StringSpan) -> Bool:
     """Check if a byte value exists in a string slice without allocating."""
     var ptr = s.unsafe_ptr()
     var target = UInt8(ch_code)
@@ -56,44 +56,49 @@ def byte_in_string[O: Origin](ch_code: Int, s: StringSlice[O]) -> Bool:
     return False
 
 
-comptime EMPTY_SLICE = StringSlice[ImmutAnyOrigin]("")
 comptime EMPTY_STRING = String("")
-
-comptime ImmSlice = StringSlice[ImmutAnyOrigin]
-"""Short alias for an immutable string slice with erased origin, used across
-the matcher/engine chain so callers can pass string literals or views
-without allocating a `String`."""
 
 
 @always_inline
-def imm_slice_from_ptr(
-    ptr: Pointer[Byte, ImmutAnyOrigin], length: Int
-) -> ImmSlice:
-    """Construct an `ImmSlice` over `[ptr, ptr+length)`. Thin wrapper
-    around the 1.0.0b2 `StringSlice(unsafe_from_utf8=Span(...))`
-    constructor so call sites stay compact."""
-    return ImmSlice(
-        unsafe_from_utf8=Span[Byte, ImmutAnyOrigin](
-            unsafe_ptr=ptr, length=length
-        )
+def slice_from_ptr[
+    o: ImmOrigin, //
+](ptr: Pointer[Byte, o], length: Int) -> StringSpan[o]:
+    """View `[ptr, ptr+length)` as a string span with the pointer's origin."""
+    return StringSpan(
+        unsafe_from_utf8=Span[Byte, o](unsafe_ptr=ptr, length=length)
     )
 
 
-# SIMD matcher type constants
-comptime SIMD_MATCHER_NONE = 0
-comptime SIMD_MATCHER_WHITESPACE = 1
-comptime SIMD_MATCHER_DIGITS = 2
-comptime SIMD_MATCHER_ALPHA_LOWER = 3
-comptime SIMD_MATCHER_ALPHA_UPPER = 4
-comptime SIMD_MATCHER_ALPHA = 5
-comptime SIMD_MATCHER_ALNUM = 6
-comptime SIMD_MATCHER_ALNUM_LOWER = 7
-comptime SIMD_MATCHER_ALNUM_UPPER = 8
-comptime SIMD_MATCHER_CUSTOM = 9
+enum SimdMatcherKind(Writable):
+    """Predefined character classes with a cached SIMD matcher."""
 
-# Specialized matcher type constants
-comptime SIMD_MATCHER_HEX_DIGITS = 10
-comptime SIMD_MATCHER_WORD_CHARS = 11
-comptime SIMD_MATCHER_NON_WORD_CHARS = 12
-comptime SIMD_MATCHER_PUNCT = 13
-comptime SIMD_MATCHER_CONTROL = 14
+    case none
+    """No matcher."""
+    case whitespace
+    """`\\s`"""
+    case digits
+    """`[0-9]`."""
+    case alpha_lower
+    """`[a-z]`."""
+    case alpha_upper
+    """`[A-Z]`."""
+    case alpha
+    """`[a-zA-Z]`."""
+    case alnum
+    """`[a-zA-Z0-9]`."""
+    case alnum_lower
+    """`[a-z0-9]`."""
+    case alnum_upper
+    """`[A-Z0-9]`."""
+    case custom
+    """Any other class."""
+    case hex_digits
+    """`[0-9A-Fa-f]`."""
+    case word_chars
+    """`\\w`"""
+    case non_word_chars
+    """`\\W`"""
+    case punct
+    """Punctuation."""
+    case control
+    """Control characters."""

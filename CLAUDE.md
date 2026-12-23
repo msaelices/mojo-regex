@@ -189,9 +189,17 @@ most often in this repo:
 - SIMD bit-pattern reinterpretation uses the free function
   `bitcast[dtype, size](value)` from `std.memory`, not a method.
 - **1.0.0b1 turns CPU bounds checks on by default** for `List`, `Span`,
-  and (when called via `[i]`) `StringSlice`. The per-access check is
+  and (when called via `[i]`) `StringSpan`. The per-access check is
   small but adds up in tight loops; index through `unsafe_ptr()` on
   hot paths where bounds are already guaranteed (see `verify_match`
   in `simd_ops.mojo` and the DFA start-state probe in `dfa.mojo`).
   Global `-D ASSERT=none` is a sledgehammer; prefer per-callsite
   `unsafe_ptr` so non-hot code keeps the safety net.
+- `find()` / `rfind()` return `Optional[Int]` since 1.3. Comparing the
+  result with `-1` still compiles and is always `False`; use `in`,
+  `if case .some(i) = ...` or `.or_else(-1)`.
+- `ASTNode` owns its text and children and is not implicitly copyable.
+  Borrow with `ref child = node.get_child(i)`. A `ref` or `Pointer`
+  cannot be re-pointed one level deeper, so walk trees by recursion.
+- Node kinds, opcodes and tokens are enums. Prefer `match` over `elif`
+  chains: the compiler reports the missing cases.

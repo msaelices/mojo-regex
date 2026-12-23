@@ -5,39 +5,17 @@ This module implements the literal optimization strategies described in the burn
 including literal extraction, selection of optimal search strings, and prefiltering hints.
 """
 
-from regex.aliases import EMPTY_SLICE
 from regex.ast import (
     ASTNode,
-    RE,
-    ELEMENT,
-    WILDCARD,
-    SPACE,
-    DIGIT,
-    RANGE,
-    START,
-    END,
-    OR,
-    GROUP,
 )
 
 
-struct LiteralInfo[node_origin: ImmOrigin](ImplicitlyCopyable, Movable):
-    """Information about a literal substring found in a regex pattern.
+@fieldwise_init
+struct LiteralInfo(Copyable):
+    """Information about a literal substring found in a regex pattern."""
 
-    Built only during regex compilation (pattern analysis), never on the
-    per-match hot path, so it does not need to stay `TrivialRegisterPassable`;
-    that lets `node_ptr` be a safe `Optional[Pointer[...]]` borrow instead of
-    a raw `Pointer`."""
-
-    var node_ptr: Optional[
-        Pointer[ASTNode[ImmUntrackedOrigin], Self.node_origin]
-    ]
-    """Origin-tracked borrow of the AST node containing the literal (for
-    single nodes). `None` when this LiteralInfo refers to a string-index
-    literal instead. The borrow rides `node_origin`, so the compiler keeps
-    the referenced node alive for us; no AnyOrigin escape hatch."""
-    var literal_string_idx: Int
-    """Index into LiteralSet.literal_strings for the literal string (for concatenated literals or computed values). -1 if not used."""
+    var literal: String
+    """The literal text."""
     var start_offset: Int
     """Minimum offset from start where this literal can appear."""
     var is_prefix: Bool
@@ -47,99 +25,28 @@ struct LiteralInfo[node_origin: ImmOrigin](ImplicitlyCopyable, Movable):
     var is_required: Bool
     """True if this literal must appear in every possible match."""
 
-    def __init__(
-        out self,
-        ref[Self.node_origin] node: ASTNode[ImmUntrackedOrigin],
-        start_offset: Int = 0,
-        is_prefix: Bool = False,
-        is_suffix: Bool = False,
-        is_required: Bool = True,
-    ):
-        """Initialize a LiteralInfo with a string literal."""
-        self.node_ptr = Pointer(to=node)
-        self.literal_string_idx = -1
-        self.start_offset = start_offset
-        self.is_prefix = is_prefix
-        self.is_suffix = is_suffix
-        self.is_required = is_required
-
-    def __init__(
-        out self,
-        literal_string_idx: Int,
-        start_offset: Int = 0,
-        is_prefix: Bool = False,
-        is_suffix: Bool = False,
-        is_required: Bool = True,
-    ):
-        """Initialize a LiteralInfo with a string literal index."""
-        self.node_ptr = None
-        self.literal_string_idx = literal_string_idx
-        self.start_offset = start_offset
-        self.is_prefix = is_prefix
-        self.is_suffix = is_suffix
-        self.is_required = is_required
-
-    # @always_inline
-    # fn __copyinit__(out self, copy: Self):
-    #     """Copy constructor for LiteralInfo."""
-    #     self.node_ptr = other.node_ptr
-    #     self.literal_string = other.literal_string
-    #     self.start_offset = other.start_offset
-    #     self.is_prefix = other.is_prefix
-    #     self.is_suffix = other.is_suffix
-    #     self.is_required = other.is_required
-    #
-    #     var call_location = __call_location()
-    #     print("Copying LiteralInfo", call_location)
-
-    def get_literal(self, literal_set: LiteralSet[Self.node_origin]) -> String:
-        """Get the literal string."""
-        if self.node_ptr and self.node_ptr.value()[].get_value():
-            # If we have an AST node, use its value
-            return String(self.node_ptr.value()[].get_value().value())
-        elif self.literal_string_idx >= 0:
-            # If we have a literal string index, get it from the set
-            return literal_set.literal_strings[self.literal_string_idx]
-        else:
-            # No literal available
-            return ""
-
-    def get_literal_len(self, literal_set: LiteralSet[Self.node_origin]) -> Int:
-        """Get the length of the literal string."""
-        if self.node_ptr and self.node_ptr.value()[].get_value():
-            return self.node_ptr.value()[].get_value().value().byte_length()
-        elif self.literal_string_idx >= 0:
-            return literal_set.literal_strings[
-                self.literal_string_idx
-            ].byte_length()
-        else:
-            return 0
-
 
 @fieldwise_init
-struct LiteralSet[node_origin: ImmOrigin](Movable, Sized):
+struct LiteralSet(Movable, Sized):
     """A set of literals extracted from a regex pattern."""
 
-    var literals: List[LiteralInfo[Self.node_origin]]
+    var literals: List[LiteralInfo]
     """All literals found in the pattern."""
-    var literal_strings: List[String]
-    """Storage for all literal strings referenced by LiteralInfo instances."""
     var best_literal_idx: Optional[Int]
     """The best literal to use for prefiltering."""
 
     def __init__(out self, *, capacity: Int = 4):
         """Initialize an empty literal set."""
-        self.literals = List[LiteralInfo[Self.node_origin]](capacity=capacity)
-        self.literal_strings = List[String](capacity=capacity)
+        self.literals = List[LiteralInfo](capacity=capacity)
         self.best_literal_idx = None
 
     def __len__(self) -> Int:
         """Get the number of literals in the set."""
         return len(self.literals)
 
-    def __getitem__(self, index: Int) -> LiteralInfo[Self.node_origin]:
-        """Get the literal at the specified index."""
-        return self.literals[index].copy()
+    def __getitem__(self, index: Int) -> ref[self.literals[index]] LiteralInfo:
+        """Borrow the literal at the specified index."""
+        return self.literals[index]
 
     def add(
         mut self,
@@ -148,20 +55,13 @@ struct LiteralSet[node_origin: ImmOrigin](Movable, Sized):
         is_prefix: Bool = False,
         is_suffix: Bool = False,
         is_required: Bool = True,
-    ) -> LiteralInfo[Self.node_origin]:
-        """Add a literal string to the set and return a LiteralInfo referencing it.
-        """
-        var string_idx = len(self.literal_strings)
-        self.literal_strings.append(literal^)
-        var info = LiteralInfo[Self.node_origin](
-            literal_string_idx=string_idx,
-            start_offset=start_offset,
-            is_prefix=is_prefix,
-            is_suffix=is_suffix,
-            is_required=is_required,
+    ):
+        """Add a literal to the set."""
+        self.literals.append(
+            LiteralInfo(
+                literal^, start_offset, is_prefix, is_suffix, is_required
+            )
         )
-        self.literals.append(info)
-        return info
 
     def select_best(mut self):
         """Select the best literal for prefiltering.
@@ -188,7 +88,7 @@ struct LiteralSet[node_origin: ImmOrigin](Movable, Sized):
                 score += 1000
 
             # Longer literals are more discriminative
-            score += lit.get_literal_len(self) * 10
+            score += lit.literal.byte_length() * 10
 
             # Prefix/suffix literals allow for more targeted searching
             if lit.is_prefix:
@@ -206,17 +106,14 @@ struct LiteralSet[node_origin: ImmOrigin](Movable, Sized):
         self.best_literal_idx = best_idx
 
     @always_inline
-    def get_best_literal(self) -> Optional[LiteralInfo[Self.node_origin]]:
+    def get_best_literal(self) -> Optional[LiteralInfo]:
         """Get the best literal for prefiltering, if available."""
-        if self.best_literal_idx:
-            return self.literals[self.best_literal_idx.value()]
-        else:
+        guard case .some(i) = self.best_literal_idx else:
             return None
+        return self.literals[i].copy()
 
 
-def extract_literals[
-    node_origin: ImmOrigin
-](ref[node_origin] ast: ASTNode[ImmUntrackedOrigin]) -> LiteralSet[node_origin]:
+def extract_literals(ast: ASTNode) -> LiteralSet:
     """Extract all literals from a regex AST.
 
     Args:
@@ -225,24 +122,22 @@ def extract_literals[
     Returns:
         A LiteralSet containing all extracted literals.
     """
-    var result = LiteralSet[node_origin]()
+    var result = LiteralSet()
 
-    if ast.type == RE and ast.has_children():
-        var child = ast.get_child(0)
-        _extract_from_node[node_origin](child, result, 0, True, True)
-    elif ast.type == GROUP:
+    if ast.type == .root and ast.has_children():
+        ref child = ast.get_child(0)
+        _extract_from_node(child, result, 0, True, True)
+    elif ast.type == .group:
         # Handle case where AST is already a GROUP
-        _extract_from_node[node_origin](ast, result, 0, True, True)
+        _extract_from_node(ast, result, 0, True, True)
 
     result.select_best()
     return result^
 
 
-def _extract_from_node[
-    node_origin: ImmOrigin
-](
-    node: ASTNode[ImmUntrackedOrigin],
-    mut result: LiteralSet[node_origin],
+def _extract_from_node(
+    node: ASTNode,
+    mut result: LiteralSet,
     offset: Int,
     is_required: Bool,
     at_start: Bool,
@@ -256,11 +151,11 @@ def _extract_from_node[
         is_required: Whether literals in this branch are required
         at_start: Whether we're still at the start of the pattern
     """
-    if node.type == ELEMENT:
+    if node.type == .element:
         # Single literal character
         if node.min >= 1 and node.get_value():
             if node.max == 1:
-                _ = result.add(
+                result.add(
                     literal=String(node.get_value().value()),
                     start_offset=offset,
                     is_prefix=at_start,
@@ -271,7 +166,7 @@ def _extract_from_node[
                 # Repeated character (a+, a*)
                 # We can still use the character as a hint, but it's less specific
                 if node.min >= 1:  # a+ requires at least one
-                    _ = result.add(
+                    result.add(
                         literal=String(node.get_value().value()),
                         start_offset=offset,
                         is_prefix=at_start,
@@ -279,32 +174,28 @@ def _extract_from_node[
                         is_required=is_required,
                     )
 
-    elif node.type == GROUP:
+    elif node.type == .group:
         # Handle groups - extract literals from group contents
         if node.min >= 1:  # Group must appear at least once
             # Check if this is a nested structure
             if node.get_children_len() == 1:
-                # TODO: Unsure if this is a safe origin cast
-                # We are assumming first child's matches the parent's origin
-                var child = node.get_child(0)
+                ref child = node.get_child(0)
                 # If single child is GROUP or OR, process it directly
-                if child.type == GROUP or child.type == OR:
-                    _extract_from_node[node_origin](
+                if child.type == .group or child.type == .alternation:
+                    _extract_from_node(
                         child, result, offset, is_required, at_start
                     )
                     return
 
             # Regular group - extract sequence
-            _extract_sequence[node_origin](
-                node, offset, is_required, at_start, result
-            )
+            _extract_sequence(node, offset, is_required, at_start, result)
 
-    elif node.type == OR:
+    elif node.type == .alternation:
         # For alternation, literals are only required if they appear in ALL branches
         # Simplified: just check direct children of OR node
         var common_prefix = _find_common_prefix_simple(node)
         if common_prefix.byte_length() > 0:
-            _ = result.add(
+            result.add(
                 literal=common_prefix,
                 start_offset=offset,
                 is_prefix=at_start,
@@ -314,30 +205,26 @@ def _extract_from_node[
 
         # Etract literals from each branch (but they're not required)
         for i in range(node.get_children_len()):
-            var child = node.get_child(i)
-            _extract_from_node[node_origin](
-                child, result, offset, False, at_start
-            )
+            ref child = node.get_child(i)
+            _extract_from_node(child, result, offset, False, at_start)
 
-    elif node.type == START:
+    elif node.type == .start:
         # Start anchor doesn't contribute literals but maintains position info
         pass
 
-    elif node.type == END:
+    elif node.type == .end:
         # End anchor doesn't contribute literals
         pass
 
     # Character classes, wildcards, etc. don't contribute literals
 
 
-def _extract_sequence[
-    node_origin: ImmOrigin
-](
+def _extract_sequence(
     group: ASTNode,
     start_offset: Int,
     is_required: Bool,
     at_start: Bool,
-    mut literals: LiteralSet[node_origin],
+    mut literals: LiteralSet,
 ):
     """Extract literal sequences from a group node.
 
@@ -348,10 +235,10 @@ def _extract_sequence[
     var sequence_at_start = at_start
 
     for i in range(group.get_children_len()):
-        var child = group.get_child(i)
+        ref child = group.get_child(i)
 
         if (
-            child.type == ELEMENT
+            child.type == .element
             and child.min == 1
             and child.max == 1
             and child.get_value()
@@ -361,7 +248,7 @@ def _extract_sequence[
         else:
             # End of literal sequence
             if current_literal.byte_length() > 0:
-                _ = literals.add(
+                literals.add(
                     literal=current_literal,
                     start_offset=current_offset,
                     is_prefix=sequence_at_start,
@@ -373,9 +260,9 @@ def _extract_sequence[
                 current_literal = ""
 
             # Handle non-literal child
-            if child.type == START:
+            if child.type == .start:
                 continue  # Anchors don't affect offset
-            elif child.type == END:
+            elif child.type == .end:
                 continue
             else:
                 # Other types break the sequence and add to offset
@@ -385,7 +272,7 @@ def _extract_sequence[
 
     # Don't forget the last literal sequence
     if current_literal.byte_length() > 0:
-        _ = literals.add(
+        literals.add(
             literal=current_literal,
             start_offset=current_offset,
             is_prefix=sequence_at_start,
@@ -415,7 +302,7 @@ def _find_common_prefix_simple(or_node: ASTNode) -> String:
 
 def _collect_or_prefixes(node: ASTNode, mut prefixes: List[String]):
     """Recursively collect prefixes from OR tree structure."""
-    if node.type != OR:
+    if node.type != .alternation:
         # This is a leaf - get its prefix
         var prefix = _get_prefix_literal(node)
         if prefix.byte_length() > 0:
@@ -430,20 +317,18 @@ def _collect_or_prefixes(node: ASTNode, mut prefixes: List[String]):
 def _get_prefix_literal(node: ASTNode) -> String:
     """Get the literal prefix of a node, if any."""
     if (
-        node.type == ELEMENT
+        node.type == .element
         and node.min >= 1
         and node.max >= 1
         and node.get_value()
     ):
         return String(node.get_value().value())
-    elif node.type == GROUP and node.min >= 1:
+    elif node.type == .group and node.min >= 1:
         # For groups, extract the full literal sequence
-        var literals = LiteralSet[origin_of(node)](
-            capacity=node.get_children_len()
-        )
+        var literals = LiteralSet(capacity=node.get_children_len())
         _extract_sequence(node, 0, True, True, literals)
         if len(literals) > 0:
-            return literals[0].get_literal(literals)
+            return literals[0].literal
     return ""
 
 
@@ -460,7 +345,7 @@ def _longest_common_prefix(s1: String, s2: String) -> String:
     return String(s1[byte=:i])
 
 
-def has_literal_prefix(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+def has_literal_prefix(ast: ASTNode) -> Bool:
     """Check if pattern starts with a literal that can be used for optimization.
 
     Args:
@@ -469,35 +354,36 @@ def has_literal_prefix(ast: ASTNode[MutUntrackedOrigin]) -> Bool:
     Returns:
         True if pattern has a literal prefix suitable for optimization.
     """
-    if ast.type != RE or not ast.has_children():
+    if ast.type != .root or not ast.has_children():
         return False
 
-    var first_child = ast.get_child(0)
+    ref first_child = ast.get_child(0)
     return _has_literal_prefix_node(first_child)
 
 
 def _has_literal_prefix_node(node: ASTNode) -> Bool:
     """Check if a node represents or starts with a literal prefix."""
-    if node.type == START:
-        # Skip start anchor and check next
-        # Note: This is simplified - would need to check siblings in full impl
-        return False
-    elif node.type == ELEMENT:
-        return node.min >= 1 and node.max >= 1
-    elif node.type == GROUP:
-        if node.min >= 1 and node.get_children_len() > 0:
-            # Check if first child is START anchor, if so check second child
-            var first_child = node.get_child(0)
-            if first_child.type == START and node.get_children_len() > 1:
-                return _has_literal_prefix_node(node.get_child(1))
-            else:
-                return _has_literal_prefix_node(first_child)
-        return False
-    else:
-        return False
+    match node.type:
+        case .start:
+            # Skip start anchor and check next
+            # Note: This is simplified - would need to check siblings in full impl
+            return False
+        case .element:
+            return node.min >= 1 and node.max >= 1
+        case .group:
+            if node.min >= 1 and node.get_children_len() > 0:
+                # Check if first child is START anchor, if so check second child
+                ref first_child = node.get_child(0)
+                if first_child.type == .start and node.get_children_len() > 1:
+                    return _has_literal_prefix_node(node.get_child(1))
+                else:
+                    return _has_literal_prefix_node(first_child)
+            return False
+        case _:
+            return False
 
 
-def extract_literal_prefix(ast: ASTNode[MutUntrackedOrigin]) -> String:
+def extract_literal_prefix(ast: ASTNode) -> String:
     """Extract the literal prefix from a pattern, if any.
 
     Args:
@@ -509,9 +395,9 @@ def extract_literal_prefix(ast: ASTNode[MutUntrackedOrigin]) -> String:
     var literals = extract_literals(ast)
 
     # Look for a prefix literal
-    for lit in literals.literals:
+    for ref lit in literals.literals:
         if lit.is_prefix and lit.is_required:
-            return lit.get_literal(literals)
+            return lit.literal
 
     # Don't return non-prefix literals as prefix
     return ""

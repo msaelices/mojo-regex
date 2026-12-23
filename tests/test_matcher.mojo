@@ -18,7 +18,7 @@ def test_hybrid_matcher_simple_pattern() raises:
     var matcher = HybridMatcher("hello")
 
     # Should classify as SIMPLE and use DFA
-    assert_equal(matcher.get_complexity().value, PatternComplexity.SIMPLE)
+    assert_equal(matcher.get_complexity(), PatternComplexity.simple)
     assert_equal(matcher.get_engine_type(), "DFA")
 
     # Test matching
@@ -78,9 +78,9 @@ def test_compiled_regex_stats() raises:
     var stats = regex.get_stats()
 
     # Should contain pattern information
-    assert_true(stats.find("hello") != -1)
-    assert_true(stats.find("Engine:") != -1)
-    assert_true(stats.find("Complexity:") != -1)
+    assert_true("hello" in stats)
+    assert_true("Engine:" in stats)
+    assert_true("Complexity:" in stats)
 
 
 def test_regex_caching() raises:
@@ -781,7 +781,7 @@ def test_dfa_performance_vs_nfa() raises:
     var stats = regex.get_stats()
 
     # Should mention DFA or show optimized pattern
-    assert_true(stats.find("DFA") != -1 or stats.find("SIMPLE") != -1)
+    assert_true("DFA" in stats or "SIMPLE" in stats)
 
 
 def test_dfa_multi_character_class_basic() raises:
@@ -887,7 +887,7 @@ def test_dfa_multi_character_class_engine_selection() raises:
     var stats = regex.get_stats()
 
     # Should mention DFA or show optimized pattern
-    assert_true(stats.find("DFA") != -1 or stats.find("SIMPLE") != -1)
+    assert_true("DFA" in stats or "SIMPLE" in stats)
 
 
 def test_dfa_negated_character_class_basic() raises:
@@ -1054,7 +1054,7 @@ def test_dfa_negated_character_class_engine_selection() raises:
     var stats = regex.get_stats()
 
     # Should mention DFA or show optimized pattern
-    assert_true(stats.find("DFA") != -1 or stats.find("SIMPLE") != -1)
+    assert_true("DFA" in stats or "SIMPLE" in stats)
 
 
 def test_us_toll_free_numbers() raises:
@@ -1085,7 +1085,7 @@ def test_us_toll_free_numbers() raises:
 
     # Test that pattern is classified as SIMPLE and uses DFA
     var stats = regex_simple.get_stats()
-    assert_true(stats.find("SIMPLE") != -1 or stats.find("DFA") != -1)
+    assert_true("SIMPLE" in stats or "DFA" in stats)
 
 
 def test_us_toll_free_numbers_complex() raises:
@@ -1164,20 +1164,18 @@ def test_us_toll_free_numbers_engine_optimization() raises:
     # Simple pattern should use DFA
     var simple_regex = CompiledRegex("[89]00[0-9]+")
     var simple_stats = simple_regex.get_stats()
-    assert_true(
-        simple_stats.find("SIMPLE") != -1 or simple_stats.find("DFA") != -1
-    )
+    assert_true("SIMPLE" in simple_stats or "DFA" in simple_stats)
 
     # Complex pattern classification
     var complex_regex = CompiledRegex("8(?:00|33|44|55|66|77|88)[2-9][0-9]+")
     var complex_stats = complex_regex.get_stats()
     # Complex pattern might use Hybrid engine due to alternation
     assert_true(
-        complex_stats.find("Hybrid") != -1
-        or complex_stats.find("MEDIUM") != -1
-        or complex_stats.find("DFA") != -1
-        or complex_stats.find("NFA") != -1
-        or complex_stats.find("SIMPLE") != -1
+        "Hybrid" in complex_stats
+        or "MEDIUM" in complex_stats
+        or "DFA" in complex_stats
+        or "NFA" in complex_stats
+        or "SIMPLE" in complex_stats
     )
 
 
@@ -1208,13 +1206,9 @@ def test_toll_free_vs_regular_phone_patterns() raises:
     var phone_stats = regular_phone.get_stats()
     var digits_stats = digits_only.get_stats()
 
-    assert_true(toll_stats.find("SIMPLE") != -1 or toll_stats.find("DFA") != -1)
-    assert_true(
-        phone_stats.find("SIMPLE") != -1 or phone_stats.find("DFA") != -1
-    )
-    assert_true(
-        digits_stats.find("SIMPLE") != -1 or digits_stats.find("DFA") != -1
-    )
+    assert_true("SIMPLE" in toll_stats or "DFA" in toll_stats)
+    assert_true("SIMPLE" in phone_stats or "DFA" in phone_stats)
+    assert_true("SIMPLE" in digits_stats or "DFA" in digits_stats)
 
 
 def test_regex_corruption_issue_39() raises:
@@ -1858,6 +1852,52 @@ def test_large_alternation_nanpa() raises:
     var m3 = match_first(p, "9175551234")
     assert_true(Bool(m3))
     assert_equal(m3.value().end_idx, 10)
+
+
+def test_empty_alternation_does_not_crash() raises:
+    """`|` used to write past the AST arena and take the process down."""
+    for pattern in ["|", "||", "(|)"]:
+        # Empty branches are dropped by the DFA, so this finds nothing where
+        # Python finds an empty match. Only survival is checked here.
+        _ = search(pattern, "x")
+    assert_true(Bool(search("a||b", "b")))
+
+
+def test_pattern_longer_than_256_elements() raises:
+    var pattern = String("ab") * 200
+    var text = "--" + pattern + "--"
+    var m = search(pattern, text)
+    assert_true(Bool(m))
+    assert_equal(m.value().start_idx, 2)
+    assert_equal(m.value().end_idx, 402)
+    # One wrong byte past the old 256-child limit must not match.
+    assert_false(Bool(search(pattern, String("ab") * 199 + "aX")))
+
+
+def test_tab_escape_matches_a_tab() raises:
+    assert_true(Bool(search("a\\tb", "a\tb")))
+    assert_false(Bool(search("\\t", "a\\b")))
+
+
+def test_sub_with_reused_buffers() raises:
+    """The `sub()` cache must notice new bytes at the same address."""
+    var repl = List("<\\1>--".as_bytes())
+    var pattern = List("(a)(b)".as_bytes())
+
+    def run() raises {imm} -> String:
+        return sub(
+            StringSpan(unsafe_from_utf8=pattern),
+            StringSpan(unsafe_from_utf8=repl),
+            "abc",
+        )
+
+    assert_equal(run(), "<a>--c")
+    for i, byte in enumerate("--<\\2>".as_bytes()):
+        repl[i] = byte
+    assert_equal(run(), "--<b>c")
+    for i, byte in enumerate("(b)(c)".as_bytes()):
+        pattern[i] = byte
+    assert_equal(run(), "a--<c>")
 
 
 def main() raises:
