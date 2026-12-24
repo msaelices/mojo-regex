@@ -172,7 +172,7 @@ def test_multiple_patterns() raises:
         var regex = compile_regex(pattern)
 
         # Each should match its own pattern
-        var test_text = pattern + " text"
+        var test_text = String(pattern, " text")
         var result = regex.match_first(test_text)
         assert_true(result.__bool__())
         assert_equal(result.value().get_match_text(), pattern)
@@ -1250,8 +1250,8 @@ def test_regex_corruption_issue_39() raises:
     assert_true(initial_match.__bool__(), "Initial 'hello' pattern should work")
 
     # Step 2: Set up the large text strings used in the corruption sequence
-    var text_10000 = _make_test_string(10000) + "hello world"
-    var text_range_10000 = _make_test_string(10000) + "0123456789"
+    var text_10000 = String(_make_test_string(10000), "hello world")
+    var text_range_10000 = String(_make_test_string(10000), "0123456789")
 
     # Step 3: Execute the exact corruption sequence
     # This is the minimal sequence that triggers global state corruption:
@@ -1865,13 +1865,13 @@ def test_empty_alternation_does_not_crash() raises:
 
 def test_pattern_longer_than_256_elements() raises:
     var pattern = String("ab") * 200
-    var text = "--" + pattern + "--"
+    var text = String("--", pattern, "--")
     var m = search(pattern, text)
     assert_true(Bool(m))
     assert_equal(m.value().start_idx, 2)
     assert_equal(m.value().end_idx, 402)
     # One wrong byte past the old 256-child limit must not match.
-    assert_false(Bool(search(pattern, String("ab") * 199 + "aX")))
+    assert_false(Bool(search(pattern, String("ab" * 199, "aX"))))
 
 
 def test_tab_escape_matches_a_tab() raises:

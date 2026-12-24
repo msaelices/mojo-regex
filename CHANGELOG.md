@@ -20,6 +20,10 @@ The DFA had a compiler for each pattern shape, and most of the bugs were there. 
 
 Stable bench, 3-run medians over 92 benchmarks: 4% faster on average (geometric mean ratio 0.961) leaving out `.*`, which goes from 2 to 204 ns because it now looks for newlines. `ultra_dense_quantifiers` is 2.6x slower, as it now tries every possible start around a separator. `sub()` with variable-width groups is about 1.3x slower.
 
+### Fewer temporary strings
+
+`sub()` with group references writes into the result directly instead of building a string per match, which makes the `sub_group_*` benchmarks about 10% faster. Strings built with `+` now use t-strings, `String(a, b)` or `write()`, in the tests and benchmarks too.
+
 ## v0.22.0 (2026-12-23)
 
 ### Mojo 1.3.0, recursive AST and enums (PR #186)

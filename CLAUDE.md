@@ -200,6 +200,9 @@ most often in this repo:
   rejects them outright, not silently.
 - Mojo `Dict` `__getitem__` raises even after a `in` check; wrap the
   subscript in `try/except` or propagate `raises` up.
+- Don't build strings with `a + b`, not even in tests: each `+` allocates a
+  temporary. Use a t-string (`t"x={x}"`), `String(a, b)`, `out.write(a, b)`
+  or `print(a, b, sep="")`. `out += slice` is fine.
 - `sys.argv()` returns `Span[StaticString, StaticConstantOrigin]`.
 - SIMD bit-pattern reinterpretation uses the free function
   `bitcast[dtype, size](value)` from `std.memory`, not a method.

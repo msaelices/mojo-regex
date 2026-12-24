@@ -3,7 +3,7 @@
 from std.time import perf_counter_ns
 from regex.matcher import compile_regex
 from regex.parser import parse
-from regex.optimizer import PatternAnalyzer, PatternComplexity
+from regex.optimizer import PatternAnalyzer
 
 
 def benchmark_simple(pattern: String, text: String) raises -> Float64:
@@ -46,9 +46,13 @@ def main() raises:
         var name = pattern_names[i]
         var test_text = test_texts[i]
 
-        print("=== " + name + " ===")
+        print("=== ", name, " ===", sep="")
         print(
-            "Pattern:", pattern[byte=:50] + ("..." if len(pattern) > 50 else "")
+            "Pattern:",
+            " ",
+            pattern[byte = : min(50, pattern.byte_length())],
+            ("..." if pattern.byte_length() > 50 else ""),
+            sep="",
         )
 
         # Analyze pattern
@@ -58,25 +62,23 @@ def main() raises:
         var opt_info = analyzer.analyze_optimizations(ast)
 
         print(
-            "Complexity: "
-            + String(complexity.value)
-            + " ("
-            + (
-                "SIMPLE" if complexity.value
-                == PatternComplexity.SIMPLE else "MEDIUM" if complexity.value
-                == PatternComplexity.MEDIUM else "COMPLEX"
-            )
-            + ")"
+            "Complexity: ",
+            complexity,
+            sep="",
         )
         print("Suggested engine:", opt_info.suggested_engine)
 
         # Benchmark performance
         var time_ms = benchmark_simple(pattern, test_text)
-        print("Performance: " + String(time_ms) + " ms")
+        print("Performance: ", time_ms, " ms", sep="")
         var compiled_regex = compile_regex(pattern)
         print(
-            "Matches '" + test_text + "':",
+            "Matches '",
+            test_text,
+            "':",
+            " ",
             "True" if compiled_regex.test(test_text) else "False",
+            sep="",
         )
         print()
 
@@ -84,15 +86,13 @@ def main() raises:
     var simple_time = benchmark_simple(patterns[0], test_texts[0])
     var complex_time = benchmark_simple(patterns[1], test_texts[1])
 
-    print("Simple pattern time: " + String(simple_time) + " ms")
-    print("Complex pattern time: " + String(complex_time) + " ms")
+    print("Simple pattern time: ", simple_time, " ms", sep="")
+    print("Complex pattern time: ", complex_time, " ms", sep="")
 
     if complex_time > simple_time:
         var ratio = complex_time / simple_time
         print(
-            "Complex pattern is "
-            + String(ratio)
-            + "x slower than simple pattern"
+            "Complex pattern is ", ratio, "x slower than simple pattern", sep=""
         )
         if ratio > 2.0:
             print(

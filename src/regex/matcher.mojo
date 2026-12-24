@@ -1013,9 +1013,9 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 
         # Add optimization information
         if self.is_exact_literal and not self.literal_info.has_anchors:
-            return base_engine + "+ExactLiteral"
+            return String(base_engine, "+ExactLiteral")
         elif self.prefilter and not self.literal_info.has_anchors:
-            return base_engine + "+Prefilter"
+            return String(base_engine, "+Prefilter")
         else:
             return base_engine
 
@@ -1274,13 +1274,9 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         else:
             complexity_str = "COMPLEX"
 
-        return (
-            "Pattern: '"
-            + self.pattern
-            + "', Engine: "
-            + engine_type
-            + ", Complexity: "
-            + complexity_str
+        return String(
+            t"Pattern: '{self.pattern}', Engine: {engine_type}, Complexity:"
+            t" {complexity_str}"
         )
 
 
@@ -1601,8 +1597,8 @@ def _has_group_refs(repl: StringSpan) -> Bool:
 
 
 @always_inline
-@always_inline
 def _apply_template_fixed(
+    mut out: String,
     template: List[_ReplSegment],
     repl_ptr: ImmPointer[Byte, _],
     text_ptr: ImmPointer[Byte, _],
@@ -1610,13 +1606,11 @@ def _apply_template_fixed(
     group_offsets: Array[Int, 10],
     group_widths: Array[Int, 10],
     num_groups: Int,
-    output_estimate: Int,
-) -> String:
-    """Apply pre-parsed template using precomputed fixed-width group offsets.
+):
+    """Append the template to `out` using precomputed fixed-width offsets.
 
     No repl scanning. Walks the template list and emits slices.
     """
-    var out = String(capacity_bytes=output_estimate + 4)
     var tpl_ptr = template.unsafe_ptr()
     var tpl_len = len(template)
 
@@ -1628,20 +1622,19 @@ def _apply_template_fixed(
             out += slice_from_ptr(text_ptr.unsafe_offset(gs), gw)
         else:
             out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
-    return out
 
 
 @always_inline
 def _apply_template_groups[
     O: ImmOrigin
 ](
+    mut out: String,
     template: List[_ReplSegment],
     repl_ptr: ImmPointer[Byte, _],
     groups: List[Match[O]],
     group_idx: Array[Int, 10],
-) -> String:
-    """Apply pre-parsed template using NFA-extracted group matches."""
-    var out = String(capacity_bytes=32)
+):
+    """Append the pre-parsed template to `out` using the captured groups."""
     var tpl_ptr = template.unsafe_ptr()
     var tpl_len = len(template)
 
@@ -1653,7 +1646,6 @@ def _apply_template_groups[
                 out += groups[idx].get_match_text()
         else:
             out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
-    return out
 
 
 @always_inline
@@ -1716,14 +1708,6 @@ def _sub_impl_with_repl(
             var num_groups = compiled._fixed_sub_num_groups
             var total_width = compiled._fixed_sub_total_width
 
-            # Estimate output size from template.
-            var output_est = 0
-            for tseg in template:
-                if tseg.group_ref > 0 and tseg.group_ref <= num_groups:
-                    output_est += group_widths[tseg.group_ref]
-                else:
-                    output_est += tseg.length
-
             # FAST PATH (no literal separators, whole-text match):
             # validate digit-ness and emit the template at position 0
             # without any engine dispatch. For patterns with literal
@@ -1736,7 +1720,8 @@ def _sub_impl_with_repl(
                         all_digits = False
                         break
                 if all_digits:
-                    return _apply_template_fixed(
+                    _apply_template_fixed(
+                        result,
                         template,
                         repl_ptr,
                         text_ptr,
@@ -1744,8 +1729,8 @@ def _sub_impl_with_repl(
                         group_offsets,
                         group_widths,
                         num_groups,
-                        output_est,
                     )
+                    return result^
                 return String(text)
 
             # DFA fast path: match_next + offset slicing
@@ -1761,7 +1746,8 @@ def _sub_impl_with_repl(
                         text_ptr.unsafe_offset(pos), match_start - pos
                     )
 
-                result += _apply_template_fixed(
+                _apply_template_fixed(
+                    result,
                     template,
                     repl_ptr,
                     text_ptr,
@@ -1769,7 +1755,6 @@ def _sub_impl_with_repl(
                     group_offsets,
                     group_widths,
                     num_groups,
-                    output_est,
                 )
                 replacements += 1
 
@@ -1809,8 +1794,8 @@ def _sub_impl_with_repl(
                     if 1 <= gid <= 9:
                         group_idx[gid] = gi
 
-                result += _apply_template_groups(
-                    template, repl_ptr, groups, group_idx
+                _apply_template_groups(
+                    result, template, repl_ptr, groups, group_idx
                 )
                 replacements += 1
 

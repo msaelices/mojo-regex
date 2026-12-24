@@ -326,8 +326,7 @@ struct LiteralExtractor:
                     break
 
             if all_match:
-                var extended = chr(char_at_pos) + suffix
-                suffix = extended^
+                suffix = String(chr(char_at_pos), suffix)
             else:
                 break
 

@@ -17,7 +17,7 @@ def create_hex_digit_matcher() -> RangeBasedMatcher:
     return matcher
 
 
-def test_simd_operations():
+def test_simd_operations() raises:
     """Test basic SIMD operations."""
     print("Testing SIMD Operations")
     print("=" * 50)
@@ -29,13 +29,13 @@ def test_simd_operations():
     var test_non_digits = "abcdefgh"
 
     print("  Checking digits:")
-    for i in range(len(test_digits)):
+    for i in range(test_digits.byte_length()):
         var ch = ord(test_digits[byte=i])
         if digit_matcher.contains(ch):
             print("    ✓", test_digits[byte=i], "is a digit")
 
     print("  Checking non-digits:")
-    for i in range(len(test_non_digits)):
+    for i in range(test_non_digits.byte_length()):
         var ch = ord(test_non_digits[byte=i])
         if not digit_matcher.contains(ch):
             print("    ✓", test_non_digits[byte=i], "is not a digit")
@@ -47,7 +47,7 @@ def test_simd_operations():
     var test_non_ws = "abcd"
 
     print("  Checking whitespace:")
-    for i in range(len(test_ws)):
+    for i in range(test_ws.byte_length()):
         var ch = ord(test_ws[byte=i])
         if ws_matcher.contains(ch):
             var char_name = "space" if test_ws[byte=i] == " " else (
@@ -65,13 +65,13 @@ def test_simd_operations():
     var test_non_hex = "GHIJghij"
 
     print("  Checking hex digits:")
-    for i in range(len(test_hex)):
+    for i in range(test_hex.byte_length()):
         var ch = ord(test_hex[byte=i])
         if hex_matcher.contains(ch):
             print("    ✓", test_hex[byte=i], "is a hex digit")
 
     print("  Checking non-hex characters:")
-    for i in range(len(test_non_hex)):
+    for i in range(test_non_hex.byte_length()):
         var ch = ord(test_non_hex[byte=i])
         if not hex_matcher.contains(ch):
             print("    ✓", test_non_hex[byte=i], "is not a hex digit")
@@ -94,13 +94,13 @@ def test_simd_operations():
     var test_consonants = "bcdfg"
 
     print("  Checking vowels:")
-    for i in range(len(test_vowels)):
+    for i in range(test_vowels.byte_length()):
         var ch = ord(test_vowels[byte=i])
         if vowel_matcher.contains(ch):
             print("    ✓", test_vowels[byte=i], "is a vowel")
 
     print("  Checking consonants:")
-    for i in range(len(test_consonants)):
+    for i in range(test_consonants.byte_length()):
         var ch = ord(test_consonants[byte=i])
         if not vowel_matcher.contains(ch):
             print("    ✓", test_consonants[byte=i], "is not a vowel")
@@ -129,7 +129,7 @@ def test_performance():
     print("- Significant speedup for bulk character matching")
 
 
-def main():
+def main() raises:
     test_simd_operations()
     test_performance()
     print("\n✅ SIMD optimizations successfully integrated!")

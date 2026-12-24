@@ -371,7 +371,7 @@ def test_performance_stress() raises:
     # Test many digits
     var many_digits = String("")
     for i in range(100):
-        many_digits += String(i % 10)
+        many_digits.write(i % 10)
 
     var result1 = match_first("\\d+", many_digits)
     assert_true(result1)

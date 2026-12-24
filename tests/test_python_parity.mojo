@@ -73,7 +73,9 @@ def test_quantified_non_ascii_character() raises:
 
 
 def test_big_pattern() raises:
-    assert_equal(_all("(?:a|b){600}c", "ab" * 300 + "c"), "ab" * 300 + "c|")
+    assert_equal(
+        _all("(?:a|b){600}c", String("ab" * 300, "c")), String("ab" * 300, "c|")
+    )
 
 
 def test_sub_with_empty_matches() raises:
