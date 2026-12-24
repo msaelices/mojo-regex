@@ -99,23 +99,35 @@ def expected(pattern, text):
     compiled = compile_re(pattern)
     data = text.encode()
     spans = []
+    replaced = b""
+    copied = 0
     pos = 0
     while pos <= len(data):
         found = compiled.search(data, pos)
         if not found:
             break
         spans.append("%d,%d" % found.span())
+        if compiled.groups:
+            replaced += data[copied : found.start()]
+            replaced += b"<" + (found.group(1) or b"") + b">"
+            copied = found.end()
         pos = found.end() + (found.end() == found.start())
     out = "S" + (spans[0] if spans else "") + " F"
     out += "".join(span + ";" for span in spans)
     first = compiled.match(data)
-    return out + (" M%d" % first.end() if first else "")
+    if first:
+        out += " M%d" % first.end()
+    if compiled.groups:
+        replaced += data[copied:]
+        out += " G" + "".join("%d." % b for b in replaced)
+    return out
 
 
 def run_slice(driver, cases, path):
     with open(path, "w") as f:
         for pattern, text in cases:
-            f.write(f"{pattern.encode().hex()}\t{text.encode().hex()}\n")
+            f.write(f"{pattern.encode().hex()}\t{text.encode().hex()}"
+                    f"\t{compile_re(pattern).groups}\n")
     results = {}
     start = 0
     while start < len(cases):

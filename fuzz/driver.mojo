@@ -1,6 +1,6 @@
 """Run `search` and `findall` over a file of cases for `fuzz/run.py`.
 
-Usage: driver CASES START. Each line is `hex(pattern) TAB hex(text)`. Prints
+Usage: driver CASES START. Each line is `hex(pattern) TAB hex(text) TAB groups`. Prints
 `index TAB results` per case from START on, flushing every line so that the
 caller can tell which case crashed or hung.
 """
@@ -23,7 +23,7 @@ def _unhex(text: StringSpan) -> String:
     return String(StringSpan(unsafe_from_utf8=bytes))
 
 
-def _run(pattern: String, text: String) -> String:
+def _run(pattern: String, text: String, has_groups: Bool) -> String:
     try:
         var out = String("S")
         var found = search(pattern, text)
@@ -51,6 +51,10 @@ def _run(pattern: String, text: String) -> String:
         var first = match_first(pattern, text)
         if case .some(m) = first:
             out += " M" + String(m.end_idx)
+        if has_groups:
+            out += " G"
+            for b in sub(pattern, "<\\1>", text).as_bytes():
+                out += String(Int(b)) + "."
         return out
     except e:
         return "E " + String(e)
@@ -67,7 +71,9 @@ def main() raises:
                 var fields = line.split("\t")
                 print(
                     index,
-                    _run(_unhex(fields[0]), _unhex(fields[1])),
+                    _run(
+                        _unhex(fields[0]), _unhex(fields[1]), fields[2] != "0"
+                    ),
                     sep="\t",
                     flush=True,
                 )
