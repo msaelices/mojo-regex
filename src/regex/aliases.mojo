@@ -40,6 +40,9 @@ comptime CHAR_SPACE = ord(" ")
 comptime CHAR_TAB_CHAR = ord("\t")
 comptime CHAR_CR = ord("\r")
 comptime CHAR_FF = ord("\f")
+comptime CHAR_VT = 0x0B
+comptime CHAR_BEL = 0x07
+comptime CHAR_BACKSPACE = 0x08
 comptime CHAR_UNDERSCORE = ord("_")
 
 comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
