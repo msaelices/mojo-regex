@@ -82,6 +82,14 @@ def test_sub_with_empty_matches() raises:
     assert_equal(sub("x*", "-", "abc"), "-a-b-c-")
 
 
+def test_sub_with_groups() raises:
+    assert_equal(sub("(b)-?", "<\\1>", "xb-b"), "x<b><b>")
+    assert_equal(sub("(\\d)-?(\\d)", "\\2\\1", "1-2 34"), "21 43")
+    assert_equal(sub("^(\\d{2})", "<\\1>", "1234"), "<12>34")
+    assert_equal(sub("(a|b)+", "<\\1>", "abx"), "<b>x")
+    assert_equal(sub("(a)|b", "<\\1>", "ab"), "<a><>")
+
+
 def test_unsupported_syntax_raises() raises:
     var patterns: List[String] = [
         "\\bcat\\b",

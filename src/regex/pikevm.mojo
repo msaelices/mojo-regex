@@ -50,6 +50,8 @@ enum Opcode(Writable):
     """Match only at start of text."""
     case end_anchor
     """Match only at end of text."""
+    case save
+    """Record the position in capture slot arg0. Only in capture programs."""
 
 
 struct Instruction(Copyable, Movable, TrivialRegisterPassable):
@@ -80,8 +82,14 @@ struct Program(Copyable, Movable, Sized):
     """Flat instruction array, pre-allocated to avoid reallocs during compilation."""
     var class_tables: List[SIMD[DType.uint8, 256]]
     """Lookup tables for Opcode.char_class instructions."""
+    var captures: Bool
+    """Whether groups emit Opcode.save. The DFAs need programs without them."""
+    var num_slots: Int
+    """Number of capture slots: a start and an end per group, from slot 2."""
 
-    def __init__(out self):
+    def __init__(out self, captures: Bool = False):
+        self.captures = captures
+        self.num_slots = 0
         self.instructions = List[Instruction](capacity=MAX_STATES)
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
 
@@ -117,16 +125,17 @@ struct Program(Copyable, Movable, Sized):
 # ===-----------------------------------------------------------------------===#
 
 
-def compile_ast(ast: ASTNode) -> Program:
+def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
     """Compile an AST into PikeVM bytecode.
 
     Args:
         ast: Root AST node (RE type).
+        captures: Whether to record the capture groups, for `match_groups`.
 
     Returns:
         Compiled Program ready for execution.
     """
-    var program = Program()
+    var program = Program(captures)
 
     if ast.type == .root and ast.get_children_len() > 0:
         _compile_node(ast.get_child(0), program)
@@ -165,9 +174,15 @@ def _compile_node(node: ASTNode, mut program: Program):
 
 def _compile_group(node: ASTNode, mut program: Program):
     """Compile a GROUP node (sequence of children)."""
+    var saves = program.captures and node.group_id > 0
+    if saves:
+        program.num_slots = max(program.num_slots, 2 * node.group_id + 2)
+        _ = program.emit(Opcode.save, 2 * node.group_id)
     for i in range(node.get_children_len()):
         ref child = node.get_child(i)
         _compile_quantified(child, program)
+    if saves:
+        _ = program.emit(Opcode.save, 2 * node.group_id + 1)
 
 
 def _compile_quantified(node: ASTNode, mut program: Program):
@@ -380,7 +395,7 @@ struct PikeVMEngine(Copyable, Movable):
                     stack.append(inst.arg1)
                 case .jump:
                     stack.append(inst.arg0)
-                case .start_anchor | .end_anchor:
+                case .start_anchor | .end_anchor | .save:
                     stack.append(pc + 1)
 
         # Filter is useful if it excludes at least half the byte values
@@ -560,7 +575,7 @@ struct PikeVMEngine(Copyable, Movable):
                                 pos + 1,
                                 text_len,
                             )
-                    case .split | .jump | .accept | .start_anchor | .end_anchor:
+                    case _:
                         pass
 
             # Swap: copy next -> current, zero next
@@ -680,6 +695,10 @@ def close_thread(
                 )
             threads.append(pc)
             return False
+        case .save:
+            return close_thread(
+                program, pc + 1, at_start, at_end, seen, threads
+            )
         case .accept:
             threads.append(pc)
             return True
@@ -696,9 +715,10 @@ def start_threads(program: Program, at_start: Bool) -> List[Int]:
     return threads^
 
 
+@always_inline
 def consumes(program: Program, pc: Int, byte: Int) -> Bool:
     """Check if the instruction at `pc` matches `byte`."""
-    var inst = program.instructions[pc]
+    ref inst = program.instructions.unsafe_get(pc)
     match inst.opcode:
         case .byte:
             return byte == inst.arg0
@@ -740,6 +760,95 @@ def accepts_at_end(program: Program, threads: List[Int]) -> Bool:
         if close_thread(program, pc, False, True, seen, closed):
             return True
     return False
+
+
+# ===-----------------------------------------------------------------------===#
+# Capture groups
+# ===-----------------------------------------------------------------------===#
+
+
+def match_groups[
+    O: ImmOrigin
+](program: Program, text: StringSpan[O], start: Int, end: Int) -> List[
+    Match[O]
+]:
+    """Find the capture groups of a match already located by a DFA.
+
+    Backtracks in priority order, so it takes the same path as the DFA, and
+    never visits an instruction twice at the same position, so the time is
+    bounded by the program size times the match length.
+
+    Args:
+        program: The pattern compiled with `captures=True`.
+        text: The text that was searched.
+        start: Start of the match.
+        end: End of the match.
+
+    Returns:
+        A `Match` per group that took part, with its number as `group_id`.
+    """
+    var text_ptr = text.unsafe_ptr()
+    var text_len = text.byte_length()
+    var code = program.instructions.unsafe_ptr()
+    var width = end - start + 1
+    # Only a split can lead to the same place twice, so only those are marked
+    var visited = List[Bool](length=len(program) * width, fill=False)
+    var slots = List[Int](length=program.num_slots, fill=-1)
+    # Pending (pc, position) pairs. A negative pc restores a slot instead.
+    var stack = List[Tuple[Int, Int]](capacity=width + program.num_slots)
+    var pc = 0
+    var pos = start
+    while True:
+        ref inst = code[unsafe_offset=pc]
+        var alive = True
+        match inst.opcode:
+            case .split:
+                var key = pc * width + pos - start
+                alive = not visited.unsafe_get(key)
+                if alive:
+                    visited.unsafe_get(key) = True
+                    stack.append((inst.arg1, pos))
+                    pc = inst.arg0
+            case .jump:
+                pc = inst.arg0
+            case .save:
+                stack.append((-inst.arg0, slots[inst.arg0]))
+                slots[inst.arg0] = pos
+                pc += 1
+            case .start_anchor:
+                alive = pos == 0
+                pc += 1
+            case .end_anchor:
+                alive = pos == text_len
+                pc += 1
+            case .accept:
+                if pos == end:
+                    break
+                alive = False
+            case .byte | .range | .char_class | .any_char:
+                alive = pos < end and consumes(
+                    program, pc, Int(text_ptr[unsafe_offset=pos])
+                )
+                pc += 1
+                pos += 1
+
+        # Go back to the last pending path, undoing the captures since then
+        while not alive and len(stack) > 0:
+            var item = stack.pop()
+            if item[0] < 0:
+                slots[-item[0]] = item[1]
+            else:
+                pc = item[0]
+                pos = item[1]
+                alive = True
+        if not alive:
+            break
+
+    var groups = List[Match[O]]()
+    for slot in range(2, len(slots), 2):
+        if slots[slot] != -1 and slots[slot + 1] != -1:
+            groups.append(Match(slot // 2, slots[slot], slots[slot + 1], text))
+    return groups^
 
 
 # ===-----------------------------------------------------------------------===#

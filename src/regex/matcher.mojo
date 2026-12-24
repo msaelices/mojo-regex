@@ -37,6 +37,7 @@ from regex.pikevm import (
     PikeVMEngine,
     LazyDFA,
     Program,
+    match_groups,
 )
 from regex.simd_ops import simd_find_byte, simd_search
 from regex.optimizer import (
@@ -396,6 +397,8 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     """Heap-allocated lazy DFA. None when the pattern is not eligible
     for lazy-DFA acceleration (e.g., the program is too big).
     """
+    var _capture_program: Program
+    """Program that finds the groups of a match, for `sub()`."""
     var _dotstar_shape: _DotstarShape
     """Whether the pattern is just a literal and `.*`."""
     var _dotstar_literal: String
@@ -405,6 +408,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         """Initialize NFA matcher with LazyDFA acceleration."""
         self.engine = NFAEngine(pattern)
         var vm = PikeVMEngine(compile_ast(ast))
+        self._capture_program = compile_ast(ast, captures=True)
         var dotstar = _dotstar_shape(ast)
         self._dotstar_shape = dotstar[0]
         self._dotstar_literal = dotstar[1]
@@ -431,6 +435,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
             self._lazy_dfa_ptr = ptr
         else:
             self._lazy_dfa_ptr = None
+        self._capture_program = copy._capture_program.copy()
         self._dotstar_shape = copy._dotstar_shape
         self._dotstar_literal = copy._dotstar_literal
 
@@ -439,6 +444,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         engines from `move` to `self`."""
         self.engine = move.engine^
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
+        self._capture_program = move._capture_program^
         self._dotstar_shape = move._dotstar_shape
         self._dotstar_literal = move._dotstar_literal^
 
@@ -1095,39 +1101,59 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._fixed_sub_widths = move._fixed_sub_widths^
         self._fixed_sub_concat = move._fixed_sub_concat
 
-    def _try_precompute_fixed_sub(mut self):
+    def _try_precompute_fixed_sub(mut self) raises:
         """If `pattern` is a sequence of fixed-width `(\\d{N})` capture
         groups (with optional fixed-byte literal separators),
         precompute offsets/widths/total_width so `sub()` can skip the
-        general NFA path. Sets `_fixed_sub_concat` when there are no
+        search for the groups. Sets `_fixed_sub_concat` when there are no
         literal separators, enabling an additional whole-text-match
         fast path that validates digits and emits the template
         without any engine dispatch."""
-        var fixed = _detect_fixed_width_groups(self.pattern)
-        if not fixed:
+        var ast = parse(self.pattern)
+        if ast.get_child(0).type != .group:
             return
 
-        var segs = fixed.value().copy()
         var num_groups = 0
         var total_width = 0
-        var has_literals = False
-        for s in segs:
-            if s > 0:
-                num_groups += 1
-                if num_groups > 9:
+        var only_groups = True
+        for ref child in ast.get_child(0).children:
+            match child.type:
+                case .group:
+                    if (
+                        not child.is_capturing()
+                        or child.min != 1
+                        or child.max != 1
+                        or child.get_children_len() != 1
+                    ):
+                        return
+                    ref digits = child.get_child(0)
+                    if (
+                        digits.type != .digit
+                        or digits.min != digits.max
+                        or digits.min == 0
+                    ):
+                        return
+                    num_groups += 1
+                    if num_groups > 9:
+                        return
+                    self._fixed_sub_offsets[num_groups] = total_width
+                    self._fixed_sub_widths[num_groups] = digits.min
+                    total_width += digits.min
+                case .element:
+                    if child.min != child.max:
+                        return
+                    total_width += child.min
+                    only_groups = False
+                case .start | .end:
+                    only_groups = False
+                case _:
                     return
-                self._fixed_sub_offsets[num_groups] = total_width
-                self._fixed_sub_widths[num_groups] = s
-                total_width += s
-            else:
-                has_literals = True
-                total_width += -s
 
         if num_groups == 0:
             return
         self._fixed_sub_num_groups = num_groups
         self._fixed_sub_total_width = total_width
-        self._fixed_sub_concat = not has_literals
+        self._fixed_sub_concat = only_groups
 
     # @always_inline
     # fn __del__(deinit self):
@@ -1575,112 +1601,6 @@ def _has_group_refs(repl: StringSpan) -> Bool:
 
 
 @always_inline
-def _detect_fixed_width_groups(
-    pattern: StringSpan,
-) -> Optional[List[Int]]:
-    """Detect if pattern is a sequence of fixed-width \\d{N} capture groups
-    with optional fixed-width literals/escapes between them.
-
-    Returns a list encoding the pattern structure: positive values are
-    capture group widths (in order), negative values are inter-group
-    literal byte counts to skip. Example: `(\\d{3})-(\\d{4})` returns
-    [3, -1, 4].
-
-    Returns None if the pattern doesn't qualify (alternation, variable
-    quantifiers, nested groups, non-\\d groups, character classes).
-    """
-    var p = pattern.unsafe_ptr()
-    var plen = pattern.byte_length()
-    var segments = List[Int]()
-    var i = 0
-    var literal_run = 0  # track bytes of literal content between groups
-
-    while i < plen:
-        if Int(p[unsafe_offset=i]) == CHAR_LEFT_PAREN:
-            # Flush any literal run
-            if literal_run > 0:
-                segments.append(-literal_run)
-                literal_run = 0
-
-            # Check for non-capturing (?:...)
-            if (
-                i + 1 < plen
-                and Int(p[unsafe_offset=i + 1]) == CHAR_QUESTION_MARK
-            ):
-                return None
-
-            i += 1  # skip (
-
-            # Expect \d or \d{N}
-            if (
-                i + 1 >= plen
-                or Int(p[unsafe_offset=i]) != CHAR_SLASH
-                or Int(p[unsafe_offset=i + 1]) != CHAR_DIGIT
-            ):
-                return None
-            i += 2  # skip \d
-
-            # Check for {N}
-            if i < plen and Int(p[unsafe_offset=i]) == CHAR_LEFT_CURLY:
-                i += 1  # skip {
-                var num_start = i
-                while (
-                    i < plen
-                    and Int(p[unsafe_offset=i]) >= CHAR_ZERO
-                    and Int(p[unsafe_offset=i]) <= CHAR_NINE
-                ):
-                    i += 1
-                if (
-                    i == num_start
-                    or i >= plen
-                    or Int(p[unsafe_offset=i]) != CHAR_RIGHT_CURLY
-                ):
-                    return None
-                var width = 0
-                for j in range(num_start, i):
-                    width = width * 10 + (Int(p[unsafe_offset=j]) - CHAR_ZERO)
-                i += 1  # skip }
-                segments.append(width)
-            elif i < plen and Int(p[unsafe_offset=i]) == CHAR_RIGHT_PAREN:
-                # Bare \d: width 1
-                segments.append(1)
-            else:
-                return None  # Variable quantifier
-
-            # Expect closing )
-            if i >= plen or Int(p[unsafe_offset=i]) != CHAR_RIGHT_PAREN:
-                return None
-            i += 1  # skip )
-        elif (
-            Int(p[unsafe_offset=i]) == CHAR_VERTICAL_BAR
-            or Int(p[unsafe_offset=i]) == CHAR_LEFT_BRACKET
-        ):
-            return None
-        else:
-            # Literal or escape between groups
-            if Int(p[unsafe_offset=i]) == CHAR_SLASH and i + 1 < plen:
-                literal_run += (
-                    1  # the escaped char takes 1 byte in matched text
-                )
-                i += 2
-            else:
-                literal_run += 1
-                i += 1
-
-    # Check we found at least one group
-    var has_group = False
-    for seg in segments:
-        if seg > 0:
-            has_group = True
-            break
-    if not has_group:
-        return None
-    return segments^
-
-    # _interpolate_groups removed: replaced by _apply_template_groups
-    # which uses the pre-parsed template instead of re-scanning repl.
-
-
 @always_inline
 def _apply_template_fixed(
     template: List[_ReplSegment],
@@ -1779,7 +1699,7 @@ def _sub_impl_with_repl(
     2. Fixed-width \\d{N} groups + len(text)==total_width: skip match entirely,
        slice at precomputed offsets.
     3. Fixed-width groups + search needed: DFA match_next + offset slicing.
-    4. General: NFA match_next_with_groups for complex patterns.
+    4. General: match_next, then match_groups on each match.
     """
     var text_len = text.byte_length()
     var text_ptr = text.unsafe_ptr()
@@ -1865,16 +1785,17 @@ def _sub_impl_with_repl(
                 if count > 0 and replacements >= count:
                     break
         else:
-            # General group path: NFA with pre-parsed template
+            # General group path: DFA match + groups inside it
             while pos <= text_len:
-                var mg = (
-                    compiled.matcher.nfa_matcher.engine.match_next_with_groups(
-                        text, pos
-                    )
-                )
-                if not mg[0]:
+                var found = compiled.match_next(text, pos)
+                guard case .some(m) = found else:
                     break
-                var m = mg[0].value()
+                var groups = match_groups(
+                    compiled.matcher.nfa_matcher._capture_program,
+                    text,
+                    m.start_idx,
+                    m.end_idx,
+                )
 
                 if m.start_idx > pos:
                     result += slice_from_ptr(
@@ -1883,13 +1804,13 @@ def _sub_impl_with_repl(
 
                 # Build group index for this match
                 var group_idx = Array[Int, 10](fill=-1)
-                for gi in range(len(mg[1])):
-                    var gid = mg[1][gi].group_id
+                for gi in range(len(groups)):
+                    var gid = groups[gi].group_id
                     if 1 <= gid <= 9:
                         group_idx[gid] = gi
 
                 result += _apply_template_groups(
-                    template, repl_ptr, mg[1], group_idx
+                    template, repl_ptr, groups, group_idx
                 )
                 replacements += 1
 
