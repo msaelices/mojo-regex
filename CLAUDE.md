@@ -118,16 +118,26 @@ new commit.
    changelog header to today's UTC date.
 3. Commit as `Bump version to X.Y.Z with <one-line summary>` —
    single commit covering both files.
-4. Push, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Capture the bump commit's short SHA — this is what the recipe pins.
+4. Open a PR and merge it with a merge commit, not squash or rebase, so
+   the bump commit's SHA stays reachable from `main`. Then tag that
+   commit: `git tag vX.Y.Z <bump SHA> && git push origin vX.Y.Z`.
+5. Capture the bump commit's full SHA — this is what the recipe pins.
 
 ### Updating modular-community
 
-The recipe lives at
-`/home/msaelices/src/my-repos/modular-community/recipes/mojo-regex/recipe.yaml`.
+The recipe is `recipes/mojo-regex/recipe.yaml` in `modular-community`.
+There is no fixed local checkout. If you don't find one, make a temporary
+clone outside this repo:
+
+```bash
+git clone --depth 1 git@github.com:msaelices/modular-community.git
+cd modular-community
+git remote add upstream git@github.com:modular/modular-community.git
+```
+
 Workflow:
 
-1. `cd` into the `modular-community` worktree. The fork's `origin` is
+1. `cd` into the `modular-community` clone. The fork's `origin` is
    `msaelices/modular-community`; upstream is
    `modular/modular-community`. Always `git fetch upstream main` and
    branch off `upstream/main` (not `origin/main`, which can be stale).
@@ -170,9 +180,12 @@ on `main` are folded into the in-flight version:
   the recipe ignores them; what matters is that the SHA is reachable
   on `https://github.com/msaelices/mojo-regex.git`.
 - After publishing the recipe PR, the GitHub Actions on
-  `modular-community` will rebuild against the pinned SHA. If `mojo`
-  pinning in `pixi.toml` (`mojo = ">=0.26.1,<0.27"`) is incompatible
-  with the recipe's `mojo_version: "=0.26.2"`, CI fails.
+  `modular-community` will rebuild against the pinned SHA. The
+  recipe's `mojo_version` must match the `mojo` pin in `pixi.toml`
+  (both `==1.3.0` as of v0.22.0).
+- A `.mojoc` only loads in the compiler version that built it, so the
+  recipe pins `mojo-compiler` exactly in `run` too. Every Mojo upgrade
+  needs a new package release.
 
 ## Mojo syntax notes
 
