@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.22.1 (2026-12-24)
 
 ### Results that silently differed from Python's `re`
 
