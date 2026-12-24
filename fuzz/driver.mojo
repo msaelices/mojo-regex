@@ -28,16 +28,11 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         var out = String("S")
         var found = search(pattern, text)
         if case .some(m) = found:
-            out += String(m.start_idx) + "," + String(m.end_idx)
+            out.write(m.start_idx, ",", m.end_idx)
         out += " F"
         var matches = findall(pattern, text)
         for i in range(len(matches)):
-            out += (
-                String(matches[i].start_idx)
-                + ","
-                + String(matches[i].end_idx)
-                + ";"
-            )
+            out.write(matches[i].start_idx, ",", matches[i].end_idx, ";")
         # `sub` walks the text on its own, so check it against `findall`
         var wanted = String()
         var pos = 0
@@ -50,14 +45,14 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
             out += " sub() disagrees with findall()"
         var first = match_first(pattern, text)
         if case .some(m) = first:
-            out += " M" + String(m.end_idx)
+            out.write(" M", m.end_idx)
         if has_groups:
             out += " G"
             for b in sub(pattern, "<\\1>", text).as_bytes():
-                out += String(Int(b)) + "."
+                out.write(Int(b), ".")
         return out
     except e:
-        return "E " + String(e)
+        return String("E ", e)
 
 
 def main() raises:

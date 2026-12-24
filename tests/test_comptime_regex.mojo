@@ -79,7 +79,7 @@ def test_search_fallback_complex() raises:
     assert_equal(m2.value().start_idx, 4)
     # Needs more states than the DFA compiler accepts, so it falls back to
     # the runtime engine.
-    var m3 = search["[ab]{200}x"]("b" * 200 + "x")
+    var m3 = search["[ab]{200}x"](String("b" * 200, "x"))
     assert_true(m3)
     assert_equal(m3.value().end_idx, 201)
 

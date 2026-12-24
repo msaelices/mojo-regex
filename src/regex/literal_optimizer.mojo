@@ -244,7 +244,7 @@ def _extract_sequence(
             and child.get_value()
         ):
             # Add to current literal sequence
-            current_literal += String(child.get_value().value())
+            current_literal += child.get_value().value()
         else:
             # End of literal sequence
             if current_literal.byte_length() > 0:

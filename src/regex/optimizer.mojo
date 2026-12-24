@@ -620,7 +620,7 @@ struct PatternAnalyzer:
                 if element.type != .element:
                     return False  # Non-literal element found
                 ref char_value = element.get_value().value()
-                branch_text += String(char_value)
+                branch_text += char_value
             branches.append(branch_text)
             return True
         else:
@@ -713,7 +713,7 @@ struct PatternAnalyzer:
                 if element.type != .element:
                     return False  # Non-literal element found
                 ref char_value = element.get_value().value()
-                branch_text += String(char_value)
+                branch_text += char_value
             branches.append(branch_text)
             return True
         else:

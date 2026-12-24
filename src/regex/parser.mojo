@@ -169,8 +169,8 @@ def parse_token_list(
                 bracket_depth -= 1
                 if bracket_depth < 0:
                     raise Error(
-                        "Unescaped closing bracket ']' at position "
-                        + String(validation_token.start_pos)
+                        t"Unescaped closing bracket ']' at position"
+                        t" {validation_token.start_pos}"
                     )
             case .left_parenthesis:
                 paren_depth_validation += 1
@@ -178,8 +178,8 @@ def parse_token_list(
                 paren_depth_validation -= 1
                 if paren_depth_validation < 0:
                     raise Error(
-                        "Unescaped closing parenthesis ')' at position "
-                        + String(validation_token.start_pos)
+                        t"Unescaped closing parenthesis ')' at position"
+                        t" {validation_token.start_pos}"
                     )
             case _:
                 pass
