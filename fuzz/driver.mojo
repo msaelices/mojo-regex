@@ -1,0 +1,74 @@
+"""Run `search` and `findall` over a file of cases for `fuzz/run.py`.
+
+Usage: driver CASES START. Each line is `hex(pattern) TAB hex(text)`. Prints
+`index TAB results` per case from START on, flushing every line so that the
+caller can tell which case crashed or hung.
+"""
+
+from std.sys import argv
+
+from regex import findall, match_first, search, sub
+
+
+def _unhex(text: StringSpan) -> String:
+    var bytes = List[Byte](capacity=text.byte_length() // 2)
+    var digits = text.as_bytes()
+    for i in range(0, len(digits), 2):
+        var value = 0
+        for k in range(2):
+            var c = Int(digits[i + k])
+            value = value * 16 + (c - 48 if c < 58 else c - 87)
+        bytes.append(Byte(value))
+    # SAFETY: run.py only encodes valid UTF-8.
+    return String(StringSpan(unsafe_from_utf8=bytes))
+
+
+def _run(pattern: String, text: String) -> String:
+    try:
+        var out = String("S")
+        var found = search(pattern, text)
+        if case .some(m) = found:
+            out += String(m.start_idx) + "," + String(m.end_idx)
+        out += " F"
+        var matches = findall(pattern, text)
+        for i in range(len(matches)):
+            out += (
+                String(matches[i].start_idx)
+                + ","
+                + String(matches[i].end_idx)
+                + ";"
+            )
+        # `sub` walks the text on its own, so check it against `findall`
+        var wanted = String()
+        var pos = 0
+        for i in range(len(matches)):
+            wanted += text[byte = pos : matches[i].start_idx]
+            wanted += "#"
+            pos = matches[i].end_idx
+        wanted += text[byte=pos:]
+        if sub(pattern, "#", text) != wanted:
+            out += " sub() disagrees with findall()"
+        var first = match_first(pattern, text)
+        if case .some(m) = first:
+            out += " M" + String(m.end_idx)
+        return out
+    except e:
+        return "E " + String(e)
+
+
+def main() raises:
+    var args = argv()
+    var start = Int(String(args[2]))
+    with open(String(args[1]), "r") as f:
+        var content = f.read()
+        var index = 0
+        for line in content.split("\n"):
+            if index >= start and line.byte_length() > 0:
+                var fields = line.split("\t")
+                print(
+                    index,
+                    _run(_unhex(fields[0]), _unhex(fields[1])),
+                    sep="\t",
+                    flush=True,
+                )
+            index += 1
