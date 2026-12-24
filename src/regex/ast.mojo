@@ -10,6 +10,7 @@ from regex.aliases import (
     CHAR_TAB_CHAR,
     CHAR_CR,
     CHAR_FF,
+    CHAR_VT,
     CHAR_UNDERSCORE,
     CHAR_CIRCUMFLEX,
     CHAR_DASH,
@@ -215,6 +216,7 @@ struct ASTNode(Copyable, Equatable, Writable):
                     or ch_code == CHAR_NEWLINE
                     or ch_code == CHAR_CR
                     or ch_code == CHAR_FF
+                    or ch_code == CHAR_VT
                 )
             case .digit:
                 return CHAR_ZERO <= ch_code <= CHAR_NINE
@@ -314,6 +316,28 @@ struct ASTNode(Copyable, Equatable, Writable):
         if self.value.byte_length() == 0:
             return None
         return StringSpan(self.value)
+
+
+def add_class_members(syntax: StringSpan, mut members: List[Bool]):
+    """Add to `members` the bytes of class text like `a-z_`, without brackets.
+
+    This is the reading all engines share: `lo-hi` triples and single bytes,
+    with no escapes. See `_parse_bracket`, which guarantees it is enough.
+
+    Args:
+        syntax: The text between the brackets, without a leading `^`.
+        members: A flag for each of the 256 bytes.
+    """
+    var bytes = syntax.as_bytes()
+    var i = 0
+    while i < len(bytes):
+        if i + 2 < len(bytes) and Int(bytes[i + 1]) == CHAR_DASH:
+            for c in range(Int(bytes[i]), Int(bytes[i + 2]) + 1):
+                members[c] = True
+            i += 3
+        else:
+            members[Int(bytes[i])] = True
+            i += 1
 
 
 def Element(var value: String) -> ASTNode:

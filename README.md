@@ -87,11 +87,16 @@ See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for det
 # Run tests
 pixi run test
 
+# Compare random patterns against Python's `re`
+pixi run fuzz
+
 # Run benchmarks
 pixi run mojo run -I src benchmarks/bench_engine.mojo
 ```
 
 ## Missing Features
+
+Patterns using any of these raise an error instead of matching something else:
 
 - Named groups (`(?<name>...)`)
 - Case insensitive matching
@@ -101,6 +106,21 @@ pixi run mojo run -I src benchmarks/bench_engine.mojo
 - Multiline mode, dot-all mode
 - Lookahead / lookbehind
 - Negated predefined classes (`\S`, `\D`, `\W`)
+- Backreferences in the pattern (`(a)\1`)
+- Possessive quantifiers (`a++`)
+- Non-ASCII characters inside a class (`[áé]`)
+
+## Differences from Python's `re`
+
+Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
+
+- `.` and negated classes match one byte, so they can split a non-ASCII
+  character. `\w` and `\s` are ASCII only.
+- `$` matches at the very end only, not before a trailing newline.
+- After an empty match, `findall` resumes one byte later. `re` first tries a
+  non-empty match at the same position.
+- A repeated group whose body can match nothing, like `(a?)*`, may match more
+  than in `re`, which leaves the loop at the first empty repetition.
 
 ## Contributing
 

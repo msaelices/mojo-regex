@@ -14,6 +14,7 @@ from std.time import monotonic
 from regex.aliases import (
     slice_from_ptr,
     CHAR_SLASH,
+    CHAR_NEWLINE,
     CHAR_ZERO,
     CHAR_NINE,
     CHAR_LEFT_PAREN,
@@ -27,7 +28,7 @@ from regex.aliases import (
 )
 
 comptime CHAR_ONE = ord("1")
-from regex.ast import ASTNode
+from regex.ast import ASTNode, NodeKind
 from regex.matching import Match, MatchList
 from regex.nfa import NFAEngine
 from regex.dfa import DFAEngine, compile_dfa_pattern
@@ -36,10 +37,14 @@ from regex.pikevm import (
     PikeVMEngine,
     LazyDFA,
     Program,
+    match_groups,
 )
-from regex.onepass import OnePassNFA, compile_onepass
-from regex.simd_ops import simd_find_byte
-from regex.optimizer import PatternAnalyzer, PatternComplexity
+from regex.simd_ops import simd_find_byte, simd_search
+from regex.optimizer import (
+    PatternAnalyzer,
+    PatternComplexity,
+    is_literal_pattern,
+)
 from regex.parser import parse
 from regex.prefilter import (
     MemchrPrefilter,
@@ -105,55 +110,169 @@ def create_optimized_prefilter(
     return None
 
 
-def _program_has_end_anchor(program: Program) -> Bool:
-    """True iff `program` contains an Opcode.end_anchor instruction. Used to
-    gate OnePass NFA compilation at NFAMatcher construction: only
-    `$`-anchored patterns benefit, and skipping the compile for others
-    avoids a Program copy + state-graph walk on every regex build."""
-    for i in range(len(program)):
-        if program.instructions[i].opcode == .end_anchor:
-            return True
-    return False
+def _leading_literal(ast: ASTNode) -> String:
+    """Return the literal that every match starts with, maybe empty.
+
+    Args:
+        ast: Root AST node.
+
+    Returns:
+        The unquantified literals at the start of the pattern's sequence.
+    """
+    var literal = String()
+    if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
+        return literal^
+    for ref child in ast.get_child(0).children:
+        if child.type != .element or child.min != 1 or child.max != 1:
+            break
+        literal += child.value
+    return literal^
 
 
-def _find_rare_required_byte(
-    ast: ASTNode,
-    first_class_lookup: SIMD[DType.uint8, 256],
-) -> Int:
-    """Walk the top-level sequence of `ast` looking for a required,
-    single-byte ELEMENT whose byte is NOT present in the first-element
-    character class lookup. Returns the byte code (0-255), or -1 if no
-    such element exists.
+enum _DotstarShape:
+    """Patterns made of a literal and `.*`, solved by searching the literal."""
 
-    Used to enable the memchr-style sparse-findall prefilter for patterns
-    like `[a-zA-Z0-9._%+-]+@[...]\\.[...]` where `@` is a rare required
-    byte outside the first-element class."""
+    case none
+    """Any other pattern."""
+    case prefix
+    """`.*literal`"""
+    case suffix
+    """`literal.*`"""
 
-    # Unwrap RE -> single GROUP child (typical parser output)
-    if ast.type == .root and ast.get_children_len() == 1:
-        return _find_rare_required_byte(ast.get_child(0), first_class_lookup)
-    ref node = ast
-    if node.type != .group:
-        return -1
 
-    for i in range(node.get_children_len()):
-        ref child = node.get_child(i)
-        if child.type != .element:
-            continue
-        # Required: min >= 1 and not optional. max == 1 means fixed one
-        # occurrence; max == -1 with min >= 1 means `+` quantifier,
-        # which still requires at least one of this byte.
-        if child.min < 1:
-            continue
-        var val = child.get_value()
-        guard case .some(s) = val else:
-            continue
-        if s.byte_length() != 1:
-            continue
-        var byte = Int(s.unsafe_ptr()[unsafe_offset=0])
-        if first_class_lookup[byte] == 0:
-            return byte
-    return -1
+def _dotstar_shape(ast: ASTNode) -> Tuple[_DotstarShape, String]:
+    """Return which `_DotstarShape` the pattern has, and its literal."""
+    if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
+        return (_DotstarShape.none, String())
+    ref children = ast.get_child(0).children
+    var literal = String()
+    var shape = _DotstarShape.none
+    for i in range(len(children)):
+        ref child = children[i]
+        if child.type == .element and child.min == 1 and child.max == 1:
+            literal += child.value
+        elif child.type == .wildcard and child.min == 0 and child.max == -1:
+            if i == 0:
+                shape = _DotstarShape.prefix
+            elif i == len(children) - 1 and shape == _DotstarShape.none:
+                shape = _DotstarShape.suffix
+            else:
+                return (_DotstarShape.none, String())
+        else:
+            return (_DotstarShape.none, String())
+    if literal.byte_length() == 0 or (
+        shape == _DotstarShape.prefix and "\n" in literal
+    ):
+        return (_DotstarShape.none, String())
+    return (shape, literal^)
+
+
+struct RequiredByte(ImplicitlyCopyable, Movable):
+    """A byte in every match, at a bounded distance from its start."""
+
+    var byte: Int
+    """The byte, or -1 if the pattern has no useful one."""
+    var min_offset: Int
+    """Minimum number of bytes before it."""
+    var max_offset: Int
+    """Maximum number of bytes before it, or -1 if they are an unbounded run
+    of a class that does not have the byte, as in `[a-z]+@`."""
+
+    def __init__(
+        out self, byte: Int = -1, min_offset: Int = 0, max_offset: Int = 0
+    ):
+        self.byte = byte
+        self.min_offset = min_offset
+        self.max_offset = max_offset
+
+
+comptime MAX_REQUIRED_BYTE_STARTS = 8
+"""Most starts worth trying per occurrence of the required byte."""
+
+
+def _match_width(node: ASTNode) -> Tuple[Int, Int]:
+    """Return the minimum and maximum bytes a node matches, -1 if unbounded."""
+    var lo = 0
+    var hi = 0
+    match node.type:
+        case .group:
+            for ref child in node.children:
+                var width = _match_width(child)
+                lo += width[0]
+                hi = -1 if hi == -1 or width[1] == -1 else hi + width[1]
+        case .alternation:
+            var left = _match_width(node.children[0])
+            var right = _match_width(node.children[1])
+            lo = min(left[0], right[0])
+            hi = -1 if left[1] == -1 or right[1] == -1 else max(
+                left[1], right[1]
+            )
+        case .start | .end:
+            return (0, 0)
+        case _:
+            lo = 1
+            hi = 1
+    if hi == 0:
+        return (0, 0)
+    return (lo * node.min, -1 if hi == -1 or node.max == -1 else hi * node.max)
+
+
+def _find_required_byte(
+    ast: ASTNode, first_class_lookup: SIMD[DType.uint8, 256]
+) -> RequiredByte:
+    """Find a literal to locate matches with, like `@` in `[a-z]+@[a-z]+` or
+    `-` in `[0-9]{3}-[0-9]{4}`.
+
+    It is searched with `memchr`, so it has to be rarer in the text than the
+    first byte of the match. Not being one of those is the heuristic.
+
+    Args:
+        ast: Root AST node.
+        first_class_lookup: Table of the bytes that can start a match.
+
+    Returns:
+        The first byte that qualifies.
+    """
+    if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
+        return RequiredByte()
+    ref children = ast.get_child(0).children
+    var lo = 0
+    var hi = 0
+    for i in range(len(children)):
+        ref child = children[i]
+        if child.type == .element and child.min >= 1:
+            var byte = Int(child.value.as_bytes()[0])
+            if first_class_lookup[byte] == 0:
+                return RequiredByte(byte, lo, hi)
+        var width = _match_width(child)
+        if width[1] == -1:
+            # The lookup has just the class of the run, as it cannot be empty
+            var is_run = (
+                i == 0
+                and child.min == 1
+                and child.type
+                in (
+                    NodeKind.range,
+                    NodeKind.digit,
+                    NodeKind.word,
+                    NodeKind.space,
+                )
+            )
+            if (
+                is_run
+                and len(children) > 1
+                and children[1].type == .element
+                and children[1].min >= 1
+            ):
+                var byte = Int(children[1].value.as_bytes()[0])
+                if first_class_lookup[byte] == 0:
+                    return RequiredByte(byte, 1, -1)
+            return RequiredByte()
+        lo += width[0]
+        hi += width[1]
+        if hi - lo >= MAX_REQUIRED_BYTE_STARTS:
+            return RequiredByte()
+    return RequiredByte()
 
 
 def check_ast_for_anchors(ast: ASTNode) -> Bool:
@@ -276,32 +395,33 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     """The underlying NFA engine for pattern matching."""
     var _lazy_dfa_ptr: Optional[Pointer[LazyDFA, MutUntrackedOrigin]]
     """Heap-allocated lazy DFA. None when the pattern is not eligible
-    for lazy-DFA acceleration (e.g., PikeVM program exceeds MAX_STATES).
+    for lazy-DFA acceleration (e.g., the program is too big).
     """
-    var _onepass_ptr: Optional[Pointer[OnePassNFA, MutUntrackedOrigin]]
-    """Heap-allocated OnePass NFA for unambiguous patterns. None when
-    the pattern failed the one-pass check. Preferred over the lazy DFA
-    and the backtracking NFA when available since it does not pay per-
-    call setup cost or rely on state-set caching."""
+    var _capture_program: Program
+    """Program that finds the groups of a match, for `sub()`."""
+    var _dotstar_shape: _DotstarShape
+    """Whether the pattern is just a literal and `.*`."""
+    var _dotstar_literal: String
+    """The literal of such a pattern."""
 
     def __init__(out self, ast: ASTNode, pattern: String):
-        """Initialize NFA matcher with OnePass and LazyDFA acceleration."""
+        """Initialize NFA matcher with LazyDFA acceleration."""
         self.engine = NFAEngine(pattern)
         var vm = PikeVMEngine(compile_ast(ast))
-        # OnePass is only consulted for `$`-anchored patterns (the narrow
-        # case LazyDFA mishandles). Skip the compile for other patterns
-        # so non-anchored regexes don't pay a Program.copy() and a full
-        # state-graph walk per NFAMatcher construction.
-        self._onepass_ptr = None
+        self._capture_program = compile_ast(ast, captures=True)
+        var dotstar = _dotstar_shape(ast)
+        self._dotstar_shape = dotstar[0]
+        self._dotstar_literal = dotstar[1]
         if vm.is_supported():
-            if _program_has_end_anchor(vm.program):
-                self._onepass_ptr = compile_onepass(vm.program.copy())
+            var prefix = _leading_literal(ast)
+            if prefix.byte_length() < 2:
+                prefix = ""  # The first byte filter does it
             var ptr = unsafe_alloc[LazyDFA](1)
             # `unsafe_write` constructs into uninitialized memory.
             # The previous `self._lazy_dfa_ptr[] = LazyDFA(vm^)` form ran
             # move-assignment into garbage storage, which was the source
             # of the flaky double-free at process exit (issue #97).
-            ptr.unsafe_write(LazyDFA(vm^))
+            ptr.unsafe_write(LazyDFA(vm^, prefix^))
             self._lazy_dfa_ptr = ptr
         else:
             self._lazy_dfa_ptr = None
@@ -315,19 +435,18 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
             self._lazy_dfa_ptr = ptr
         else:
             self._lazy_dfa_ptr = None
-        if copy._onepass_ptr:
-            var ptr = unsafe_alloc[OnePassNFA](1)
-            ptr.unsafe_write(copy._onepass_ptr.value()[].copy())
-            self._onepass_ptr = ptr
-        else:
-            self._onepass_ptr = None
+        self._capture_program = copy._capture_program.copy()
+        self._dotstar_shape = copy._dotstar_shape
+        self._dotstar_literal = copy._dotstar_literal
 
     def __init__(out self, *, deinit move: Self):
         """Move constructor. Transfers ownership of the heap-allocated
         engines from `move` to `self`."""
         self.engine = move.engine^
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
-        self._onepass_ptr = move._onepass_ptr
+        self._capture_program = move._capture_program^
+        self._dotstar_shape = move._dotstar_shape
+        self._dotstar_literal = move._dotstar_literal^
 
     def __deinit__(deinit self):
         """Free the heap-allocated engines if we still own them."""
@@ -335,71 +454,51 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
             var ptr = self._lazy_dfa_ptr.value()
             ptr.unsafe_deinit_pointee()
             ptr.unsafe_free()
-        if self._onepass_ptr:
-            var ptr = self._onepass_ptr.value()
-            ptr.unsafe_deinit_pointee()
-            ptr.unsafe_free()
 
     @always_inline
     def match_first[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Find first match. Routing order:
-        - LazyDFA when available and the pattern has no `$` anchor
-          (cached is_match is position-dependent otherwise).
-        - OnePass NFA for `$`-anchored patterns that compiled one-pass;
-          this is the narrow case LazyDFA can't handle correctly, and
-          OnePass beats the backtracking NFA there. Non-anchored
-          patterns stick with LazyDFA whose first-byte filter wins on
-          long sparse text.
-        - Backtracking NFA as the fallback."""
-        if (
-            self._lazy_dfa_ptr
-            and not self._lazy_dfa_ptr.value()[].has_end_anchor
-        ):
+        """Match at `start`. The backtracking NFA is only for programs that
+        are too big for the lazy DFA."""
+        if self._lazy_dfa_ptr:
             return self._lazy_dfa_ptr.value()[].match_first(text, start)
-        if self._onepass_ptr:
-            return self._onepass_ptr.value()[].match_first(text, start)
         return self.engine.match_first(text, start)
 
-    @always_inline
-    def _nfa_fast_paths_absent(self) -> Bool:
-        """True when the backtracking NFA has no pattern-specific fast
-        path that beats the automaton engines (literal prefilter,
-        leading/trailing `.*`). Shared by the OnePass and LazyDFA
-        dispatch predicates so both route consistently."""
-        return (
-            not self.engine.has_literal_optimization
-            and not self.engine.starts_with_dotstar
-            and not self.engine.ends_with_dotstar
-        )
+    def _match_next_dotstar[
+        O: ImmOrigin
+    ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Search for `.*literal` or `literal.*`."""
+        var literal = self._dotstar_literal.as_bytes()
+        var hit = simd_search(literal, text, start)
+        if hit == -1:
+            return None
+        if self._dotstar_shape == _DotstarShape.suffix:
+            return Match(0, hit, _line_end(text, hit + len(literal)), text)
 
-    @always_inline
-    def _use_onepass_for_search(self) -> Bool:
-        """Use OnePass only for `$`-anchored patterns (where LazyDFA is
-        disabled for correctness). LazyDFA's first-byte SIMD prefilter
-        beats OnePass's position-by-position scan everywhere else."""
-        return (
-            Bool(self._onepass_ptr)
-            and Bool(self._lazy_dfa_ptr)
-            and self._lazy_dfa_ptr.value()[].has_end_anchor
-            and self._nfa_fast_paths_absent()
+        # Extend to the start of the line and to the last literal in it
+        var text_ptr = text.unsafe_ptr()
+        var first = hit
+        while (
+            first > start
+            and Int(text_ptr[unsafe_offset=first - 1]) != CHAR_NEWLINE
+        ):
+            first -= 1
+        var line = StringSpan(
+            unsafe_from_utf8=text.as_bytes()[hit : _line_end(text, hit)]
         )
-
-    @always_inline
-    def _use_lazy_dfa_for_search(self) -> Bool:
-        """Use lazy DFA when NFA has no pattern-specific fast path."""
-        return Bool(self._lazy_dfa_ptr) and self._nfa_fast_paths_absent()
+        var last = hit + line.rfind(self._dotstar_literal).or_else(0)
+        return Match(0, first, last + len(literal), text)
 
     @always_inline
     def match_next[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Search for match."""
-        if self._use_lazy_dfa_for_search():
+        if self._dotstar_shape != _DotstarShape.none:
+            return self._match_next_dotstar(text, start)
+        if self._lazy_dfa_ptr:
             return self._lazy_dfa_ptr.value()[].match_next(text, start)
-        if self._use_onepass_for_search():
-            return self._onepass_ptr.value()[].match_next(text, start)
         return self.engine.match_next(text, start)
 
     @always_inline
@@ -407,11 +506,29 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         O: ImmOrigin
     ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches."""
-        if self._use_lazy_dfa_for_search():
+        if self._dotstar_shape != _DotstarShape.none:
+            var matches = MatchList[O]()
+            var pos = 0
+            while pos < text.byte_length():
+                var found = self._match_next_dotstar(text, pos)
+                guard case .some(m) = found else:
+                    break
+                matches.append(m)
+                pos = m.end_idx
+            return matches^
+        if self._lazy_dfa_ptr:
             return self._lazy_dfa_ptr.value()[].match_all(text)
-        if self._use_onepass_for_search():
-            return self._onepass_ptr.value()[].match_all(text)
         return self.engine.match_all(text)
+
+
+@always_inline
+def _line_end(text: StringSpan, start: Int) -> Int:
+    """Return the position of the first newline from `start` on, or the end."""
+    var text_len = text.byte_length()
+    var pos = simd_find_byte(
+        text.unsafe_ptr(), start, text_len, UInt8(CHAR_NEWLINE)
+    )
+    return pos if pos != -1 else text_len
 
 
 @always_inline
@@ -538,13 +655,9 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
     var _use_dfa: Bool
     """Cached dispatch flag: True when dfa_matcher is valid and complexity
     is SIMPLE. Eliminates a pointer null-check + enum comparison per call."""
-    var _required_byte: Int
-    """Byte code (0-255) of a required 1-char literal in the pattern that
-    is not part of the first-element character class. -1 when no such
-    byte exists or the pattern isn't eligible for this prefilter. Used by
-    `match_all` for sparse-match findall (e.g. `@` in an email pattern):
-    memchr-scan the text for this byte, then backward-scan to a candidate
-    match start. Near-memchr throughput on non-matching spans."""
+    var _required_byte: RequiredByte
+    """Literal to locate matches with in `match_all`: memchr finds it, and the
+    DFA only runs from the few starts at the right distance."""
 
     def __init__(out self, pattern: String) raises:
         """Initialize hybrid matcher by analyzing pattern and creating appropriate engines.
@@ -565,7 +678,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             self.dfa_matcher = DFAMatcher()
             self.use_pure_dfa = False  # Special wildcard handling
             self._use_dfa = False
-            self._required_byte = -1
+            self._required_byte = RequiredByte()
             # Create minimal NFA matcher (required field, but won't be used)
             var dummy_ast = parse(
                 "a"
@@ -620,6 +733,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                         and has_literal_prefix(ast)
                         and not has_anchors
                         and not has_regex_operators
+                        and is_literal_pattern(ast)
                     )
 
             self.literal_info = OptimizedLiteralInfo(
@@ -627,13 +741,12 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             )
             self.is_exact_literal = is_exact
 
-            # Create prefilter if beneficial. Skip for alternation patterns
-            # where the extracted literal comes from one branch only and
-            # is not required across all match possibilities (issue #114).
-            if "|" not in pattern:
-                self.prefilter = create_optimized_prefilter(self.literal_info)
-            else:
-                self.prefilter = None
+            # Only a literal at the start of the match says where to start
+            # looking. One found later on does not bound how far back.
+            var prefix = _leading_literal(ast)
+            self.prefilter = None
+            if prefix.byte_length() >= 2:
+                self.prefilter = MemchrPrefilter(prefix, True)
         else:
             # Initialize with empty info for simple patterns
             self.literal_info = OptimizedLiteralInfo(None, False, False)
@@ -663,13 +776,13 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         #   character class. The extra class check ensures a memchr hit
         #   uniquely identifies a candidate position; without it every
         #   byte in the text would be a hit.
-        self._required_byte = -1
+        self._required_byte = RequiredByte()
         if (
             self._use_dfa
-            and not self.literal_info.has_anchors
+            and not check_ast_for_anchors(ast)
             and self.dfa_matcher.engine_ptr.value()[]._has_simd_matcher
         ):
-            self._required_byte = _find_rare_required_byte(
+            self._required_byte = _find_required_byte(
                 ast,
                 self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher.lookup_table,
             )
@@ -719,10 +832,10 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         """Find first match using optimal engine. This equivalent to re.match in Python.
         """
 
-        # Fast path: Wildcard match any (.* pattern) always matches from start to end
+        # Fast path: Wildcard match any (.* pattern) matches up to the newline
         if self.is_wildcard_match_any:
             if start <= text.byte_length():
-                return Match(0, start, text.byte_length(), text)
+                return Match(0, start, _line_end(text, start), text)
             else:
                 return None
 
@@ -740,10 +853,10 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Find first match using optimal engine. This is equivalent to re.search in Python.
         """
-        # Fast path: Wildcard match any (.* pattern) always matches from start to end
+        # Fast path: Wildcard match any (.* pattern) matches up to the newline
         if self.is_wildcard_match_any:
             if start <= text.byte_length():
-                return Match(0, start, text.byte_length(), text)
+                return Match(0, start, _line_end(text, start), text)
             else:
                 return None
         # Fast path: Exact literal bypass (only for non-anchored patterns)
@@ -783,11 +896,14 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         O: ImmOrigin
     ](self, text: StringSpan[O]) raises -> MatchList[O]:
         """Find all matches using optimal engine."""
-        # Fast path: Wildcard match any (.* pattern) matches entire text once
+        # Fast path: Wildcard match any (.* pattern) matches line by line
         if self.is_wildcard_match_any:
             var matches = MatchList[O](capacity=1)
-            if text.byte_length() >= 0:  # .* matches even empty strings
-                matches.append(Match(0, 0, text.byte_length(), text))
+            var pos = 0
+            while pos <= text.byte_length():
+                var end = _line_end(text, pos)
+                matches.append(Match(0, pos, end, text))
+                pos = max(pos + 1, end)
             return matches^
         # Fast path: Exact literal patterns without anchors
         if self.is_exact_literal and not self.literal_info.has_anchors:
@@ -815,8 +931,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                     var end_pos = pos + literal_len
                     if end_pos <= text_len:
                         matches.append(Match(0, pos, end_pos, text))
-                    # Move past this match to avoid infinite loop
-                    start = pos + 1
+                    start = end_pos
                     # Safety check to prevent runaway loops
                     if start > max_start:
                         break
@@ -828,7 +943,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # backward-scan to the earliest possible match start (greedy
         # first-element class match), then DFA.match_first from there.
         # Near-memchr throughput on non-matching spans.
-        if self._required_byte >= 0:
+        if self._required_byte.byte >= 0:
             return self._match_all_required_byte(text)
 
         # Standard path: Use regular engine matching
@@ -846,31 +961,42 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             capacity=text_len >> 7 if text_len >= 1024 else 0
         )
         var text_ptr = text.unsafe_ptr()
-        var needle = UInt8(self._required_byte)
+        var required = self._required_byte
+        var needle = UInt8(required.byte)
         ref cc = self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher
         var pos = 0
         while pos < text_len:
-            var hit = simd_find_byte(text_ptr, pos, text_len, needle)
+            # Any start before `pos` has already been tried
+            var hit = simd_find_byte(
+                text_ptr, pos + required.min_offset, text_len, needle
+            )
             if hit == -1:
                 break
-            # Scan backward while the previous byte is in the first-element
-            # character class. That gives the earliest possible match start
-            # for a pattern of shape `[class]+<needle>...`.
-            var start = hit
-            while (
-                start > 0
-                and cc.lookup_table[Int(text_ptr[unsafe_offset=start - 1])] != 0
-            ):
-                start -= 1
-            var m = self.dfa_matcher.match_first(text, start)
-            if m and m.value().end_idx > hit:
-                ref mref = m.value()
-                matches.append(mref)
-                pos = mref.end_idx
-                if pos <= hit:
-                    pos = hit + 1  # zero-width match guard
+            var start: Int
+            var last_start = hit - required.min_offset
+            if required.max_offset == -1:
+                # The earliest start of the run matches if any other does
+                start = hit
+                while (
+                    start > pos
+                    and cc.lookup_table[Int(text_ptr[unsafe_offset=start - 1])]
+                    != 0
+                ):
+                    start -= 1
+                last_start = start
             else:
-                pos = hit + 1
+                start = max(pos, hit - required.max_offset)
+            pos = hit - required.min_offset + 1
+            while start <= last_start:
+                if cc.lookup_table[Int(text_ptr[unsafe_offset=start])] == 0:
+                    start += 1
+                    continue
+                var found = self.dfa_matcher.match_first(text, start)
+                if case .some(m) = found:
+                    matches.append(m)
+                    pos = m.end_idx
+                    break
+                start += 1
         return matches^
 
     def get_engine_type(self) -> String:
@@ -975,39 +1101,59 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._fixed_sub_widths = move._fixed_sub_widths^
         self._fixed_sub_concat = move._fixed_sub_concat
 
-    def _try_precompute_fixed_sub(mut self):
+    def _try_precompute_fixed_sub(mut self) raises:
         """If `pattern` is a sequence of fixed-width `(\\d{N})` capture
         groups (with optional fixed-byte literal separators),
         precompute offsets/widths/total_width so `sub()` can skip the
-        general NFA path. Sets `_fixed_sub_concat` when there are no
+        search for the groups. Sets `_fixed_sub_concat` when there are no
         literal separators, enabling an additional whole-text-match
         fast path that validates digits and emits the template
         without any engine dispatch."""
-        var fixed = _detect_fixed_width_groups(self.pattern)
-        if not fixed:
+        var ast = parse(self.pattern)
+        if ast.get_child(0).type != .group:
             return
 
-        var segs = fixed.value().copy()
         var num_groups = 0
         var total_width = 0
-        var has_literals = False
-        for s in segs:
-            if s > 0:
-                num_groups += 1
-                if num_groups > 9:
+        var only_groups = True
+        for ref child in ast.get_child(0).children:
+            match child.type:
+                case .group:
+                    if (
+                        not child.is_capturing()
+                        or child.min != 1
+                        or child.max != 1
+                        or child.get_children_len() != 1
+                    ):
+                        return
+                    ref digits = child.get_child(0)
+                    if (
+                        digits.type != .digit
+                        or digits.min != digits.max
+                        or digits.min == 0
+                    ):
+                        return
+                    num_groups += 1
+                    if num_groups > 9:
+                        return
+                    self._fixed_sub_offsets[num_groups] = total_width
+                    self._fixed_sub_widths[num_groups] = digits.min
+                    total_width += digits.min
+                case .element:
+                    if child.min != child.max:
+                        return
+                    total_width += child.min
+                    only_groups = False
+                case .start | .end:
+                    only_groups = False
+                case _:
                     return
-                self._fixed_sub_offsets[num_groups] = total_width
-                self._fixed_sub_widths[num_groups] = s
-                total_width += s
-            else:
-                has_literals = True
-                total_width += -s
 
         if num_groups == 0:
             return
         self._fixed_sub_num_groups = num_groups
         self._fixed_sub_total_width = total_width
-        self._fixed_sub_concat = not has_literals
+        self._fixed_sub_concat = only_groups
 
     # @always_inline
     # fn __del__(deinit self):
@@ -1455,112 +1601,6 @@ def _has_group_refs(repl: StringSpan) -> Bool:
 
 
 @always_inline
-def _detect_fixed_width_groups(
-    pattern: StringSpan,
-) -> Optional[List[Int]]:
-    """Detect if pattern is a sequence of fixed-width \\d{N} capture groups
-    with optional fixed-width literals/escapes between them.
-
-    Returns a list encoding the pattern structure: positive values are
-    capture group widths (in order), negative values are inter-group
-    literal byte counts to skip. Example: `(\\d{3})-(\\d{4})` returns
-    [3, -1, 4].
-
-    Returns None if the pattern doesn't qualify (alternation, variable
-    quantifiers, nested groups, non-\\d groups, character classes).
-    """
-    var p = pattern.unsafe_ptr()
-    var plen = pattern.byte_length()
-    var segments = List[Int]()
-    var i = 0
-    var literal_run = 0  # track bytes of literal content between groups
-
-    while i < plen:
-        if Int(p[unsafe_offset=i]) == CHAR_LEFT_PAREN:
-            # Flush any literal run
-            if literal_run > 0:
-                segments.append(-literal_run)
-                literal_run = 0
-
-            # Check for non-capturing (?:...)
-            if (
-                i + 1 < plen
-                and Int(p[unsafe_offset=i + 1]) == CHAR_QUESTION_MARK
-            ):
-                return None
-
-            i += 1  # skip (
-
-            # Expect \d or \d{N}
-            if (
-                i + 1 >= plen
-                or Int(p[unsafe_offset=i]) != CHAR_SLASH
-                or Int(p[unsafe_offset=i + 1]) != CHAR_DIGIT
-            ):
-                return None
-            i += 2  # skip \d
-
-            # Check for {N}
-            if i < plen and Int(p[unsafe_offset=i]) == CHAR_LEFT_CURLY:
-                i += 1  # skip {
-                var num_start = i
-                while (
-                    i < plen
-                    and Int(p[unsafe_offset=i]) >= CHAR_ZERO
-                    and Int(p[unsafe_offset=i]) <= CHAR_NINE
-                ):
-                    i += 1
-                if (
-                    i == num_start
-                    or i >= plen
-                    or Int(p[unsafe_offset=i]) != CHAR_RIGHT_CURLY
-                ):
-                    return None
-                var width = 0
-                for j in range(num_start, i):
-                    width = width * 10 + (Int(p[unsafe_offset=j]) - CHAR_ZERO)
-                i += 1  # skip }
-                segments.append(width)
-            elif i < plen and Int(p[unsafe_offset=i]) == CHAR_RIGHT_PAREN:
-                # Bare \d: width 1
-                segments.append(1)
-            else:
-                return None  # Variable quantifier
-
-            # Expect closing )
-            if i >= plen or Int(p[unsafe_offset=i]) != CHAR_RIGHT_PAREN:
-                return None
-            i += 1  # skip )
-        elif (
-            Int(p[unsafe_offset=i]) == CHAR_VERTICAL_BAR
-            or Int(p[unsafe_offset=i]) == CHAR_LEFT_BRACKET
-        ):
-            return None
-        else:
-            # Literal or escape between groups
-            if Int(p[unsafe_offset=i]) == CHAR_SLASH and i + 1 < plen:
-                literal_run += (
-                    1  # the escaped char takes 1 byte in matched text
-                )
-                i += 2
-            else:
-                literal_run += 1
-                i += 1
-
-    # Check we found at least one group
-    var has_group = False
-    for seg in segments:
-        if seg > 0:
-            has_group = True
-            break
-    if not has_group:
-        return None
-    return segments^
-
-    # _interpolate_groups removed: replaced by _apply_template_groups
-    # which uses the pre-parsed template instead of re-scanning repl.
-
-
 @always_inline
 def _apply_template_fixed(
     template: List[_ReplSegment],
@@ -1659,12 +1699,9 @@ def _sub_impl_with_repl(
     2. Fixed-width \\d{N} groups + len(text)==total_width: skip match entirely,
        slice at precomputed offsets.
     3. Fixed-width groups + search needed: DFA match_next + offset slicing.
-    4. General: NFA match_next_with_groups for complex patterns.
+    4. General: match_next, then match_groups on each match.
     """
     var text_len = text.byte_length()
-    if text_len == 0:
-        return String(text)
-
     var text_ptr = text.unsafe_ptr()
     var result = String(capacity_bytes=text_len + 64)
     var pos = 0
@@ -1737,8 +1774,10 @@ def _sub_impl_with_repl(
                 replacements += 1
 
                 if match_end == match_start:
-                    if pos < text_len:
-                        result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
+                    if match_end < text_len:
+                        result += slice_from_ptr(
+                            text_ptr.unsafe_offset(match_end), 1
+                        )
                     pos = match_end + 1
                 else:
                     pos = match_end
@@ -1746,16 +1785,17 @@ def _sub_impl_with_repl(
                 if count > 0 and replacements >= count:
                     break
         else:
-            # General group path: NFA with pre-parsed template
+            # General group path: DFA match + groups inside it
             while pos <= text_len:
-                var mg = (
-                    compiled.matcher.nfa_matcher.engine.match_next_with_groups(
-                        text, pos
-                    )
-                )
-                if not mg[0]:
+                var found = compiled.match_next(text, pos)
+                guard case .some(m) = found else:
                     break
-                var m = mg[0].value()
+                var groups = match_groups(
+                    compiled.matcher.nfa_matcher._capture_program,
+                    text,
+                    m.start_idx,
+                    m.end_idx,
+                )
 
                 if m.start_idx > pos:
                     result += slice_from_ptr(
@@ -1764,19 +1804,21 @@ def _sub_impl_with_repl(
 
                 # Build group index for this match
                 var group_idx = Array[Int, 10](fill=-1)
-                for gi in range(len(mg[1])):
-                    var gid = mg[1][gi].group_id
+                for gi in range(len(groups)):
+                    var gid = groups[gi].group_id
                     if 1 <= gid <= 9:
                         group_idx[gid] = gi
 
                 result += _apply_template_groups(
-                    template, repl_ptr, mg[1], group_idx
+                    template, repl_ptr, groups, group_idx
                 )
                 replacements += 1
 
                 if m.end_idx == m.start_idx:
-                    if pos < text_len:
-                        result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
+                    if m.end_idx < text_len:
+                        result += slice_from_ptr(
+                            text_ptr.unsafe_offset(m.end_idx), 1
+                        )
                     pos = m.end_idx + 1
                 else:
                     pos = m.end_idx
@@ -1801,8 +1843,10 @@ def _sub_impl_with_repl(
             replacements += 1
 
             if match_end == match_start:
-                if pos < text_len:
-                    result += slice_from_ptr(text_ptr.unsafe_offset(pos), 1)
+                if match_end < text_len:
+                    result += slice_from_ptr(
+                        text_ptr.unsafe_offset(match_end), 1
+                    )
                 pos = match_end + 1
             else:
                 pos = match_end

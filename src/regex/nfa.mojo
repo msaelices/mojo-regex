@@ -64,8 +64,6 @@ struct NFAEngine(Copyable, Engine):
     var has_literal_optimization: Bool
     """Whether literal optimization is available for this pattern."""
     var pattern_len: Int
-    var ends_with_dotstar: Bool
-    var starts_with_dotstar: Bool
     var is_prefix_literal: Bool
 
     def __init__(out self, pattern: String):
@@ -74,8 +72,6 @@ struct NFAEngine(Copyable, Engine):
         self.literal_prefix = ""
         self.has_literal_optimization = False
         self.pattern_len = pattern.byte_length()
-        self.ends_with_dotstar = False
-        self.starts_with_dotstar = False
         self.is_prefix_literal = False
 
         try:
@@ -108,17 +104,6 @@ struct NFAEngine(Copyable, Engine):
         except:
             self.regex = None
 
-        self.ends_with_dotstar = pattern.endswith(
-            ".*"
-        ) and not pattern.endswith("\\.*")
-        var _swd = False
-        if pattern.startswith(".*"):
-            _swd = True
-            if self.pattern_len > 2:
-                var third = pattern[byte=2]
-                if third == "?" or third == "*" or third == "+":
-                    _swd = False
-        self.starts_with_dotstar = _swd
         self.is_prefix_literal = (
             self.literal_prefix.byte_length() > 0
             and pattern.startswith(self.literal_prefix)
@@ -175,44 +160,6 @@ struct NFAEngine(Copyable, Engine):
 
         # Smaller temp capacity since we clear frequently
         var temp_matches = List[Match[O]](capacity=3)
-
-        # Fast path for .* prefix patterns in findall.
-        # Only safe when no newlines in text (since .* doesn't match \n).
-        if (
-            self.starts_with_dotstar
-            and self.has_literal_optimization
-            and "\n" not in text
-        ):
-            var last_pos = self._find_last_literal(text, current_pos)
-            if last_pos >= 0:
-                matches.append(
-                    Match(
-                        0,
-                        current_pos,
-                        last_pos + self.literal_prefix.byte_length(),
-                        text,
-                    )
-                )
-            return matches^
-
-        # Fast path for LITERAL.* suffix patterns in findall.
-        # Find the first literal, then match extends to end of text.
-        if (
-            self.ends_with_dotstar
-            and self.has_literal_optimization
-            and self.is_prefix_literal
-            and "\n" not in text
-        ):
-            var literal_bytes = self.literal_prefix.as_bytes()
-            var search = current_pos
-            while search < text.byte_length():
-                var pos = twoway_search(literal_bytes, text, search)
-                if pos == -1:
-                    break
-                matches.append(Match(0, pos, text.byte_length(), text))
-                # Only one match since .* consumes everything to end
-                break
-            return matches^
 
         # Use literal prefiltering if available
         if self.has_literal_optimization:
@@ -380,32 +327,6 @@ struct NFAEngine(Copyable, Engine):
         ref ast = self.regex.value()[]
         var search_pos = start
 
-        # Fast path: .* prefix with literal suffix. Only safe without newlines.
-        if (
-            self.starts_with_dotstar
-            and self.has_literal_optimization
-            and "\n" not in text
-        ):
-            var last_pos = self._find_last_literal(text, start)
-            if last_pos >= 0:
-                return Match(
-                    0, start, last_pos + self.literal_prefix.byte_length(), text
-                )
-            return None
-
-        # Fast path: LITERAL.* suffix. Find first literal, match to end.
-        if (
-            self.ends_with_dotstar
-            and self.has_literal_optimization
-            and self.is_prefix_literal
-            and "\n" not in text
-        ):
-            var literal_bytes = self.literal_prefix.as_bytes()
-            var pos = twoway_search(literal_bytes, text, start)
-            if pos >= 0:
-                return Match(0, pos, text.byte_length(), text)
-            return None
-
         # Use literal prefiltering if available
         if self.has_literal_optimization:
             while search_pos <= text.byte_length():
@@ -465,91 +386,6 @@ struct NFAEngine(Copyable, Engine):
                 search_pos += 1
 
         return None
-
-    def match_next_with_groups[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int = 0) -> Tuple[
-        Optional[Match[O]], List[Match[O]]
-    ]:
-        """Like match_next but also returns capture group matches.
-
-        Uses literal prefiltering when available to skip non-matching
-        positions, then runs _match_node to extract group captures.
-
-        Returns:
-            Tuple of (overall_match, group_matches). group_matches contains
-            Match objects with group_id set to the 1-based capture group index.
-        """
-        var empty_groups = List[Match[O]]()
-        if not self.regex:
-            return (None, empty_groups^)
-        ref ast = self.regex.value()[]
-
-        var search_pos = start
-        var matches = List[Match[O]](capacity=8)
-
-        # Use literal prefiltering to skip positions when available
-        if self.has_literal_optimization:
-            while search_pos <= text.byte_length():
-                var literal_pos = twoway_search(
-                    self.literal_prefix.as_bytes(),
-                    text,
-                    search_pos,
-                )
-                if literal_pos == -1:
-                    return (None, empty_groups^)
-
-                var try_pos = literal_pos
-                if self.literal_prefix and not self.is_prefix_literal:
-                    try_pos = max(0, literal_pos - self.pattern_len)
-
-                while try_pos <= literal_pos:
-                    matches.clear()
-                    var result = self._match_node(
-                        ast,
-                        text,
-                        try_pos,
-                        matches,
-                        match_first_mode=False,
-                        required_start_pos=-1,
-                    )
-                    if result[0]:
-                        ref match_end = result[1]
-                        if self._match_contains_literal(
-                            text, try_pos, match_end
-                        ):
-                            return (
-                                Match(0, try_pos, match_end, text),
-                                matches^,
-                            )
-                    try_pos += 1
-
-                search_pos = literal_pos + 1
-        else:
-            while search_pos <= text.byte_length():
-                matches.clear()
-                var result = self._match_node(
-                    ast,
-                    text,
-                    search_pos,
-                    matches,
-                    match_first_mode=False,
-                    required_start_pos=-1,
-                )
-                if result[0]:
-                    return (Match(0, search_pos, result[1], text), matches^)
-                search_pos += 1
-
-        return (None, empty_groups^)
-
-    @always_inline
-    def _find_last_literal[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int) -> Int:
-        """Find the last occurrence of the literal prefix in text from start."""
-        # Use rfind for O(n) reverse search instead of repeated forward search
-        var pos = text.rfind(self.literal_prefix).or_else(-1)
-        return pos if pos >= start else -1
 
     def _create_range_matcher(
         self, range_pattern: StringSpan
@@ -929,10 +765,9 @@ struct NFAEngine(Copyable, Engine):
                 else:
                     var opt = ast.get_value()
                     if case .some(range_pattern) = opt:
-                        var inner = range_pattern[
-                            byte = 1 : range_pattern.byte_length() - 1
-                        ]
-                        ch_found = byte_in_string(ch_code, inner)
+                        ch_found = ast._is_char_in_range_by_code(
+                            ch_code, range_pattern
+                        )
             case _:
                 # RangeKind.other: use direct byte-level range matching.
                 # _create_range_matcher returns None for all bracket patterns,
@@ -1510,9 +1345,6 @@ struct NFAEngine(Copyable, Engine):
                             max_matches,
                         )
                 case .complex_alnum:
-                    var inner = range_pattern[
-                        byte = 1 : range_pattern.byte_length() - 1
-                    ]
                     var pos = str_i
                     var match_count = 0
                     var actual_max = max_matches
@@ -1529,7 +1361,9 @@ struct NFAEngine(Copyable, Engine):
                         ):
                             is_match = True
                         else:
-                            is_match = byte_in_string(ch_code, inner)
+                            is_match = ast._is_char_in_range_by_code(
+                                ch_code, range_pattern
+                            )
 
                         if is_match == ast.positive_logic:
                             match_count += 1
@@ -1583,8 +1417,8 @@ struct NFAEngine(Copyable, Engine):
 
                     while pos < str.byte_length() and match_count < actual_max:
                         var ch_code = Int(str_ptr[unsafe_offset=pos])
-                        var is_match = self._match_char_in_range(
-                            range_pattern, ch_code
+                        var is_match = ast._is_char_in_range_by_code(
+                            ch_code, range_pattern
                         )
                         if is_match == ast.positive_logic:
                             match_count += 1
@@ -1598,28 +1432,6 @@ struct NFAEngine(Copyable, Engine):
                         return (False, str_i)
 
         return (False, str_i)
-
-    @always_inline
-    def _match_char_in_range(
-        self, range_pattern: StringSpan, ch_code: Int
-    ) -> Bool:
-        """Helper function to check if a character matches a range pattern."""
-        if range_pattern.startswith("[") and range_pattern.endswith("]"):
-            var inner = range_pattern[
-                byte = 1 : range_pattern.byte_length() - 1
-            ]
-
-            # Handle simple ranges like [c-n]
-            if inner.byte_length() == 3 and inner[byte=1] == "-":
-                var inner_ptr = inner.unsafe_ptr()
-                var start_char = Int(inner_ptr[unsafe_offset=0])
-                var end_char = Int(inner_ptr[unsafe_offset=2])
-                return ch_code >= start_char and ch_code <= end_char
-
-            # Direct byte scan instead of chr() + string `in`
-            return byte_in_string(ch_code, inner)
-        else:
-            return byte_in_string(ch_code, range_pattern)
 
     @always_inline
     def _quantifier_negated_loop[

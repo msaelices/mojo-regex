@@ -40,7 +40,7 @@ def test_escaping_char() raises:
 
 
 def test_escaping_get_tab() raises:
-    var tokens = scan("a\\h\\t")
+    var tokens = scan("a\\-\\t")
     assert_equal(tokens[2].type, TokenKind.element)
     assert_char_equal(tokens[2].char, "\t")
 
@@ -99,9 +99,10 @@ def test_parenthesis_lexing() raises:
 
 
 def test_bracket_lexing() raises:
-    var tokens = scan("[]")
+    var tokens = scan("[a]")
     assert_equal(tokens[0].type, TokenKind.left_bracket)
-    assert_equal(tokens[1].type, TokenKind.right_bracket)
+    assert_equal(tokens[1].type, TokenKind.element)
+    assert_equal(tokens[2].type, TokenKind.right_bracket)
 
 
 def test_curly_brace_lexing() raises:

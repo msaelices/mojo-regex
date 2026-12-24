@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Results that silently differed from Python's `re`
+
+Fuzzing against `re` showed that about 4% of random cases gave another result. After this change, 180,000 cases agree, except for the differences listed in the README.
+
+- **Unsupported syntax now raises** instead of matching something else: `\b`, `\D`, `\W`, `\S`, backreferences, `(?i)` and other `(?...)` groups, lookarounds, `a+?`, `a++` and non-ASCII characters in a class. So do invalid patterns such as `*a`, `a**` or `a\`. **Code that used these patterns without noticing will start to fail.**
+- `[áé]` and `a{2,1}` crashed the process. They raise too.
+- `ab*` was read as `(ab)*`, `(ab)+` split its matches, `\d{3,}` accepted shorter runs, `^\w` matched anywhere in `findall`, `\w$` found nothing, `.*` crossed newlines and `aa` overlapped with itself.
+- Classes: escapes (`[^\d]`, `[\d-]`, `[\]]`), special characters (`[a|b]`, `[(]`) and a leading `]` now work. `[a-zA-Z0-9._%]` no longer accepts `-`.
+- New escapes: `\n`, `\r`, `\f`, `\v`, `\a`, `\0` and `\xhh` (ASCII).
+- `a|ab` prefers the first branch, as in Python. It used to return the longest match.
+- `sub()`: empty matches repeated or misplaced text, and `\1` was wrong for patterns such as `(b)-?`.
+
+The DFA had a compiler for each pattern shape, and most of the bugs were there. They are replaced with one subset construction over the PikeVM program, which the lazy DFA and the capture groups share, so `dfa.mojo` goes from 3,486 to about 750 lines. The OnePass engine is gone, as the lazy DFA now handles `$`.
+
+`pixi run fuzz` compares random patterns with `re`, and runs in CI.
+
+Stable bench, 3-run medians over 92 benchmarks: 4% faster on average (geometric mean ratio 0.961) leaving out `.*`, which goes from 2 to 204 ns because it now looks for newlines. `ultra_dense_quantifiers` is 2.6x slower, as it now tries every possible start around a separator. `sub()` with variable-width groups is about 1.3x slower.
+
 ## v0.22.0 (2026-12-23)
 
 ### Mojo 1.3.0, recursive AST and enums (PR #186)

@@ -9,10 +9,11 @@ generic priors.
 A pure-Mojo regex library with four dispatch paths:
 
 - **DFA** (`src/regex/dfa.mojo`) — fastest, used for simple patterns
-  that compile to a deterministic automaton.
-- **NFA** (`src/regex/nfa.mojo`) — backtracking engine with literal
-  prefiltering. Used for complex patterns when lazy DFA isn't
-  applicable (e.g. `$` anchors).
+  that compile to a deterministic automaton. All of them are built by
+  subset construction from the PikeVM program (`compile_program`), so
+  don't add compilers for specific pattern shapes.
+- **NFA** (`src/regex/nfa.mojo`) — backtracking engine. Only used for
+  capture groups in `sub()` and for programs too big for the lazy DFA.
 - **PikeVM + LazyDFA** (`src/regex/pikevm.mojo`) — Thompson NFA
   simulation. `LazyDFA` caches state-set transitions for near-full-DFA
   speed after warmup. `MAX_STATES = 512`.
@@ -28,6 +29,7 @@ prefilters is in `src/regex/literal_optimizer.mojo`. SIMD primitives
 | Task | Command |
 |---|---|
 | Run tests | `pixi run test` |
+| Fuzz against Python's `re` | `pixi run fuzz` (`--seed N --cases N`) |
 | Format code | `pixi run format` |
 | Full bench (stable, ~4 min) | `mojo run -I src benchmarks/bench_engine.mojo` |
 | Fast dev bench (~8 s, noisier) | `mojo run -I src benchmarks/bench_engine.mojo -- --dev` |

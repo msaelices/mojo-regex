@@ -1,4 +1,10 @@
-from regex.aliases import CHAR_COLON, CHAR_ZERO, CHAR_NINE
+from regex.aliases import (
+    CHAR_CIRCUMFLEX,
+    CHAR_COLON,
+    CHAR_DASH,
+    CHAR_NINE,
+    CHAR_ZERO,
+)
 from regex.lexer import scan
 from regex.tokens import Token
 from regex.ast import (
@@ -14,10 +20,19 @@ from regex.ast import (
     EndElement,
     OrNode,
     GroupNode,
+    add_class_members,
 )
 
 
-@always_inline
+def _is_quantifier(token: Token) -> Bool:
+    """Check if a token starts a quantifier."""
+    match token.type:
+        case .asterisk | .plus | .question_mark | .left_curly_brace:
+            return True
+        case _:
+            return False
+
+
 def check_for_quantifiers(
     mut i: Int, mut elem: ASTNode, tokens: Span[Token, _]
 ) raises:
@@ -75,13 +90,27 @@ def check_for_quantifiers(
                 # Exact quantifier {n}
                 elem.max = elem.min
 
-            # Skip closing brace
-            if i < len(tokens) and tokens[i].type == .right_curly_brace:
-                i += 1
-            # Don't increment i again - continue processing next token
-            i -= 1  # Compensate for the i += 1 at the end of the loop
+            # `i` is left at the closing brace, the last quantifier token
+            if i >= len(tokens) or tokens[i].type != .right_curly_brace:
+                raise Error("Invalid '{}' quantifier")
+            if not has_min and not has_max and tokens[i - 1].type != .comma:
+                raise Error("Empty '{}' quantifier")
+            if elem.max != -1 and elem.min > elem.max:
+                raise Error("Quantifier minimum is greater than its maximum")
         case _:
-            pass
+            return
+
+    if i + 1 < len(tokens) and _is_quantifier(tokens[i + 1]):
+        ref extra = tokens[i + 1]
+        if extra.type == .question_mark:
+            raise Error(
+                "Unsupported non-greedy quantifier at index ", extra.start_pos
+            )
+        elif extra.type == .plus:
+            raise Error(
+                "Unsupported possessive quantifier at index ", extra.start_pos
+            )
+        raise Error("Multiple repeat at index ", extra.start_pos)
 
 
 def _empty_group() -> ASTNode:
@@ -164,9 +193,16 @@ def parse_token_list(
         var elem: ASTNode
 
         match token.type:
-            case .element | .dash:
-                # A dash outside brackets is a literal '-'
-                elem = _literal(token)
+            case .element | .dash | .right_curly_brace | .comma:
+                # `-`, `}` and `,` are only special in classes and quantifiers
+                var length = _quantified_codepoint_length(tokens, i)
+                if length > 1:
+                    elem = GroupNode(
+                        [_literal(tokens[i + k]) for k in range(length)]
+                    )
+                    i += length - 1
+                else:
+                    elem = _literal(token)
             case .wildcard:
                 elem = WildcardElement()
             case .space:
@@ -175,10 +211,14 @@ def parse_token_list(
                 elem = DigitElement()
             case .word:
                 elem = WordElement()
-            case .start | .end:
+            case .start | .circumflex | .end:
                 # Anchors take no quantifier
+                if i + 1 < len(tokens) and _is_quantifier(tokens[i + 1]):
+                    raise Error(
+                        "Nothing to repeat at index ", tokens[i + 1].start_pos
+                    )
                 elements.append(
-                    StartElement() if token.type == .start else EndElement()
+                    EndElement() if token.type == .end else StartElement()
                 )
                 i += 1
                 continue
@@ -187,14 +227,49 @@ def parse_token_list(
             case .left_parenthesis:
                 elem = _parse_group(pattern, tokens, i, group_counter)
             case _:
-                i += 1
-                continue
+                # Quantifiers are consumed with the element they follow
+                raise Error("Nothing to repeat at index ", token.start_pos)
 
         check_for_quantifiers(i, elem, tokens)
         elements.append(elem^)
         i += 1
 
     return GroupNode(elements^, capturing_group=True, group_id=0)
+
+
+def _quantified_codepoint_length(tokens: Span[Token, _], i: Int) -> Int:
+    """Measure the multi-byte codepoint at `i` if a quantifier follows it.
+
+    Literals are one-byte nodes, so the quantifier of a non-ASCII character
+    has to apply to a group with all its bytes.
+
+    Returns:
+        The number of bytes, or 1 if the token can be parsed on its own.
+    """
+    if tokens[i].char < 0xC0:
+        return 1
+    var end = i + 1
+    while (
+        end < len(tokens)
+        and tokens[end].type == .element
+        and 0x80 <= tokens[end].char < 0xC0
+    ):
+        end += 1
+    if end < len(tokens) and _is_quantifier(tokens[end]):
+        return end - i
+    return 1
+
+
+def _class_member(token: Token) raises -> Int:
+    """Return the byte of a literal in a character class."""
+    if token.type != .element and token.type != .dash:
+        raise Error("Bad character range at index ", token.start_pos)
+    if token.char >= 0x80:
+        raise Error(
+            "Unsupported non-ASCII character in a class at index ",
+            token.start_pos,
+        )
+    return token.char
 
 
 def _parse_bracket(
@@ -205,29 +280,100 @@ def _parse_bracket(
     i += 1
     var positive_logic = True
 
-    if i < len(tokens) and (
-        tokens[i].type == .not_token or tokens[i].type == .circumflex
-    ):
+    if i < len(tokens) and tokens[i].type == .circumflex:
         positive_logic = False
         i += 1
 
+    var members = List[Bool](length=256, fill=False)
     while i < len(tokens) and tokens[i].type != .right_bracket:
-        # Check for range pattern like 'a-z'
+        ref token = tokens[i]
         if (
             i + 2 < len(tokens)
             and tokens[i + 1].type == .dash
-            and tokens[i + 2].type == .element
+            and tokens[i + 2].type != .right_bracket
         ):
-            i += 3  # Skip start, dash, and end
-        else:
-            i += 1
+            var lo = _class_member(token)
+            var hi = _class_member(tokens[i + 2])
+            if lo > hi:
+                raise Error("Bad character range at index ", token.start_pos)
+            for c in range(lo, hi + 1):
+                members[c] = True
+            i += 3
+            continue
+        match token.type:
+            case .digit:
+                add_class_members("0-9", members)
+            case .word:
+                add_class_members("a-zA-Z0-9_", members)
+            case .space:
+                add_class_members(" \t\n\r\f\v", members)
+            case _:
+                members[_class_member(token)] = True
+        i += 1
 
     if i >= len(tokens):
         raise Error("Missing closing ']'.")
 
-    # The node keeps the brackets as part of its text
+    # The engines read the class back from the node's text, where they only
+    # know about `lo-hi` ranges and single bytes. Keep the source text when it
+    # already means the same that way, and rewrite it otherwise.
     var text = String(pattern[byte = start : tokens[i].start_pos + 1])
+    var as_read = List[Bool](length=256, fill=False)
+    add_class_members(
+        text[byte = (1 if positive_logic else 2) : text.byte_length() - 1],
+        as_read,
+    )
+    if as_read != members:
+        if positive_logic:
+            var count = 0
+            var last = 0
+            for c in range(256):
+                if members[c]:
+                    count += 1
+                    last = c
+            if count == 1:
+                return _literal(Token(.element, last))
+        text = _class_text(members, positive_logic)
     return RangeElement(text^, is_positive_logic=positive_logic)
+
+
+def _class_text(members: List[Bool], positive_logic: Bool) -> String:
+    """Write a set of ASCII bytes as a class without escapes."""
+    var bytes: List[Byte] = [Byte(ord("["))]
+    if not positive_logic:
+        bytes.append(Byte(CHAR_CIRCUMFLEX))
+    var c = 0
+    var has_runs = False
+    while c < 128:
+        if not members[c] or c == CHAR_CIRCUMFLEX or c == CHAR_DASH:
+            c += 1
+            continue
+        var end = c
+        while (
+            end + 1 < 128
+            and members[end + 1]
+            and end + 1 != CHAR_CIRCUMFLEX
+            and end + 1 != CHAR_DASH
+        ):
+            end += 1
+        bytes.append(Byte(c))
+        if end > c + 1:
+            bytes.append(Byte(CHAR_DASH))
+        if end > c:
+            bytes.append(Byte(end))
+        has_runs = True
+        c = end + 1
+    # A leading `^` would negate the class, and a `-` between two members
+    # would be a range, so these two go last.
+    if has_runs and members[CHAR_CIRCUMFLEX]:
+        bytes.append(Byte(CHAR_CIRCUMFLEX))
+    if members[CHAR_DASH]:
+        bytes.append(Byte(CHAR_DASH))
+    if not has_runs and members[CHAR_CIRCUMFLEX]:
+        bytes.append(Byte(CHAR_CIRCUMFLEX))
+    bytes.append(Byte(ord("]")))
+    # SAFETY: every byte is ASCII.
+    return String(StringSpan(unsafe_from_utf8=bytes))
 
 
 def _parse_group(
@@ -249,6 +395,10 @@ def _parse_group(
     ):
         is_capturing = False
         i += 2  # Skip ? and :
+    elif i < len(tokens) and tokens[i].type == .question_mark:
+        raise Error(
+            "Unsupported group syntax '(?' at index ", tokens[i].start_pos - 1
+        )
 
     # Find the matching closing parenthesis
     var start = i

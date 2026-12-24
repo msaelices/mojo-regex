@@ -18,20 +18,15 @@ def test_search_anchors() raises:
 
 
 def test_search_quantifiers() raises:
-    # Expectations encode engine parity, not Python parity: the runtime
-    # engine returns [4,6) for "a+b" on "xxaaabby" (and an empty match
-    # at 0 for "a+b*"), and the comptime path must behave identically.
-    # The Python re deviation is a pre-existing engine quirk tracked
-    # separately from comptime specialization.
     var m = search["a+b"]("xxaaabby")
     assert_true(m)
-    assert_equal(m.value().start_idx, 4)
+    assert_equal(m.value().start_idx, 2)
     assert_equal(m.value().end_idx, 6)
     assert_false(search["a+b"]("xxyy"))
-    var quirky = search["a+b*"]("xxaaabby")
-    assert_true(quirky)
-    assert_equal(quirky.value().start_idx, 0)
-    assert_equal(quirky.value().end_idx, 0)
+    var m2 = search["a+b*"]("xxaaabby")
+    assert_true(m2)
+    assert_equal(m2.value().start_idx, 2)
+    assert_equal(m2.value().end_idx, 7)
 
 
 def test_search_alternation() raises:
@@ -74,8 +69,6 @@ def test_search_char_class_families() raises:
 
 
 def test_search_fallback_complex() raises:
-    # These raise "pattern too complex" in the DFA compiler, so they
-    # transparently fall back to the runtime engine.
     var m = search["(a|b)x"]("zbxq")
     assert_true(m)
     assert_equal(m.value().start_idx, 1)
@@ -84,6 +77,11 @@ def test_search_fallback_complex() raises:
     var m2 = search["h[ae]llo"]("say hallo")
     assert_true(m2)
     assert_equal(m2.value().start_idx, 4)
+    # Needs more states than the DFA compiler accepts, so it falls back to
+    # the runtime engine.
+    var m3 = search["[ab]{200}x"]("b" * 200 + "x")
+    assert_true(m3)
+    assert_equal(m3.value().end_idx, 201)
 
 
 def test_match_first_literal() raises:

@@ -50,8 +50,7 @@ def test_dfa_empty_pattern() raises:
 
 def test_dfa_character_class() raises:
     """Test DFA compilation for character classes."""
-    var dfa = DFAEngine()
-    dfa.compile_character_class("abcdefghijklmnopqrstuvwxyz", 1, -1)  # [a-z]+
+    var dfa = compile_dfa_pattern(parse("[a-z]+"))
 
     # Test successful match
     var result1 = dfa.match_first("hello123", 0)
