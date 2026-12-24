@@ -177,7 +177,7 @@ def test_hex_matcher() raises:
             expected,
         )
         if is_match != expected:
-            raise Error("Mismatch for character: " + ch)
+            raise Error("Mismatch for character: ", ch)
 
     print("\nHex matcher test passed!")
 

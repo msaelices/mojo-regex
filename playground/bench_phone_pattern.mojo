@@ -56,7 +56,13 @@ def main() raises:
         phone_pattern = phone_patterns[i]
         valid_phone = valid_phones[i]
         invalid_phone = invalid_phones[i]
-        print("Pattern:", phone_pattern[byte=:50] + "...")
+        print(
+            "Pattern:",
+            " ",
+            phone_pattern[byte = : min(50, phone_pattern.byte_length())],
+            "...",
+            sep="",
+        )
         print("Iterations per test:", iterations)
         print()
 
@@ -94,5 +100,5 @@ def main() raises:
 
         print()
         var avg_time = (time1 + time2 + time3) / 3.0
-        print("Average time: " + String(avg_time) + " ms")
+        print("Average time: ", avg_time, " ms", sep="")
         print()
