@@ -1,0 +1,131 @@
+"""Cases where the result used to differ from Python's `re` silently."""
+
+from std.testing import assert_equal, assert_raises, TestSuite
+
+from regex import findall, match_first, sub
+
+
+def _all(pattern: String, text: String) raises -> String:
+    """Return the matches, each one followed by a `|`."""
+    var out = String()
+    var matches = findall(pattern, text)
+    for i in range(len(matches)):
+        out += matches[i].get_match_text()
+        out += "|"
+    return out
+
+
+def test_escapes() raises:
+    assert_equal(_all("\\n", "a\nb"), "\n|")
+    assert_equal(_all("\\x41+", "xAA41"), "AA|")
+    assert_equal(_all("\\s", "\v"), "\v|")
+
+
+def test_escapes_in_class() raises:
+    assert_equal(_all("[^\\d]+", "ab12cd"), "ab|cd|")
+    assert_equal(_all("[\\d-]+", "1-2 a"), "1-2|")
+    assert_equal(_all("[\\^a]", "^b"), "^|")
+    assert_equal(_all("[\\]a]+", "]a["), "]a|")
+
+
+def test_special_characters_in_class() raises:
+    assert_equal(_all("[a|b]+", "a|b"), "a|b|")
+    assert_equal(_all("[(]", "(a"), "(|")
+    assert_equal(_all("[]a]+", "]a["), "]a|")
+
+
+def test_dash_is_not_a_member_of_ranges() raises:
+    assert_equal(_all("[a-zA-Z0-9._%]+x", "a-bx"), "bx|")
+
+
+def test_quantifier_applies_to_one_element() raises:
+    assert_equal(_all("ab*", "abbab"), "abb|ab|")
+    assert_equal(_all("ab?", "b"), "")
+
+
+def test_quantified_group() raises:
+    assert_equal(_all("(ab)+", "ababab"), "ababab|")
+    assert_equal(_all("\\d{3,}", "12 1234"), "1234|")
+
+
+def test_anchors() raises:
+    assert_equal(_all("^\\w", "ab"), "a|")
+    assert_equal(_all("\\w$", "ab"), "b|")
+    assert_equal(_all("a|^b", "bba"), "b|a|")
+    assert_equal(_all("(^a)", "aa"), "a|")
+
+
+def test_dotstar_stops_at_newline() raises:
+    assert_equal(_all(".*", "ab\ncd"), "ab||cd||")
+
+
+def test_alternation_prefers_the_first_branch() raises:
+    assert_equal(_all("a|ab", "ab"), "a|")
+    assert_equal(_all("ab|a", "ab"), "ab|")
+
+
+def test_matches_do_not_overlap() raises:
+    assert_equal(_all("aa", "aaaaa"), "aa|aa|")
+
+
+def test_quantified_non_ascii_character() raises:
+    assert_equal(_all("ñ+", "ñññ a"), "ñññ|")
+
+
+def test_big_pattern() raises:
+    assert_equal(_all("(?:a|b){600}c", "ab" * 300 + "c"), "ab" * 300 + "c|")
+
+
+def test_sub_with_empty_matches() raises:
+    assert_equal(sub("$", "#", "abc"), "abc#")
+    assert_equal(sub("x*", "-", ""), "-")
+    assert_equal(sub("x*", "-", "abc"), "-a-b-c-")
+
+
+def test_unsupported_syntax_raises() raises:
+    var patterns: List[String] = [
+        "\\bcat\\b",
+        "\\D",
+        "\\W",
+        "\\S",
+        "(a)\\1",
+        "(?i)a",
+        "(?P<n>a)",
+        "a(?=b)",
+        "(?<=a)b",
+        "a+?",
+        "a*?",
+        "a??",
+        "a{1,2}?",
+        "a++",
+        "[áé]",
+        "\\xe9",
+    ]
+    for pattern in patterns:
+        with assert_raises(
+            contains="Unsupported" if pattern != "\\xe9" else "Non-ASCII"
+        ):
+            _ = findall(pattern, "a")
+
+
+def test_invalid_patterns_raise() raises:
+    var patterns: List[String] = [
+        "*a",
+        "a**",
+        "a|*",
+        "^*",
+        "a{2,1}",
+        "a{}",
+        "a{2",
+        "[z-a]",
+        "[\\d-a]",
+        "a\\",
+        "\\x4",
+    ]
+    for pattern in patterns:
+        with assert_raises():
+            _ = findall(pattern, "a")
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

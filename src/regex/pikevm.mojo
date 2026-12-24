@@ -11,13 +11,17 @@ This module provides:
 - PikeVMEngine: executor that runs the bytecode against text
 """
 
+from regex.aliases import CHAR_NEWLINE, slice_from_ptr
 from regex.ast import (
     ASTNode,
+    add_class_members,
 )
 from regex.matching import Match, MatchList
-from regex.aliases import WORD_CHARS
-from regex.dfa import _expand_character_range
-from regex.simd_ops import build_nibble_tables, find_first_in_nibble_tables
+from regex.simd_ops import (
+    build_nibble_tables,
+    find_first_in_nibble_tables,
+    simd_search,
+)
 
 
 # ===-----------------------------------------------------------------------===#
@@ -265,58 +269,27 @@ def _compile_wildcard(node: ASTNode, mut program: Program):
 def _compile_char_class_node(node: ASTNode, mut program: Program):
     """Compile a character class node (DIGIT, WORD, SPACE, RANGE) using a
     256-byte lookup table for O(1) membership testing."""
-    var table = SIMD[DType.uint8, 256](0)
+    var members = List[Bool](length=256, fill=False)
+    match node.type:
+        case .digit:
+            add_class_members("0-9", members)
+        case .word:
+            add_class_members("a-zA-Z0-9_", members)
+        case .space:
+            add_class_members(" \t\n\r\f\v", members)
+        case _:
+            var value = node.get_value()
+            if case .some(text) = value:
+                # Skip the brackets and the `^` of a negated class
+                var first = 1 if node.positive_logic else 2
+                add_class_members(
+                    text[byte = first : text.byte_length() - 1], members
+                )
 
-    if node.type == .digit or node.type == .word or node.type == .space:
-        # Use _expand_character_range which handles these via fast paths
-        var expanded = _expand_character_range(node.type, "")
-        for b in expanded.bytes():
-            table[Int(b)] = 1
-    elif node.type == .range and node.get_value():
-        var raw = node.get_value().value()
-        # Strip brackets if present
-        var inner = raw
-        if raw.startswith("[") and raw.endswith("]"):
-            inner = raw[byte = 1 : raw.byte_length() - 1]
-        # Parse the inner content handling \s, \d, \w and ranges
-        var inner_ptr = inner.unsafe_ptr()
-        var j = 0
-        while j < inner.byte_length():
-            if j + 1 < inner.byte_length() and Int(
-                inner_ptr[unsafe_offset=j]
-            ) == ord("\\"):
-                var next_ch = Int(inner_ptr[unsafe_offset=j + 1])
-                if next_ch == ord("s"):
-                    table[ord(" ")] = 1
-                    table[ord("\t")] = 1
-                    table[ord("\n")] = 1
-                    table[ord("\r")] = 1
-                    table[12] = 1  # \f
-                elif next_ch == ord("d"):
-                    for c in range(ord("0"), ord("9") + 1):
-                        table[c] = 1
-                elif next_ch == ord("w"):
-                    for c in range(ord("a"), ord("z") + 1):
-                        table[c] = 1
-                    for c in range(ord("A"), ord("Z") + 1):
-                        table[c] = 1
-                    for c in range(ord("0"), ord("9") + 1):
-                        table[c] = 1
-                    table[ord("_")] = 1
-                else:
-                    table[next_ch] = 1
-                j += 2
-            elif j + 2 < inner.byte_length() and Int(
-                inner_ptr[unsafe_offset=j + 1]
-            ) == ord("-"):
-                var lo = Int(inner_ptr[unsafe_offset=j])
-                var hi = Int(inner_ptr[unsafe_offset=j + 2])
-                for c in range(lo, hi + 1):
-                    table[c] = 1
-                j += 3
-            else:
-                table[Int(inner_ptr[unsafe_offset=j])] = 1
-                j += 1
+    var table = SIMD[DType.uint8, 256](0)
+    for c in range(256):
+        if members[c]:
+            table[c] = 1
 
     # Handle negated classes
     if not node.positive_logic:
@@ -332,8 +305,11 @@ def _compile_char_class_node(node: ASTNode, mut program: Program):
 # ===-----------------------------------------------------------------------===#
 
 # Maximum program size for PikeVM. Uses fixed-size SIMD for state tracking.
-# Patterns compiling to > MAX_STATES instructions fall back to NFA.
 comptime MAX_STATES = 512
+
+comptime MAX_LAZY_DFA_PROGRAM = 8192
+"""Maximum program size for the lazy DFA. Larger patterns fall back to the
+backtracking NFA."""
 
 
 struct PikeVMEngine(Copyable, Movable):
@@ -355,26 +331,26 @@ struct PikeVMEngine(Copyable, Movable):
         self._build_first_byte_filter()
 
     def is_supported(self) -> Bool:
-        """Check if program fits within MAX_STATES limit."""
-        return len(self.program) <= MAX_STATES
+        """Check if the lazy DFA can run the program."""
+        return len(self.program) <= MAX_LAZY_DFA_PROGRAM
 
     def _build_first_byte_filter(mut self):
         """Extract which bytes can start a match from the epsilon closure
         of state 0. Used to skip positions in search/findall."""
-        if len(self.program) == 0 or len(self.program) > MAX_STATES:
+        if len(self.program) == 0:
             return
 
         # Compute epsilon closure of state 0
-        var seen = SIMD[DType.uint8, MAX_STATES](0)
-        var stack = List[Int](capacity=MAX_STATES)
+        var seen = List[Bool](length=len(self.program), fill=False)
+        var stack = List[Int]()
         stack.append(0)
 
         var matching_bytes = 0
         while len(stack) > 0:
             var pc = stack.pop()
-            if pc >= len(self.program) or seen[pc] != 0:
+            if pc >= len(self.program) or seen[pc]:
                 continue
-            seen[pc] = 1
+            seen[pc] = True
             ref inst = self.program.instructions[pc]
 
             match inst.opcode:
@@ -521,10 +497,13 @@ struct PikeVMEngine(Copyable, Movable):
             if cur_count == 0:
                 break
 
-            # Check for match states
+            # Threads are in priority order, so an accepting one discards
+            # every thread after it
             for i in range(cur_count):
                 if self.program.instructions[cur_pcs[i]].opcode == .accept:
                     match_end = pos
+                    cur_count = i
+                    break
 
             if pos == text_len:
                 break
@@ -645,6 +624,125 @@ struct PikeVMEngine(Copyable, Movable):
 
 
 # ===-----------------------------------------------------------------------===#
+# Subset construction, shared by the lazy and the eager DFA
+# ===-----------------------------------------------------------------------===#
+
+
+def close_thread(
+    program: Program,
+    pc: Int,
+    at_start: Bool,
+    at_end: Bool,
+    mut seen: List[Bool],
+    mut threads: List[Int],
+) -> Bool:
+    """Append to `threads` the instructions reachable from `pc` without input.
+
+    Threads are kept in priority order. Reaching `accept` ends the closure:
+    lower priority threads cannot win anymore, which is what makes a DFA over
+    these lists agree with a backtracking engine such as Python's `re`.
+
+    Args:
+        program: The compiled pattern.
+        pc: Instruction to start from.
+        at_start: Whether `^` matches here.
+        at_end: Whether `$` matches here. Otherwise it is kept as a thread,
+            for `accepts_at_end` to try when the text ends.
+        seen: A flag per instruction already in the closure.
+        threads: The closure so far.
+
+    Returns:
+        True if `accept` was reached, so the caller must not add more threads.
+    """
+    if pc >= len(program) or seen[pc]:
+        return False
+    seen[pc] = True
+    var inst = program.instructions[pc]
+    match inst.opcode:
+        case .split:
+            return close_thread(
+                program, inst.arg0, at_start, at_end, seen, threads
+            ) or close_thread(
+                program, inst.arg1, at_start, at_end, seen, threads
+            )
+        case .jump:
+            return close_thread(
+                program, inst.arg0, at_start, at_end, seen, threads
+            )
+        case .start_anchor:
+            return at_start and close_thread(
+                program, pc + 1, at_start, at_end, seen, threads
+            )
+        case .end_anchor:
+            if at_end:
+                return close_thread(
+                    program, pc + 1, at_start, at_end, seen, threads
+                )
+            threads.append(pc)
+            return False
+        case .accept:
+            threads.append(pc)
+            return True
+        case .byte | .range | .char_class | .any_char:
+            threads.append(pc)
+            return False
+
+
+def start_threads(program: Program, at_start: Bool) -> List[Int]:
+    """Return the threads before reading any input."""
+    var seen = List[Bool](length=len(program), fill=False)
+    var threads = List[Int]()
+    _ = close_thread(program, 0, at_start, False, seen, threads)
+    return threads^
+
+
+def consumes(program: Program, pc: Int, byte: Int) -> Bool:
+    """Check if the instruction at `pc` matches `byte`."""
+    var inst = program.instructions[pc]
+    match inst.opcode:
+        case .byte:
+            return byte == inst.arg0
+        case .range:
+            return inst.arg0 <= byte <= inst.arg1
+        case .char_class:
+            return program.class_tables[inst.arg0][byte] != 0
+        case .any_char:
+            return byte != CHAR_NEWLINE
+        case _:
+            return False
+
+
+def step_threads(program: Program, threads: List[Int], byte: Int) -> List[Int]:
+    """Return the threads after reading `byte`."""
+    var seen = List[Bool](length=len(program), fill=False)
+    var result = List[Int]()
+    for pc in threads:
+        if consumes(program, pc, byte) and close_thread(
+            program, pc + 1, False, False, seen, result
+        ):
+            break
+    return result^
+
+
+def accepts(program: Program, threads: List[Int]) -> Bool:
+    """Check if the threads can end a match anywhere in the text."""
+    for pc in threads:
+        if program.instructions[pc].opcode == .accept:
+            return True
+    return False
+
+
+def accepts_at_end(program: Program, threads: List[Int]) -> Bool:
+    """Check if the threads can end a match at the end of the text."""
+    var seen = List[Bool](length=len(program), fill=False)
+    var closed = List[Int]()
+    for pc in threads:
+        if close_thread(program, pc, False, True, seen, closed):
+            return True
+    return False
+
+
+# ===-----------------------------------------------------------------------===#
 # Lazy DFA: caches PikeVM state-set transitions for near-full-DFA speed
 # ===-----------------------------------------------------------------------===#
 
@@ -653,25 +751,24 @@ comptime LAZY_DFA_DEAD = -1
 """Dead state: no NFA states active, no match possible."""
 comptime LAZY_DFA_UNKNOWN = -2
 """Transition not yet cached."""
-comptime LAZY_DFA_MAX_STATES = 256
-"""Maximum cached DFA states before eviction."""
 
 
 struct CachedState(Copyable, Movable):
-    """A cached DFA state = a set of NFA PCs after epsilon closure."""
+    """A cached DFA state: the live NFA threads in priority order."""
 
-    var nfa_set: SIMD[DType.uint8, MAX_STATES]
-    """Which NFA PCs are active (byte per PC, 0/1)."""
+    var threads: List[Int]
+    """Program counters of the threads, highest priority first."""
     var is_match: Bool
-    """Whether this state set contains the MATCH instruction."""
+    """Whether a match can end here."""
+    var is_match_at_end: Bool
+    """Whether a match can end here if the text does too."""
     var transitions: Array[Int, 256]
     """Next DFA state ID per input byte. LAZY_DFA_UNKNOWN = not cached."""
 
-    def __init__(
-        out self, nfa_set: SIMD[DType.uint8, MAX_STATES], is_match: Bool
-    ):
-        self.nfa_set = nfa_set
-        self.is_match = is_match
+    def __init__(out self, program: Program, var threads: List[Int]):
+        self.is_match = accepts(program, threads)
+        self.is_match_at_end = accepts_at_end(program, threads)
+        self.threads = threads^
         self.transitions = Array[Int, 256](fill=LAZY_DFA_UNKNOWN)
 
 
@@ -685,29 +782,34 @@ struct LazyDFA(Copyable, Movable):
     var states: List[CachedState]
     """Cached DFA states. Index = DFA state ID."""
     var start_state_id: Int
-    """DFA state ID for the start state."""
+    """DFA state ID for a match starting at the beginning of the text."""
+    var mid_start_state_id: Int
+    """DFA state ID for a match starting anywhere else, where `^` fails.
+    LAZY_DFA_DEAD if the pattern can only match at the beginning."""
+    var literal_prefix: String
+    """Literal that every match starts with, to skip to candidates. Empty if
+    there is none worth searching for."""
     var _filter_lo_nibble: SIMD[DType.uint8, 16]
     """Low-nibble lookup table for SIMD first-byte scan."""
     var _filter_hi_nibble: SIMD[DType.uint8, 16]
     """High-nibble lookup table for SIMD first-byte scan."""
-    var has_end_anchor: Bool
-    """True if program contains Opcode.end_anchor. The lazy DFA's cached
-    is_match flag is position-dependent for $ patterns, so we skip
-    lazy DFA and fall back to backtracking NFA for correctness."""
 
-    def __init__(out self, var pikevm: PikeVMEngine):
+    def __init__(
+        out self, var pikevm: PikeVMEngine, var literal_prefix: String = ""
+    ):
         self._filter_lo_nibble = SIMD[DType.uint8, 16](0)
         self._filter_hi_nibble = SIMD[DType.uint8, 16](0)
-        self.has_end_anchor = False
-        for i in range(len(pikevm.program)):
-            if pikevm.program.instructions[i].opcode == .end_anchor:
-                self.has_end_anchor = True
-                break
         self.pikevm = pikevm^
-        self.states = List[CachedState](capacity=64)
+        self.literal_prefix = literal_prefix^
+        self.states = List[CachedState](capacity=16)
         self.start_state_id = LAZY_DFA_DEAD
-        # Build start state from epsilon closure of PC 0
-        self.start_state_id = self._get_or_create_state_for_pos(0, 0)
+        self.mid_start_state_id = LAZY_DFA_DEAD
+        self.start_state_id = self._find_or_create_state(
+            start_threads(self.pikevm.program, at_start=True)
+        )
+        self.mid_start_state_id = self._find_or_create_state(
+            start_threads(self.pikevm.program, at_start=False)
+        )
         # Build nibble tables for SIMD first-byte scan
         if self.pikevm.has_filter:
             self._build_filter_nibble_tables()
@@ -727,6 +829,12 @@ struct LazyDFA(Copyable, Movable):
     ) -> Int:
         """Find first text position where the first-byte filter matches,
         using SIMD nibble scan. Returns -1 if not found."""
+        if self.literal_prefix.byte_length() > 0:
+            return simd_search(
+                self.literal_prefix.as_bytes(),
+                slice_from_ptr(text_ptr, text_len),
+                start,
+            )
         return find_first_in_nibble_tables(
             self._filter_lo_nibble,
             self._filter_hi_nibble,
@@ -752,22 +860,22 @@ struct LazyDFA(Copyable, Movable):
         O: ImmOrigin
     ](mut self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Search using cached DFA with SIMD first-byte prefilter."""
+        if self.mid_start_state_id == LAZY_DFA_DEAD:
+            return self._run_lazy(text, 0) if start == 0 else None
+
         var text_len = text.byte_length()
         if self.pikevm.has_filter:
             var text_ptr = text.unsafe_ptr()
             var pos = start
             while pos < text_len:
-                var candidate = self._find_first_candidate(
-                    text_ptr, pos, text_len
-                )
-                if candidate == -1:
+                pos = self._find_first_candidate(text_ptr, pos, text_len)
+                if pos == -1:
                     break
-                pos = candidate
                 var result = self._run_lazy(text, pos)
                 if result:
                     return result
                 pos += 1
-            return self._run_lazy(text, text_len)
+            return None
 
         for try_pos in range(start, text_len + 1):
             var result = self._run_lazy(text, try_pos)
@@ -784,15 +892,18 @@ struct LazyDFA(Copyable, Movable):
         )
         var pos = 0
 
+        if self.mid_start_state_id == LAZY_DFA_DEAD:
+            var result = self._run_lazy(text, 0)
+            if case .some(m) = result:
+                matches.append(m)
+            return matches^
+
         if self.pikevm.has_filter:
             var text_ptr = text.unsafe_ptr()
             while pos < text_len:
-                var candidate = self._find_first_candidate(
-                    text_ptr, pos, text_len
-                )
-                if candidate == -1:
+                pos = self._find_first_candidate(text_ptr, pos, text_len)
+                if pos == -1:
                     break
-                pos = candidate
                 var result = self._run_lazy(text, pos)
                 if case .some(m) = result:
                     matches.append(m)
@@ -817,7 +928,9 @@ struct LazyDFA(Copyable, Movable):
         """Run the lazy DFA from a start position."""
         var text_ptr = text.unsafe_ptr()
         var text_len = text.byte_length()
-        var state_id = self.start_state_id
+        var state_id = (
+            self.start_state_id if start == 0 else self.mid_start_state_id
+        )
         var match_end = -1
 
         if state_id == LAZY_DFA_DEAD:
@@ -839,9 +952,7 @@ struct LazyDFA(Copyable, Movable):
 
             if next_id == LAZY_DFA_UNKNOWN:
                 # Cache miss: compute via PikeVM one-step simulation
-                next_id = self._compute_transition(
-                    state_id, ch, text_ptr, pos, text_len
-                )
+                next_id = self._compute_transition(state_id, ch)
                 # Re-fetch pointer in case _compute_transition grew the list
                 states_ptr = self.states.unsafe_ptr()
                 states_ptr[unsafe_offset=state_id].transitions[ch] = next_id
@@ -852,133 +963,33 @@ struct LazyDFA(Copyable, Movable):
             state_id = next_id
             pos += 1
 
-        # Check final state at text_len (handles $ anchor)
-        if states_ptr[unsafe_offset=state_id].is_match:
+        ref last = states_ptr[unsafe_offset=state_id]
+        if last.is_match or (pos == text_len and last.is_match_at_end):
             match_end = pos
 
         if match_end >= 0:
             return Match(0, start, match_end, text)
         return None
 
-    @always_inline
-    def _compute_transition(
-        mut self,
-        state_id: Int,
-        ch: Int,
-        text_ptr: Pointer[UInt8, _],
-        pos: Int,
-        text_len: Int,
-    ) -> Int:
-        """Compute the next DFA state for (state_id, ch) by running one
-        PikeVM step. Caches the result."""
-        ref state = self.states[state_id]
-        var prog_len = len(self.pikevm.program)
+    @no_inline
+    def _compute_transition(mut self, state_id: Int, ch: Int) -> Int:
+        """Compute the next DFA state for (state_id, ch)."""
+        return self._find_or_create_state(
+            step_threads(self.pikevm.program, self.states[state_id].threads, ch)
+        )
 
-        # Collect active PCs from the NFA set
-        var nxt_pcs = Array[Int, MAX_STATES](fill=0)
-        var nxt_count = 0
-        var nxt_seen = SIMD[DType.uint8, MAX_STATES](0)
-
-        for pc in range(prog_len):
-            if state.nfa_set[pc] == 0:
-                continue
-            ref inst = self.pikevm.program.instructions[pc]
-
-            match inst.opcode:
-                case .byte:
-                    if ch == inst.arg0:
-                        self.pikevm._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                case .char_class:
-                    if self.pikevm.program.class_tables[inst.arg0][ch] != 0:
-                        self.pikevm._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                case .any_char:
-                    if ch != 10:
-                        self.pikevm._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                case .range:
-                    if ch >= inst.arg0 and ch <= inst.arg1:
-                        self.pikevm._add_state(
-                            nxt_pcs,
-                            nxt_count,
-                            nxt_seen,
-                            pc + 1,
-                            text_ptr,
-                            pos + 1,
-                            text_len,
-                        )
-                case .split | .jump | .accept | .start_anchor | .end_anchor:
-                    pass
-
-        if nxt_count == 0:
-            return LAZY_DFA_DEAD
-
-        # Find or create cached state for this NFA set
-        return self._find_or_create_state(nxt_seen)
-
-    @always_inline
-    def _get_or_create_state_for_pos(mut self, pc: Int, pos: Int) -> Int:
-        """Create a DFA state from the epsilon closure of a given PC."""
-        var pcs = Array[Int, MAX_STATES](fill=0)
-        var count = 0
-        var seen = SIMD[DType.uint8, MAX_STATES](0)
-        # Dummy text_ptr for epsilon closure (no bytes consumed). 1.0.0b1
-        # forbids constructing a null Pointer; `unsafe_dangling` is
-        # the supported non-null placeholder.
-        var dummy = Pointer[UInt8, ImmUntrackedOrigin].unsafe_dangling()
-        self.pikevm._add_state(pcs, count, seen, pc, dummy, pos, 0)
-
-        if count == 0 and not self._has_match_in_set(seen):
-            return LAZY_DFA_DEAD
-
-        return self._find_or_create_state(seen)
-
-    @always_inline
-    def _find_or_create_state(
-        mut self, nfa_set: SIMD[DType.uint8, MAX_STATES]
-    ) -> Int:
+    def _find_or_create_state(mut self, var threads: List[Int]) -> Int:
         """Find existing cached state or create a new one."""
+        if len(threads) == 0:
+            return LAZY_DFA_DEAD
+
         # Linear scan for matching state (fine for < 256 states)
         for i in range(len(self.states)):
-            if self.states[i].nfa_set.eq(nfa_set).reduce_and():
+            if self.states[i].threads == threads:
                 return i
 
         # Note: no eviction. The list grows up to the number of reachable
         # DFA states (typically 10-50). For pathological patterns it could
         # grow larger, but each state is ~2KB so even 256 states = 512KB.
-
-        var is_match = self._has_match_in_set(nfa_set)
-        var new_id = len(self.states)
-        self.states.append(CachedState(nfa_set, is_match))
-        return new_id
-
-    @always_inline
-    def _has_match_in_set(self, nfa_set: SIMD[DType.uint8, MAX_STATES]) -> Bool:
-        """Check if any PC in the NFA set is a MATCH instruction."""
-        for pc in range(len(self.pikevm.program)):
-            if nfa_set[pc] != 0:
-                if self.pikevm.program.instructions[pc].opcode == .accept:
-                    return True
-        return False
+        self.states.append(CachedState(self.pikevm.program, threads^))
+        return len(self.states) - 1
