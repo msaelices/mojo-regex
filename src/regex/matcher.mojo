@@ -27,71 +27,8 @@ from regex.simd_ops import simd_find_byte, simd_search
 from regex.optimizer import (
     PatternAnalyzer,
     PatternComplexity,
-    is_literal_pattern,
 )
 from regex.parser import parse
-from regex.prefilter import (
-    MemchrPrefilter,
-    PrefilterMatcher,
-)
-
-from regex.literal_optimizer import (
-    extract_literals,
-    LiteralSet,
-    has_literal_prefix,
-)
-
-
-# Adapter struct to maintain compatibility while using optimized literal_optimizer
-struct OptimizedLiteralInfo(Copyable, Movable):
-    """Optimized literal info that wraps literal extraction results for better performance.
-    """
-
-    var best_literal: Optional[String]
-    """Best literal for prefiltering, extracted once and cached."""
-    var has_anchors: Bool
-    """True if pattern has start or end anchors."""
-    var is_exact_match: Bool
-    """True if pattern matches only exact literals."""
-
-    def __init__(
-        out self,
-        best_literal: Optional[String],
-        has_anchors: Bool,
-        is_exact_match: Bool,
-    ):
-        """Initialize with extracted literal info."""
-        self.best_literal = best_literal
-        self.has_anchors = has_anchors
-        self.is_exact_match = is_exact_match
-
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.best_literal = copy.best_literal
-        self.has_anchors = copy.has_anchors
-        self.is_exact_match = copy.is_exact_match
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.best_literal = move.best_literal^
-        self.has_anchors = move.has_anchors
-        self.is_exact_match = move.is_exact_match
-
-    def get_best_required_literal(self) -> Optional[String]:
-        """Get the best required literal for matching."""
-        return self.best_literal
-
-
-def create_optimized_prefilter(
-    literal_info: OptimizedLiteralInfo,
-) -> Optional[MemchrPrefilter]:
-    """Create optimized prefilter using the better literal selection."""
-    if literal_info.best_literal:
-        var literal = literal_info.best_literal.value()
-        # Only use literals that are long enough to be effective
-        if literal.byte_length() >= 2:
-            return MemchrPrefilter(literal, False)
-    return None
 
 
 def _leading_literal(ast: ASTNode) -> String:
@@ -501,94 +438,6 @@ def _is_wildcard_match_any(pattern: String) -> Bool:
     return pattern == ".*"
 
 
-def _is_simple_pattern_skip_prefilter(pattern: String) -> Bool:
-    """Check if pattern is too simple to benefit from prefilter analysis.
-
-    This function identifies patterns that are unlikely to yield useful prefilters,
-    where the overhead of analysis exceeds any potential benefit.
-
-    Args:
-        pattern: The regex pattern string.
-
-    Returns:
-        True if prefilter analysis should be skipped for performance.
-    """
-    var pattern_len = pattern.byte_length()
-
-    # Skip very short patterns entirely - unlikely to yield useful prefilters
-    if pattern_len <= 4:
-        return True
-
-    # Check for regex metacharacters
-    var has_quantifiers = False
-    var has_alternation = False
-    var has_anchors = False
-    var has_wildcards = False
-    var has_character_classes = False
-
-    var pattern_ptr = pattern.unsafe_ptr()
-    for i in range(pattern_len):
-        var c = Int(pattern_ptr[unsafe_offset=i])
-        if c == char["*"] or c == char["+"] or c == char["?"]:
-            has_quantifiers = True
-        elif c == char["|"]:
-            has_alternation = True
-        elif c == char["^"] and i == 0:
-            has_anchors = True
-        elif c == char["$"] and i == pattern_len - 1:
-            has_anchors = True
-        elif c == char["."]:
-            has_wildcards = True
-        elif c == char["["]:
-            has_character_classes = True
-
-    # Patterns likely to yield poor prefilters (mostly single-char literals):
-
-    # 1. Simple quantifiers on single characters (a*, a+, [0-9]+)
-    #    These rarely have multi-char literals that are required
-    if has_quantifiers and not has_alternation and not has_wildcards:
-        # Simple quantified character classes like [0-9]+ should skip prefilter
-        if has_character_classes and pattern_len <= 8:
-            return True
-        # Other simple quantified patterns like "a*", "a+"
-        return True
-
-    # 2. Simple alternations of single characters (a|b|c)
-    #    These yield only single-char literals which aren't very selective
-    if has_alternation and pattern_len <= 10 and not has_wildcards:
-        # Short alternation patterns like "a|b|c" yield single-char literals
-        var alternation_chars = 0
-        for i in range(pattern_len):
-            if Int(pattern_ptr[unsafe_offset=i]) == char["|"]:
-                alternation_chars += 1
-        # If it's mostly single chars separated by |, skip
-        if (
-            alternation_chars >= pattern_len // 3
-        ):  # Lots of | relative to length
-            return True
-
-    # 3. Simple anchored patterns
-    if has_anchors and pattern_len <= 10:
-        return True
-
-    # Patterns likely to yield good prefilters:
-
-    # 1. Patterns with literals mixed with wildcards (.*.domain.com, hello.*world)
-    if has_wildcards and pattern_len >= 8:
-        return False
-
-    # 2. Complex alternations that might have common prefixes
-    if has_alternation and pattern_len >= 12:
-        return False
-
-    # 3. Longer patterns are more likely to have useful literals
-    if pattern_len >= 15:
-        return False
-
-    # Default: skip analysis for patterns that don't match good prefilter criteria
-    return True
-
-
 struct HybridMatcher(Copyable, Movable, RegexMatcher):
     """Intelligent matcher that routes to optimal engine based on pattern complexity.
     """
@@ -599,16 +448,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
     """NFA matcher as fallback for complex patterns."""
     var complexity: PatternComplexity
     """Analyzed complexity level of the regex pattern."""
-    var prefilter: Optional[MemchrPrefilter]
-    """Optional prefilter for fast candidate identification."""
-    var literal_info: OptimizedLiteralInfo
-    """Extracted literal information for optimization."""
-    var is_exact_literal: Bool
-    """True if pattern matches only exact literals (can bypass regex entirely)."""
     var is_wildcard_match_any: Bool
     """True if pattern is exactly .* (matches any string)."""
-    var use_pure_dfa: Bool
-    """True if pattern should use pure DFA without SIMD integration."""
     var _use_dfa: Bool
     """Cached dispatch flag: True when dfa_matcher is valid and complexity
     is SIMPLE. Eliminates a pointer null-check + enum comparison per call."""
@@ -628,12 +469,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # Fast path: Skip all expensive operations for .* pattern
         if self.is_wildcard_match_any:
             # Initialize with minimal state for .* pattern
-            self.literal_info = OptimizedLiteralInfo(None, False, False)
-            self.is_exact_literal = False
-            self.prefilter = None
             self.complexity = PatternComplexity.simple
             self.dfa_matcher = DFAMatcher()
-            self.use_pure_dfa = False  # Special wildcard handling
             self._use_dfa = False
             self._required_byte = RequiredByte()
             # Create minimal NFA matcher (required field, but won't be used)
@@ -648,67 +485,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # Analyze pattern complexity early
         var analyzer = PatternAnalyzer()
         self.complexity = analyzer.classify(ast)
-
-        # Check if pattern should use pure DFA
-        self.use_pure_dfa = analyzer.should_use_pure_dfa(ast)
-
-        # Early optimization: Skip prefilter analysis for very simple patterns
-        # that are unlikely to benefit from the overhead
-        var should_analyze_prefilter = (
-            not _is_simple_pattern_skip_prefilter(pattern)
-            and not self.use_pure_dfa
-        )  # Skip prefilter for pure DFA patterns
-
-        if should_analyze_prefilter:
-            # Extract literal information using optimized implementation
-            var literal_set = extract_literals(ast)
-            var has_anchors = check_ast_for_anchors(ast)
-
-            # Get the best literal from the optimized selection
-            var best_literal_opt: Optional[String] = None
-            var is_exact = False
-
-            var best_literal_info = literal_set.get_best_literal()
-            if best_literal_info:
-                var literal = best_literal_info.value().literal
-                if literal.byte_length() > 0:
-                    best_literal_opt = literal
-                    # Simple heuristic: if we have a required literal and no complex regex constructs
-                    # Must also check that the pattern doesn't contain regex operators
-                    var has_regex_operators = (
-                        "*" in pattern
-                        or "+" in pattern
-                        or "?" in pattern
-                        or "." in pattern
-                        or "|" in pattern
-                        or "(" in pattern
-                        or "[" in pattern
-                        or "{" in pattern
-                    )
-                    is_exact = (
-                        best_literal_info.value().is_required
-                        and has_literal_prefix(ast)
-                        and not has_anchors
-                        and not has_regex_operators
-                        and is_literal_pattern(ast)
-                    )
-
-            self.literal_info = OptimizedLiteralInfo(
-                best_literal_opt, has_anchors, is_exact
-            )
-            self.is_exact_literal = is_exact
-
-            # Only a literal at the start of the match says where to start
-            # looking. One found later on does not bound how far back.
-            var prefix = _leading_literal(ast)
-            self.prefilter = None
-            if prefix.byte_length() >= 2:
-                self.prefilter = MemchrPrefilter(prefix, True)
-        else:
-            # Initialize with empty info for simple patterns
-            self.literal_info = OptimizedLiteralInfo(None, False, False)
-            self.is_exact_literal = False
-            self.prefilter = None
 
         # Always create NFA matcher as fallback
         self.nfa_matcher = NFAMatcher(ast)
@@ -749,11 +525,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         self.dfa_matcher = copy.dfa_matcher.copy()
         self.nfa_matcher = copy.nfa_matcher.copy()
         self.complexity = copy.complexity
-        self.prefilter = copy.prefilter.copy()
-        self.literal_info = copy.literal_info.copy()
-        self.is_exact_literal = copy.is_exact_literal
         self.is_wildcard_match_any = copy.is_wildcard_match_any
-        self.use_pure_dfa = copy.use_pure_dfa
         self._use_dfa = copy._use_dfa
         self._required_byte = copy._required_byte
 
@@ -762,11 +534,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         self.dfa_matcher = move.dfa_matcher^
         self.nfa_matcher = move.nfa_matcher^
         self.complexity = move.complexity
-        self.prefilter = move.prefilter^
-        self.literal_info = move.literal_info^
-        self.is_exact_literal = move.is_exact_literal
         self.is_wildcard_match_any = move.is_wildcard_match_any
-        self.use_pure_dfa = move.use_pure_dfa
         self._use_dfa = move._use_dfa
         self._required_byte = move._required_byte
 
@@ -816,34 +584,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 return Match(0, start, _line_end(text, start), text)
             else:
                 return None
-        # Fast path: Exact literal bypass (only for non-anchored patterns)
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            var best_literal = self.literal_info.get_best_required_literal()
-            if case .some(literal) = best_literal:
-                # Simple bounds check to avoid issues
-                if start >= text.byte_length():
-                    return None
-                if case .some(pos) = text.find(literal, start):
-                    # Ensure we don't exceed text bounds
-                    var end_pos = pos + literal.byte_length()
-                    if end_pos <= text.byte_length():
-                        return Match(0, pos, end_pos, text)
-                return None
-
-        # Prefilter path: Use literal scanning for candidates (non-anchored only)
-        if self.prefilter and not self.literal_info.has_anchors:
-            var candidate_pos = self.prefilter.value().find_first_candidate(
-                text, start
-            )
-            guard case .some(search_start) = candidate_pos else:
-                return None  # No candidates found
-            # Use appropriate engine for the filtered position
-            if self._use_dfa:
-                return self.dfa_matcher.match_next(text, search_start)
-            else:
-                return self.nfa_matcher.match_next(text, search_start)
-
-        # Standard path: Regular matching without prefilters
         if self._use_dfa:
             return self.dfa_matcher.match_next(text, start)
         else:
@@ -862,38 +602,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 matches.append(Match(0, pos, end, text))
                 pos = max(pos + 1, end)
             return matches^
-        # Fast path: Exact literal patterns without anchors
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            var text_len = text.byte_length()
-            var matches = MatchList[O](
-                capacity=text_len >> 7 if text_len >= 1024 else 0
-            )
-            var best_literal = self.literal_info.get_best_required_literal()
-            if case .some(literal) = best_literal:
-                var literal_len = literal.byte_length()
-                var text_len = text.byte_length()
-
-                # Bounds check to avoid issues
-                if literal_len > text_len:
-                    return matches^
-
-                var start = 0
-                var max_start = text_len - literal_len
-
-                # Safe loop with explicit bounds checking
-                while start <= max_start:
-                    guard case .some(pos) = text.find(literal, start) else:
-                        break
-                    # Double-check bounds before creating Match
-                    var end_pos = pos + literal_len
-                    if end_pos <= text_len:
-                        matches.append(Match(0, pos, end_pos, text))
-                    start = end_pos
-                    # Safety check to prevent runaway loops
-                    if start > max_start:
-                        break
-            return matches^
-
         # Required-byte prefilter path: for patterns like
         # `[a-zA-Z0-9._%+-]+@[...]\.[...]` where `@` is a required 1-byte
         # literal NOT in the first-element class. memchr-scan for `@`,
@@ -960,7 +668,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         """Get the type of engine being used (for debugging/profiling).
 
         Returns:
-            String indicating which engine is active with prefilter info.
+            String indicating which engine is active.
         """
         var base_engine: String
         if self._use_dfa:
@@ -968,13 +676,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         else:
             base_engine = "NFA"
 
-        # Add optimization information
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            return String(base_engine, "+ExactLiteral")
-        elif self.prefilter and not self.literal_info.has_anchors:
-            return String(base_engine, "+Prefilter")
-        else:
-            return base_engine
+        return base_engine
 
     def get_complexity(self) -> PatternComplexity:
         """Get the analyzed complexity of the pattern.

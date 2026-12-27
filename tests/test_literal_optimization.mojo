@@ -1,113 +1,13 @@
 """
 Tests for literal optimization functionality.
 
-Tests the literal extraction and integration with regex engines.
+Tests patterns with literals through the regex functions.
 """
 
 from std.testing import assert_true, assert_false, assert_equal, TestSuite
 
-from regex import match_first, findall, search
-from regex.ast import ASTNode
+from regex import search
 from regex.matcher import HybridMatcher
-from regex.parser import parse
-from regex.literal_optimizer import (
-    has_literal_prefix,
-    extract_literals,
-    extract_literal_prefix,
-    LiteralInfo,
-    LiteralSet,
-)
-
-
-def test_literal_extraction() raises:
-    """Test literal extraction from various patterns."""
-    # Test simple literal pattern
-    var ast1 = parse("hello")
-    var literals1 = extract_literals(ast1)
-    assert_true(
-        literals1.get_best_literal().value().literal == "hello",
-        "Should extract 'hello' literal",
-    )
-    assert_true(
-        literals1.get_best_literal().value().is_prefix,
-        "Should identify as prefix",
-    )
-    assert_true(
-        literals1.get_best_literal().value().is_required, "Should be required"
-    )
-
-    # Test pattern with literal prefix
-    var ast2 = parse("hello.*world")
-    var literals2 = extract_literals(ast2)
-    assert_true(
-        len(literals2.literals) >= 1, "Should find at least one literal"
-    )
-    var found_hello = False
-    for lit in literals2.literals:
-        if lit.literal == "hello":
-            found_hello = True
-            assert_true(lit.is_prefix, "hello should be prefix")
-    assert_true(found_hello, "Should find 'hello' literal")
-
-    # Test alternation with common prefix
-    var ast3 = parse("(hello|help|helicopter)")
-    var literals3 = extract_literals(ast3)
-    # Should find common prefix "hel"
-    var found_prefix = False
-    for lit in literals3.literals:
-        if lit.literal == "hel":
-            found_prefix = True
-            assert_true(lit.is_required, "Common prefix should be required")
-    assert_true(found_prefix, "Should find common prefix 'hel'")
-
-    # Test pattern with required literal in middle
-    var ast4 = parse(".*@example\\.com")
-    var literals4 = extract_literals(ast4)
-    var found_example = False
-    for lit in literals4.literals:
-        var lit_str = lit.literal
-        if "@example" in lit_str or "example" in lit_str:
-            found_example = True
-    assert_true(found_example, "Should find literal containing 'example'")
-
-
-def test_has_literal_prefix() raises:
-    """Test literal prefix detection."""
-    # Positive cases
-    assert_true(
-        has_literal_prefix(parse("hello")), "Simple literal should have prefix"
-    )
-    assert_true(
-        has_literal_prefix(parse("hello.*")),
-        "Literal followed by .* should have prefix",
-    )
-    assert_true(
-        has_literal_prefix(parse("^hello")),
-        "Anchored literal should have prefix",
-    )
-
-    # Negative cases
-    assert_false(
-        has_literal_prefix(parse(".*hello")),
-        "Pattern starting with .* should not have literal prefix",
-    )
-    assert_false(
-        has_literal_prefix(parse("[a-z]+")),
-        "Character class should not have literal prefix",
-    )
-    assert_false(
-        has_literal_prefix(parse("(a|b)")),
-        "Alternation should not have literal prefix",
-    )
-
-
-def test_extract_literal_prefix() raises:
-    """Test literal prefix extraction."""
-    assert_equal(extract_literal_prefix(parse("hello")), "hello")
-    assert_equal(extract_literal_prefix(parse("hello.*world")), "hello")
-    assert_equal(extract_literal_prefix(parse("^hello")), "hello")
-    assert_equal(extract_literal_prefix(parse(".*hello")), "")
-    assert_equal(extract_literal_prefix(parse("[a-z]+")), "")
 
 
 def test_literal_optimization_in_regex() raises:

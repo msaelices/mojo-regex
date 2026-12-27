@@ -13,11 +13,6 @@ from regex.ast import (
     NodeKind,
     ASTNode,
 )
-from regex.literal_optimizer import (
-    extract_literals,
-    has_literal_prefix,
-    extract_literal_prefix,
-)
 
 
 comptime MAX_LITERAL_QUANT_REPETITIONS = 10
@@ -54,80 +49,6 @@ struct PatternAnalyzer:
             PatternComplexity indicating the optimal execution strategy.
         """
         return self._analyze_node(ast, depth=0)
-
-    def should_use_pure_dfa(self, ast: ASTNode) -> Bool:
-        """Determine if pattern should use pure DFA without SIMD integration.
-
-        Pure DFA is best for simple patterns where SIMD overhead exceeds benefits.
-
-        Args:
-            ast: The root AST node.
-
-        Returns:
-            True if pattern should use pure DFA without SIMD processing.
-        """
-        var complexity = self.classify(ast)
-        if complexity != .simple:
-            return False
-
-        # Simple patterns with minimal character class usage should use pure DFA
-        var simd_node_count = self._count_simd_nodes(ast)
-
-        # If pattern has very few SIMD-benefiting nodes, use pure DFA
-        if simd_node_count <= 1:
-            return True
-
-        # Single quantified character classes like [0-9]+ should still use DFA
-        # when the pattern is otherwise simple
-        if simd_node_count == 1:
-            return self._is_single_quantified_char_class(ast)
-
-        return False
-
-    def _is_single_quantified_char_class(self, ast: ASTNode) -> Bool:
-        """Check if pattern is a single quantified character class."""
-
-        if ast.type != .root:
-            return False
-
-        if ast.get_children_len() != 1:
-            return False
-
-        ref child = ast.get_child(0)
-        if child.type in (
-            NodeKind.range,
-            NodeKind.digit,
-            NodeKind.word,
-            NodeKind.space,
-        ):
-            # Check if it has a quantifier
-            return child.min != 1 or child.max != 1
-
-        return False
-
-    def _count_simd_nodes(self, ast: ASTNode) -> Int:
-        """Count nodes that benefit from SIMD optimization."""
-        var count = 0
-
-        match ast.type:
-            case .range | .digit | .word | .space:
-                # Character classes benefit from SIMD
-                if ast.min > 1 or ast.max == -1:  # Repeated character classes
-                    count += 2  # Extra benefit for repetition
-                else:
-                    count += 1
-            case .group | .root:
-                # Recursively count in children
-                for i in range(ast.get_children_len()):
-                    count += self._count_simd_nodes(ast.get_child(i))
-            case .alternation:
-                # Count in all branches
-                for i in range(ast.get_children_len()):
-                    count += self._count_simd_nodes(ast.get_child(i))
-            case (.element | .wildcard | .start | .end | .word_boundary):
-                pass
-
-        return count
 
     def _analyze_node(self, ast: ASTNode, depth: Int) -> PatternComplexity:
         """Recursively analyze AST nodes to determine complexity.
