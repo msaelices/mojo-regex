@@ -1296,5 +1296,10 @@ def test_nfa_word_quantifiers() raises:
     assert_equal(matched3.get_match_text(), "a")
 
 
+def test_vertical_tab_is_a_space() raises:
+    assert_equal(len(findall("\\s", " \v\t")), 3)
+    assert_equal(len(findall("\\s+", "\v\v a")), 1)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
