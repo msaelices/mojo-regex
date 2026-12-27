@@ -48,6 +48,14 @@ def test_search_char_class() raises:
     assert_false(search["[0-9]+"]("no digits"))
 
 
+def test_negated_predefined_classes() raises:
+    var m = search["\\S+"]("  ab c")
+    assert_true(m)
+    assert_equal(m.value().start_idx, 2)
+    assert_equal(m.value().end_idx, 4)
+    assert_equal(len(findall["[^\\W\\d]+"]("ab1c d")), 3)
+
+
 def test_search_char_class_families() raises:
     # Negated class
     var neg = search["[^abc]+"]("abxyc")

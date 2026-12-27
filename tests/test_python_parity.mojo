@@ -28,6 +28,25 @@ def test_escapes_in_class() raises:
     assert_equal(_all("[\\]a]+", "]a["), "]a|")
 
 
+def test_negated_predefined_classes() raises:
+    assert_equal(_all("\\D+", "ab12c-"), "ab|c-|")
+    assert_equal(_all("\\W", "a_1 -"), " |-|")
+    assert_equal(_all("\\S+", "ab \t\nc,d"), "ab|c,d|")
+    assert_equal(_all("\\S+", "año ñ"), "año|ñ|")
+    assert_equal(_all("\\D{2}$", "1abc"), "bc|")
+    assert_equal(sub("(\\S+)=(\\S+)", "\\2=\\1", "a=1 b=2"), "1=a 2=b")
+
+
+def test_negated_predefined_classes_in_class() raises:
+    assert_equal(_all("[\\D]+", "a1ñ"), "a|ñ|")
+    assert_equal(_all("[\\D5]+", "a5b6"), "a5b|")
+    assert_equal(_all("[^\\W]+", "ab_1 ñ"), "ab_1|")
+    assert_equal(_all("[^\\S\\n]+", "a \t\n b"), " \t| |")
+    assert_equal(_all("[^\\D1-9]", "a10"), "0|")
+    assert_equal(_all("[\\s\\S]+", "a\nñ"), "a\nñ|")
+    assert_equal(_all("[^\\s\\S]", "a\nñ"), "")
+
+
 def test_special_characters_in_class() raises:
     assert_equal(_all("[a|b]+", "a|b"), "a|b|")
     assert_equal(_all("[(]", "(a"), "(|")
@@ -95,9 +114,6 @@ def test_sub_with_groups() raises:
 def test_unsupported_syntax_raises() raises:
     var patterns: List[String] = [
         "\\bcat\\b",
-        "\\D",
-        "\\W",
-        "\\S",
         "(a)\\1",
         "(?i)a",
         "(?P<n>a)",
@@ -129,6 +145,8 @@ def test_invalid_patterns_raise() raises:
         "a{2",
         "[z-a]",
         "[\\d-a]",
+        "[\\D-a]",
+        "[a-\\W]",
         "a\\",
         "\\x4",
     ]

@@ -100,6 +100,12 @@ def _escaped_token(char: Int, pos: Int) raises -> Token:
             return Token(.digit, char, pos - 1)
         case == CHAR_WORD:
             return Token(.word, char, pos - 1)
+        case == ord("S"):
+            return Token(.not_space, char, pos - 1)
+        case == ord("D"):
+            return Token(.not_digit, char, pos - 1)
+        case == ord("W"):
+            return Token(.not_word, char, pos - 1)
         case _:
             pass
     # Punctuation is escaped to be literal, but a letter or a digit asks for
