@@ -100,7 +100,6 @@ Patterns using any of these raise an error instead of matching something else:
 
 - Named groups (`(?P<name>...)`)
 - Case insensitive matching
-- Word boundaries (`\b`, `\B`)
 - Unicode character classes (`\p{L}`, `\p{N}`)
 - Multiline mode, dot-all mode
 - Lookahead / lookbehind
@@ -116,7 +115,7 @@ stable 1.0 release and in what order they are planned.
 Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
 
 - `.` and negated classes, `\S`, `\D` and `\W` included, match one byte, so
-  they can split a non-ASCII character. `\w` and `\s` are ASCII only.
+  they can split a non-ASCII character. `\w`, `\s` and `\b` are ASCII only.
 - `$` matches at the very end only, not before a trailing newline.
 - After an empty match, `findall` resumes one byte later. `re` first tries a
   non-empty match at the same position.

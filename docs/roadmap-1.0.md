@@ -64,9 +64,9 @@ match one byte, like the other negated classes, so item 4 affects them.
 DFA keeps its threads in priority order, so they only swap the two branches of
 a split. Patterns too big for the DFA raise.
 
-**7. Word boundaries** `\b`, `\B`. They look at the bytes on both sides of a
-position. `^` and `$` only look at the ends of the text, so the DFA needs more
-than what it does for them.
+**7. Word boundaries** `\b`, `\B`. Done after 0.22.1. Only the lazy DFA runs
+them, so they are slower than the patterns that the eager DFA takes, and the
+compile-time API falls back to the runtime engine.
 
 ### Packaging
 

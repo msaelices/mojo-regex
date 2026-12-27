@@ -216,7 +216,14 @@ struct PatternAnalyzer:
                 # Count in all branches
                 for i in range(ast.get_children_len()):
                     count += self._count_simd_nodes(ast.get_child(i))
-            case .element | .wildcard | .start | .end | .negation:
+            case (
+                .element
+                | .wildcard
+                | .start
+                | .end
+                | .word_boundary
+                | .negation
+            ):
                 pass
 
         return count
@@ -265,6 +272,11 @@ struct PatternAnalyzer:
         elif ast.type == .start or ast.type == .end:
             # Anchors ^ and $ - supported by DFA
             return PatternComplexity.simple
+
+        elif ast.type == .word_boundary:
+            # Whether it matches depends on the next byte. Only the lazy DFA
+            # supports that
+            return PatternComplexity.complex
 
         elif ast.type == .alternation:
             # Alternation (|) - analyze complexity of branches

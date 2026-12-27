@@ -11,7 +11,12 @@ This module provides:
 - PikeVMEngine: executor that runs the bytecode against text
 """
 
-from regex.aliases import char, slice_from_ptr
+from regex.aliases import (
+    char,
+    is_word_boundary,
+    is_word_byte,
+    slice_from_ptr,
+)
 from regex.ast import (
     ASTNode,
     add_class_members,
@@ -50,6 +55,8 @@ enum Opcode(Writable):
     """Match only at start of text."""
     case end_anchor
     """Match only at end of text."""
+    case word_boundary
+    """`\\b`, or `\\B` if arg0 is 0."""
     case save
     """Record the position in capture slot arg0. Only in capture programs."""
 
@@ -86,10 +93,13 @@ struct Program(Copyable, Movable, Sized):
     """Whether groups emit Opcode.save. The DFAs need programs without them."""
     var num_slots: Int
     """Number of capture slots: a start and an end per group, from slot 2."""
+    var has_boundaries: Bool
+    """Whether there is any Opcode.word_boundary."""
 
     def __init__(out self, captures: Bool = False):
         self.captures = captures
         self.num_slots = 0
+        self.has_boundaries = False
         self.instructions = List[Instruction](capacity=MAX_STATES)
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
 
@@ -168,6 +178,9 @@ def _compile_node(node: ASTNode, mut program: Program):
             _ = program.emit(Opcode.start_anchor)
         case .end:
             _ = program.emit(Opcode.end_anchor)
+        case .word_boundary:
+            _ = program.emit(Opcode.word_boundary, Int(node.positive_logic))
+            program.has_boundaries = True
         case .root | .negation:
             pass
 
@@ -401,7 +414,7 @@ struct PikeVMEngine(Copyable, Movable):
                     stack.append(inst.arg1)
                 case .jump:
                     stack.append(inst.arg0)
-                case .start_anchor | .end_anchor | .save:
+                case .start_anchor | .end_anchor | .word_boundary | .save:
                     stack.append(pc + 1)
 
         # Filter is useful if it excludes at least half the byte values
@@ -638,6 +651,13 @@ struct PikeVMEngine(Copyable, Movable):
                     self._add_state(
                         pcs, count, seen, pc + 1, text_ptr, pos, text_len
                     )
+            case .word_boundary:
+                var text = slice_from_ptr(text_ptr, text_len)
+                if is_word_boundary(text, pos) == Bool(inst.arg0):
+                    seen[pc] = 1
+                    self._add_state(
+                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
+                    )
             case _:
                 seen[pc] = 1
                 pcs[count] = pc
@@ -649,11 +669,36 @@ struct PikeVMEngine(Copyable, Movable):
 # ===-----------------------------------------------------------------------===#
 
 
+struct Surroundings(TrivialRegisterPassable):
+    """What is known about the text around a position, for `^`, `$`, `\\b`."""
+
+    var at_start: Bool
+    """Whether `^` matches here."""
+    var at_end: Bool
+    """Whether `$` matches here."""
+    var after_word: Bool
+    """Whether the previous byte is a word one."""
+    var before_word: Int
+    """Whether the next byte is a word one, or -1 if it is not known yet."""
+
+    def __init__(
+        out self,
+        *,
+        at_start: Bool = False,
+        at_end: Bool = False,
+        after_word: Bool = False,
+        before_word: Int = -1,
+    ):
+        self.at_start = at_start
+        self.at_end = at_end
+        self.after_word = after_word
+        self.before_word = before_word
+
+
 def close_thread(
     program: Program,
     pc: Int,
-    at_start: Bool,
-    at_end: Bool,
+    around: Surroundings,
     mut seen: List[Bool],
     mut threads: List[Int],
 ) -> Bool:
@@ -663,12 +708,13 @@ def close_thread(
     lower priority threads cannot win anymore, which is what makes a DFA over
     these lists agree with a backtracking engine such as Python's `re`.
 
+    A `$` or `\\b` that depends on what comes next is kept as a thread, for
+    `resolve_threads` to try when that is known.
+
     Args:
         program: The compiled pattern.
         pc: Instruction to start from.
-        at_start: Whether `^` matches here.
-        at_end: Whether `$` matches here. Otherwise it is kept as a thread,
-            for `accepts_at_end` to try when the text ends.
+        around: What is known about the text around the position.
         seen: A flag per instruction already in the closure.
         threads: The closure so far.
 
@@ -682,29 +728,29 @@ def close_thread(
     match inst.opcode:
         case .split:
             return close_thread(
-                program, inst.arg0, at_start, at_end, seen, threads
-            ) or close_thread(
-                program, inst.arg1, at_start, at_end, seen, threads
-            )
+                program, inst.arg0, around, seen, threads
+            ) or close_thread(program, inst.arg1, around, seen, threads)
         case .jump:
-            return close_thread(
-                program, inst.arg0, at_start, at_end, seen, threads
-            )
+            return close_thread(program, inst.arg0, around, seen, threads)
         case .start_anchor:
-            return at_start and close_thread(
-                program, pc + 1, at_start, at_end, seen, threads
+            return around.at_start and close_thread(
+                program, pc + 1, around, seen, threads
             )
         case .end_anchor:
-            if at_end:
-                return close_thread(
-                    program, pc + 1, at_start, at_end, seen, threads
-                )
+            if around.at_end:
+                return close_thread(program, pc + 1, around, seen, threads)
             threads.append(pc)
             return False
-        case .save:
-            return close_thread(
-                program, pc + 1, at_start, at_end, seen, threads
+        case .word_boundary:
+            if around.before_word == -1:
+                threads.append(pc)
+                return False
+            var is_boundary = around.after_word != Bool(around.before_word)
+            return is_boundary == Bool(inst.arg0) and close_thread(
+                program, pc + 1, around, seen, threads
             )
+        case .save:
+            return close_thread(program, pc + 1, around, seen, threads)
         case .accept:
             threads.append(pc)
             return True
@@ -717,8 +763,26 @@ def start_threads(program: Program, at_start: Bool) -> List[Int]:
     """Return the threads before reading any input."""
     var seen = List[Bool](length=len(program), fill=False)
     var threads = List[Int]()
-    _ = close_thread(program, 0, at_start, False, seen, threads)
+    _ = close_thread(program, 0, Surroundings(at_start=at_start), seen, threads)
     return threads^
+
+
+def resolve_threads(
+    program: Program,
+    threads: List[Int],
+    around: Surroundings,
+    mut resolved: List[Int],
+) -> Bool:
+    """Append to `resolved` the threads left once `around` is known.
+
+    Returns:
+        True if a match ends here.
+    """
+    var seen = List[Bool](length=len(program), fill=False)
+    for pc in threads:
+        if close_thread(program, pc, around, seen, resolved):
+            return True
+    return False
 
 
 @always_inline
@@ -739,12 +803,15 @@ def consumes(program: Program, pc: Int, byte: Int) -> Bool:
 
 
 def step_threads(program: Program, threads: List[Int], byte: Int) -> List[Int]:
-    """Return the threads after reading `byte`."""
+    """Return the threads after reading `byte`.
+
+    With word boundaries, `threads` must come from `resolve_threads`.
+    """
     var seen = List[Bool](length=len(program), fill=False)
     var result = List[Int]()
     for pc in threads:
         if consumes(program, pc, byte) and close_thread(
-            program, pc + 1, False, False, seen, result
+            program, pc + 1, Surroundings(), seen, result
         ):
             break
     return result^
@@ -760,12 +827,10 @@ def accepts(program: Program, threads: List[Int]) -> Bool:
 
 def accepts_at_end(program: Program, threads: List[Int]) -> Bool:
     """Check if the threads can end a match at the end of the text."""
-    var seen = List[Bool](length=len(program), fill=False)
-    var closed = List[Int]()
-    for pc in threads:
-        if close_thread(program, pc, False, True, seen, closed):
-            return True
-    return False
+    var resolved = List[Int]()
+    return resolve_threads(
+        program, threads, Surroundings(at_end=True), resolved
+    )
 
 
 # ===-----------------------------------------------------------------------===#
@@ -827,6 +892,9 @@ def match_groups[
             case .end_anchor:
                 alive = pos == text_len
                 pc += 1
+            case .word_boundary:
+                alive = is_word_boundary(text, pos) == Bool(inst.arg0)
+                pc += 1
             case .accept:
                 if pos == end:
                     break
@@ -877,12 +945,48 @@ struct CachedState(Copyable, Movable):
     """Whether a match can end here."""
     var is_match_at_end: Bool
     """Whether a match can end here if the text does too."""
+    var boundary_matches: Int
+    """Whether a match can end here before a word byte (bit 1) or before any
+    other (bit 0). Only set in patterns with word boundaries."""
+    var after_word: Bool
+    """Whether the last byte is a word one. Only set if a thread needs it."""
+    var at_start: Bool
+    """Whether this is the start of the text. Only set if a thread needs it."""
     var transitions: Array[Int, 256]
     """Next DFA state ID per input byte. LAZY_DFA_UNKNOWN = not cached."""
 
-    def __init__(out self, program: Program, var threads: List[Int]):
+    def __init__(
+        out self,
+        program: Program,
+        var threads: List[Int],
+        after_word: Bool,
+        at_start: Bool,
+    ):
+        self.after_word = after_word
+        self.at_start = at_start
         self.is_match = accepts(program, threads)
-        self.is_match_at_end = accepts_at_end(program, threads)
+        self.boundary_matches = 0
+        if program.has_boundaries:
+            var resolved = List[Int]()
+            for word in range(2):
+                var around = Surroundings(
+                    at_start=at_start, after_word=after_word, before_word=word
+                )
+                if resolve_threads(program, threads, around, resolved):
+                    self.boundary_matches |= 1 << word
+            self.is_match_at_end = resolve_threads(
+                program,
+                threads,
+                Surroundings(
+                    at_start=at_start,
+                    at_end=True,
+                    after_word=after_word,
+                    before_word=0,
+                ),
+                resolved,
+            )
+        else:
+            self.is_match_at_end = accepts_at_end(program, threads)
         self.threads = threads^
         self.transitions = Array[Int, 256](fill=LAZY_DFA_UNKNOWN)
 
@@ -901,6 +1005,8 @@ struct LazyDFA(Copyable, Movable):
     var mid_start_state_id: Int
     """DFA state ID for a match starting anywhere else, where `^` fails.
     LAZY_DFA_DEAD if the pattern can only match at the beginning."""
+    var word_start_state_id: Int
+    """Like `mid_start_state_id`, for a match that starts after a word byte."""
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
@@ -919,11 +1025,15 @@ struct LazyDFA(Copyable, Movable):
         self.states = List[CachedState](capacity=16)
         self.start_state_id = LAZY_DFA_DEAD
         self.mid_start_state_id = LAZY_DFA_DEAD
+        self.word_start_state_id = LAZY_DFA_DEAD
         self.start_state_id = self._find_or_create_state(
-            start_threads(self.pikevm.program, at_start=True)
+            start_threads(self.pikevm.program, at_start=True), at_start=True
         )
         self.mid_start_state_id = self._find_or_create_state(
             start_threads(self.pikevm.program, at_start=False)
+        )
+        self.word_start_state_id = self._find_or_create_state(
+            start_threads(self.pikevm.program, at_start=False), after_word=True
         )
         # Build nibble tables for SIMD first-byte scan
         if self.pikevm.has_filter:
@@ -1041,11 +1151,32 @@ struct LazyDFA(Copyable, Movable):
         O: ImmOrigin
     ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
         """Run the lazy DFA from a start position."""
+        if self.pikevm.program.has_boundaries:
+            return self._run_with_boundaries(text, start)
+        return self._run_states[False](text, start)
+
+    @no_inline
+    def _run_with_boundaries[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Run a pattern with word boundaries, out of the way of the rest."""
+        return self._run_states[True](text, start)
+
+    @always_inline
+    def _run_states[
+        O: ImmOrigin, //, has_boundaries: Bool
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Follow the transitions from a start position."""
         var text_ptr = text.unsafe_ptr()
         var text_len = text.byte_length()
         var state_id = (
             self.start_state_id if start == 0 else self.mid_start_state_id
         )
+        comptime if has_boundaries:
+            if start > 0 and is_word_byte(
+                Int(text_ptr[unsafe_offset=start - 1])
+            ):
+                state_id = self.word_start_state_id
         var match_end = -1
 
         if state_id == LAZY_DFA_DEAD:
@@ -1061,6 +1192,11 @@ struct LazyDFA(Copyable, Movable):
                 match_end = pos
 
             var ch = Int(text_ptr[unsafe_offset=pos])
+
+            comptime if has_boundaries:
+                var ends = states_ptr[unsafe_offset=state_id].boundary_matches
+                if ends != 0 and (ends >> Int(is_word_byte(ch))) & 1:
+                    match_end = pos
 
             # Look up cached transition
             var next_id = states_ptr[unsafe_offset=state_id].transitions[ch]
@@ -1089,22 +1225,62 @@ struct LazyDFA(Copyable, Movable):
     @no_inline
     def _compute_transition(mut self, state_id: Int, ch: Int) -> Int:
         """Compute the next DFA state for (state_id, ch)."""
+        ref state = self.states[state_id]
+        if not self.pikevm.program.has_boundaries:
+            return self._find_or_create_state(
+                step_threads(self.pikevm.program, state.threads, ch)
+            )
+        var is_word = is_word_byte(ch)
+        var resolved = List[Int]()
+        _ = resolve_threads(
+            self.pikevm.program,
+            state.threads,
+            Surroundings(
+                at_start=state.at_start,
+                after_word=state.after_word,
+                before_word=Int(is_word),
+            ),
+            resolved,
+        )
         return self._find_or_create_state(
-            step_threads(self.pikevm.program, self.states[state_id].threads, ch)
+            step_threads(self.pikevm.program, resolved, ch), after_word=is_word
         )
 
-    def _find_or_create_state(mut self, var threads: List[Int]) -> Int:
+    def _find_or_create_state(
+        mut self,
+        var threads: List[Int],
+        after_word: Bool = False,
+        at_start: Bool = False,
+    ) -> Int:
         """Find existing cached state or create a new one."""
         if len(threads) == 0:
             return LAZY_DFA_DEAD
 
+        # What comes before only matters to threads still at this position
+        var is_pending = False
+        if self.pikevm.program.has_boundaries:
+            for pc in threads:
+                match self.pikevm.program.instructions[pc].opcode:
+                    case .word_boundary | .end_anchor:
+                        is_pending = True
+                    case _:
+                        pass
+        var needs_word = is_pending and after_word
+        var needs_start = is_pending and at_start
+
         # Linear scan for matching state (fine for < 256 states)
         for i in range(len(self.states)):
-            if self.states[i].threads == threads:
+            if (
+                self.states[i].threads == threads
+                and self.states[i].after_word == needs_word
+                and self.states[i].at_start == needs_start
+            ):
                 return i
 
         # Note: no eviction. The list grows up to the number of reachable
         # DFA states (typically 10-50). For pathological patterns it could
         # grow larger, but each state is ~2KB so even 256 states = 512KB.
-        self.states.append(CachedState(self.pikevm.program, threads^))
+        self.states.append(
+            CachedState(self.pikevm.program, threads^, needs_word, needs_start)
+        )
         return len(self.states) - 1

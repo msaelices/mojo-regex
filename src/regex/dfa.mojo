@@ -185,8 +185,12 @@ struct DFAEngine(Engine):
             program: The compiled pattern.
 
         Raises:
-            If the pattern needs more than `MAX_DFA_STATES` states.
+            If the pattern needs more than `MAX_DFA_STATES` states or has word
+            boundaries.
         """
+        if program.has_boundaries:
+            raise Error("Word boundaries need the lazy DFA")
+
         # Bytes that every instruction treats alike share their transitions
         var classes = List[List[Int]]()
         classes.append([c for c in range(256)])

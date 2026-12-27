@@ -22,6 +22,8 @@ enum NodeKind(Writable):
     """The `^` anchor."""
     case end
     """The `$` anchor."""
+    case word_boundary
+    """`\\b`, or `\\B` with negative logic."""
     case alternation
     """`a|b`, always with two children."""
     case negation
@@ -79,7 +81,8 @@ struct ASTNode(Copyable, Equatable, Writable):
     var lazy: Bool
     """Whether the quantifier is non-greedy, as in `a+?`."""
     var positive_logic: Bool
-    """For character ranges: True for [abc], False for [^abc]."""
+    """For character ranges: True for [abc], False for [^abc]. For word
+    boundaries: True for `\\b`, False for `\\B`."""
     var range_kind: RangeKind
     """Precomputed RangeKind for RANGE nodes. Eliminates per-character
     string comparisons in _match_range / _apply_quantifier_simd."""
@@ -275,12 +278,12 @@ struct ASTNode(Copyable, Equatable, Writable):
                 i += 1
         return False
 
-    def has_lazy_quantifier(self) -> Bool:
-        """Check if any quantifier in the tree is non-greedy."""
-        if self.lazy:
+    def needs_lazy_dfa(self) -> Bool:
+        """Check if the backtracking engine cannot run the tree."""
+        if self.lazy or self.type == .word_boundary:
             return True
         for ref child in self.children:
-            if child.has_lazy_quantifier():
+            if child.needs_lazy_dfa():
                 return True
         return False
 
@@ -436,6 +439,15 @@ def StartElement() -> ASTNode:
 def EndElement() -> ASTNode:
     """Create a `$` anchor node."""
     return ASTNode(NodeKind.end, "$")
+
+
+def WordBoundaryElement(is_positive_logic: Bool = True) -> ASTNode:
+    """Create a `\\b` node, or a `\\B` one."""
+    return ASTNode(
+        NodeKind.word_boundary,
+        "\\b" if is_positive_logic else "\\B",
+        positive_logic=is_positive_logic,
+    )
 
 
 def OrNode(var left: ASTNode, var right: ASTNode) -> ASTNode:

@@ -24,6 +24,10 @@ enum TokenKind(Writable):
     """Token of match start."""
     case end
     """Token of match end."""
+    case word_boundary
+    """Token of `\\b`."""
+    case not_word_boundary
+    """Token of `\\B`."""
     case escape
     """Token of the escape character."""
     case comma

@@ -29,6 +29,7 @@ CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            r"[^\Da]", r"[\s\S]", r"[^\d\D]", r"[\S-]"]
 QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
                "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
+BOUNDARIES = [r"\b", r"\b", r"\B"]
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A",
         "x", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
@@ -52,9 +53,13 @@ def gen_sequence(rng, depth):
         atom = gen_atom(rng, depth)
         parts.append(atom)
         # `re` has its own rule to leave a loop whose body matched nothing
-        nullable = atom[0] == "(" and compile_re(atom).match(b"") is not None
+        body = re.sub(r"\\(.)", lambda m: "" if m[1] in "bB" else m[0], atom)
+        nullable = atom[0] == "(" and compile_re(body).match(b"") is not None
         if rng.random() < 0.3 and not nullable:
             parts.append(rng.choice(QUANTIFIERS))
+        if rng.random() < 0.06:
+            # They take no quantifier
+            parts.insert(rng.choice([0, len(parts)]), rng.choice(BOUNDARIES))
     return "".join(parts)
 
 
@@ -86,7 +91,10 @@ def gen_cases(seed, count):
         if rng.random() < 0.12:
             pattern += "$"
         for _ in range(2):
-            text = "".join(rng.choice(TEXT) for _ in range(rng.randint(0, 14)))
+            # `\B` does not match an empty text in `re` before Python 3.14
+            shortest = 1 if r"\B" in pattern else 0
+            text = "".join(rng.choice(TEXT)
+                           for _ in range(rng.randint(shortest, 14)))
             cases.append((pattern, text))
     return cases[:count]
 

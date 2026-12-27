@@ -67,9 +67,36 @@ def test_non_greedy_groups() raises:
     assert_equal(sub('"(.*?)"', "<\\1>", '"a" "b"'), "<a> <b>")
 
 
-def test_non_greedy_pattern_too_big() raises:
+def test_pattern_too_big_for_the_lazy_dfa() raises:
     with assert_raises(contains="too big"):
         _ = findall("(?:ab){5000}c+?", "a")
+    with assert_raises(contains="too big"):
+        _ = findall("\\b(?:ab){5000}", "a")
+
+
+def test_word_boundaries() raises:
+    assert_equal(_all("\\bcat\\b", "cat concat cats cat"), "cat|cat|")
+    assert_equal(_all("\\b\\w+\\b", "ab, c_1!"), "ab|c_1|")
+    assert_equal(_all("\\w+\\b", "ab cd"), "ab|cd|")
+    assert_equal(_all("\\Bat\\b", "at cat cats"), "at|")
+    assert_equal(_all("a\\B", "ab a"), "a|")
+    assert_equal(_all("\\b", "ab c"), "||||")
+    assert_equal(_all("\\b\\ba", "a ba"), "a|")
+    assert_equal(_all("\\b", ""), "")
+    assert_equal(_all("a$\\b", "ba"), "a|")
+    assert_equal(_all("\\b^a", "a a"), "a|")
+    assert_equal(_all("(?:\\ba|b)+", "ab ba"), "ab|b|")
+
+
+def test_word_boundary_priority() raises:
+    assert_equal(_all("ab\\b|a", "ab abc"), "ab|a|")
+    assert_equal(_all("a\\b|ab", "ab a"), "ab|a|")
+    assert_equal(_all("a+?\\b", "aaa"), "aaa|")
+
+
+def test_sub_with_word_boundaries() raises:
+    assert_equal(sub("\\b(\\w)(\\w*)\\b", "\\2\\1", "ab cde"), "ba dec")
+    assert_equal(sub("\\b", "|", "ab c"), "|ab| |c|")
 
 
 def test_special_characters_in_class() raises:
@@ -138,7 +165,6 @@ def test_sub_with_groups() raises:
 
 def test_unsupported_syntax_raises() raises:
     var patterns: List[String] = [
-        "\\bcat\\b",
         "(a)\\1",
         "(?i)a",
         "(?P<n>a)",
@@ -163,6 +189,8 @@ def test_invalid_patterns_raise() raises:
         "a*?+",
         "a|*",
         "^*",
+        "\\b+",
+        "[\\B]",
         "a{2,1}",
         "a{}",
         "a{2",
