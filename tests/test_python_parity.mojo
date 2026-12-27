@@ -47,6 +47,31 @@ def test_negated_predefined_classes_in_class() raises:
     assert_equal(_all("[^\\s\\S]", "a\nñ"), "")
 
 
+def test_non_greedy_quantifiers() raises:
+    assert_equal(_all("<.+?>", "<a><b>"), "<a>|<b>|")
+    assert_equal(_all("a*?b", "aab b"), "aab|b|")
+    assert_equal(_all("a+?", "aaa"), "a|a|a|")
+    assert_equal(_all("ab??", "ab"), "a|")
+    assert_equal(_all("ab??c", "abc"), "abc|")
+    assert_equal(_all("a{2,3}?", "aaaaa"), "aa|aa|")
+    assert_equal(_all("a{2}?", "aaaa"), "aa|aa|")
+    assert_equal(_all("(?:ab)+?", "abab"), "ab|ab|")
+    assert_equal(_all("a+?$", "aaa"), "aaa|")
+    assert_equal(_all(".*?\\n", "ab\nc\n"), "ab\n|c\n|")
+    assert_equal(_all("x.*?", "xab"), "x|")
+    assert_equal(_all(".*?ab", "abab"), "ab|ab|")
+
+
+def test_non_greedy_groups() raises:
+    assert_equal(sub("(a+?)(a*)", "<\\1|\\2>", "aaa"), "<a|aa>")
+    assert_equal(sub('"(.*?)"', "<\\1>", '"a" "b"'), "<a> <b>")
+
+
+def test_non_greedy_pattern_too_big() raises:
+    with assert_raises(contains="too big"):
+        _ = findall("(?:ab){5000}c+?", "a")
+
+
 def test_special_characters_in_class() raises:
     assert_equal(_all("[a|b]+", "a|b"), "a|b|")
     assert_equal(_all("[(]", "(a"), "(|")
@@ -119,10 +144,6 @@ def test_unsupported_syntax_raises() raises:
         "(?P<n>a)",
         "a(?=b)",
         "(?<=a)b",
-        "a+?",
-        "a*?",
-        "a??",
-        "a{1,2}?",
         "a++",
         "[áé]",
         "\\xe9",
@@ -138,6 +159,8 @@ def test_invalid_patterns_raise() raises:
     var patterns: List[String] = [
         "*a",
         "a**",
+        "a+??",
+        "a*?+",
         "a|*",
         "^*",
         "a{2,1}",

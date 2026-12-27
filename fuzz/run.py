@@ -27,7 +27,8 @@ CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            "[^]a]", "[a|b]", "[(]", "[a^]", r"[\^]", r"[\n-]", "[.]",
            r"\D", r"\W", r"\S", r"[\D]", r"[^\W]", r"[^\S\n]", r"[\Wa-c]",
            r"[^\Da]", r"[\s\S]", r"[^\d\D]", r"[\S-]"]
-QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}"]
+QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
+               "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A",
         "x", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
@@ -69,12 +70,12 @@ def gen_cases(seed, count):
         roll = rng.random()
         if roll < 0.05:
             literal = "".join(rng.choices(["a", "b", "1", r"\n"], k=2))
-            pattern = rng.choice([".*%s", "%s.*"]) % literal
+            pattern = rng.choice([".*%s", "%s.*", ".*?%s", "%s.*?"]) % literal
         elif roll < 0.15:
             # Bounded runs around a separator, like phone numbers
             pattern = "".join(
                 rng.choice(["[a-z]", r"\d", "[ab]", "a"])
-                + rng.choice(["", "{2}", "{1,2}", "+"])
+                + rng.choice(["", "{2}", "{1,2}", "+", "+?", "{1,2}?"])
                 + rng.choice(["-", "", "1"])
                 for _ in range(3)
             )

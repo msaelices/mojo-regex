@@ -38,7 +38,8 @@ comptime MIN_REQUIRED_LITERAL_LENGTH = 3
 
 
 struct NFAEngine(Copyable, Engine):
-    """A regex engine that can match regex patterns against text."""
+    """A backtracking engine. It treats non-greedy quantifiers as greedy, so
+    `HybridMatcher` never sends them here."""
 
     var pattern: String
     """The regex pattern string to match against."""

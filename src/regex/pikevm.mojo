@@ -185,6 +185,17 @@ def _compile_group(node: ASTNode, mut program: Program):
         _ = program.emit(Opcode.save, 2 * node.group_id + 1)
 
 
+def _patch_repeat(mut program: Program, split: Int, after: Int, lazy: Bool):
+    """Point a split to the body that follows it and to what comes `after`.
+
+    The first branch has priority: the body if greedy, leaving it if lazy.
+    """
+    if lazy:
+        program.patch(split, arg0=after, arg1=split + 1)
+    else:
+        program.patch(split, arg0=split + 1, arg1=after)
+
+
 def _compile_quantified(node: ASTNode, mut program: Program):
     """Compile a node with quantifier (min/max repetition)."""
     var min_rep = node.min
@@ -198,11 +209,8 @@ def _compile_quantified(node: ASTNode, mut program: Program):
     # {0,1} = ? (optional)
     if min_rep == 0 and max_rep == 1:
         var split_pc = program.emit(Opcode.split, 0, 0)
-        var body_start = len(program)
         _compile_node(node, program)
-        var after = len(program)
-        # Greedy: try body first (arg0), skip second (arg1)
-        program.patch(split_pc, arg0=body_start, arg1=after)
+        _patch_repeat(program, split_pc, len(program), node.lazy)
         return
 
     # {n} = exact repetition
@@ -225,21 +233,19 @@ def _compile_quantified(node: ASTNode, mut program: Program):
         # Patch all splits to jump past the optional parts
         var after = len(program)
         for split in splits:
-            program.patch(split, arg0=split + 1, arg1=after)
+            _patch_repeat(program, split, after, node.lazy)
         return
 
-    # {n,} = unbounded repetition (min then greedy loop)
+    # {n,} = unbounded repetition (min then loop)
     if max_rep == -1:
         # Emit min required copies
         for _ in range(min_rep):
             _compile_node(node, program)
-        # Greedy loop: SPLIT(body, after); body; JUMP(split)
+        # Loop: SPLIT(body, after); body; JUMP(split)
         var split_pc = program.emit(Opcode.split, 0, 0)
-        var body_start = len(program)
         _compile_node(node, program)
         _ = program.emit(Opcode.jump, split_pc)
-        var after = len(program)
-        program.patch(split_pc, arg0=body_start, arg1=after)
+        _patch_repeat(program, split_pc, len(program), node.lazy)
         return
 
 

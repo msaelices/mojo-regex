@@ -99,13 +99,13 @@ def check_for_quantifiers(
         case _:
             return
 
+    if i + 1 < len(tokens) and tokens[i + 1].type == .question_mark:
+        elem.lazy = True
+        i += 1
+
     if i + 1 < len(tokens) and _is_quantifier(tokens[i + 1]):
         ref extra = tokens[i + 1]
-        if extra.type == .question_mark:
-            raise Error(
-                "Unsupported non-greedy quantifier at index ", extra.start_pos
-            )
-        elif extra.type == .plus:
+        if extra.type == .plus and not elem.lazy:
             raise Error(
                 "Unsupported possessive quantifier at index ", extra.start_pos
             )

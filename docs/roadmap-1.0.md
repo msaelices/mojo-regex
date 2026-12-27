@@ -60,9 +60,9 @@ Either keep bytes and document it as final, or match whole UTF-8 characters.
 **5. Negated predefined classes** `\S`, `\D`, `\W`. Done after 0.22.1. They
 match one byte, like the other negated classes, so item 4 affects them.
 
-**6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. They change where a
-match ends, so they affect the DFA. Its states already keep threads in priority
-order, and a lazy quantifier swaps the order of the two branches of a split.
+**6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. Done after 0.22.1. The
+DFA keeps its threads in priority order, so they only swap the two branches of
+a split. Patterns too big for the DFA raise.
 
 **7. Word boundaries** `\b`, `\B`. They look at the bytes on both sides of a
 position. `^` and `$` only look at the ends of the text, so the DFA needs more

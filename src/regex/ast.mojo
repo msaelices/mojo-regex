@@ -76,6 +76,8 @@ struct ASTNode(Copyable, Equatable, Writable):
     """Minimum number of matches for quantifiers (e.g., 0 for *, 1 for +)."""
     var max: Int
     """Maximum number of matches for quantifiers (-1 for unlimited)."""
+    var lazy: Bool
+    """Whether the quantifier is non-greedy, as in `a+?`."""
     var positive_logic: Bool
     """For character ranges: True for [abc], False for [^abc]."""
     var range_kind: RangeKind
@@ -93,6 +95,7 @@ struct ASTNode(Copyable, Equatable, Writable):
         capturing_group: Bool = False,
         min: Int = 1,
         max: Int = 1,
+        lazy: Bool = False,
         positive_logic: Bool = True,
         range_kind: RangeKind = RangeKind.none,
         group_id: Int = -1,
@@ -104,6 +107,7 @@ struct ASTNode(Copyable, Equatable, Writable):
         self.capturing_group = capturing_group
         self.min = min
         self.max = max
+        self.lazy = lazy
         self.positive_logic = positive_logic
         self.range_kind = range_kind
         self.group_id = group_id
@@ -269,6 +273,15 @@ struct ASTNode(Copyable, Equatable, Writable):
                 if Int(rs_ptr[unsafe_offset=i]) == ch_code:
                     return True
                 i += 1
+        return False
+
+    def has_lazy_quantifier(self) -> Bool:
+        """Check if any quantifier in the tree is non-greedy."""
+        if self.lazy:
+            return True
+        for ref child in self.children:
+            if child.has_lazy_quantifier():
+                return True
         return False
 
     def is_capturing(self) -> Bool:
