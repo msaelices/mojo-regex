@@ -5,7 +5,7 @@ Regular Expressions Library for Mojo
 
 It aims to provide a similar interface as the [re](https://docs.python.org/3/library/re.html) stdlib package while leveraging Mojo's performance capabilities.
 
-Beats Python's C-based `re` module on 96% of benchmarks. Beats Rust's `regex` crate on 61%.
+Faster than Python's C-based `re` module on all 76 shared benchmarks, and than Rust's `regex` crate on about 85%.
 
 ## Installation
 
@@ -79,7 +79,7 @@ the design and the verified envelope.
 
 ## Performance
 
-See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for detailed results across 80 benchmarks comparing Mojo, Python, and Rust.
+See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for detailed results across 76 benchmarks comparing Mojo, Python, and Rust. `python3 benchmarks/compare_all.py` measures them again.
 
 ## Building and Testing
 
