@@ -24,6 +24,11 @@ from regex.ast import (
 )
 
 
+comptime DIGIT_CLASS = "0-9"
+comptime WORD_CLASS = "a-zA-Z0-9_"
+comptime SPACE_CLASS = " \t\n\r\f\v"
+
+
 def _is_quantifier(token: Token) -> Bool:
     """Check if a token starts a quantifier."""
     match token.type:
@@ -211,6 +216,12 @@ def parse_token_list(
                 elem = DigitElement()
             case .word:
                 elem = WordElement()
+            case .not_space:
+                elem = _negated_class(SPACE_CLASS)
+            case .not_digit:
+                elem = _negated_class(DIGIT_CLASS)
+            case .not_word:
+                elem = _negated_class(WORD_CLASS)
             case .start | .circumflex | .end:
                 # Anchors take no quantifier
                 if i + 1 < len(tokens) and _is_quantifier(tokens[i + 1]):
@@ -260,6 +271,20 @@ def _quantified_codepoint_length(tokens: Span[Token, _], i: Int) -> Int:
     return 1
 
 
+def _negated_class(members: StringSpan) -> ASTNode:
+    """Create the class of the bytes that are not in `members`."""
+    return RangeElement(String("[^", members, "]"), is_positive_logic=False)
+
+
+def _add_complement(syntax: StringSpan, mut members: List[Bool]):
+    """Add to `members` the bytes that are not in the class text `syntax`."""
+    var excluded = List[Bool](length=256, fill=False)
+    add_class_members(syntax, excluded)
+    for c in range(256):
+        if not excluded[c]:
+            members[c] = True
+
+
 def _class_member(token: Token) raises -> Int:
     """Return the byte of a literal in a character class."""
     if token.type != .element and token.type != .dash:
@@ -302,11 +327,17 @@ def _parse_bracket(
             continue
         match token.type:
             case .digit:
-                add_class_members("0-9", members)
+                add_class_members(DIGIT_CLASS, members)
             case .word:
-                add_class_members("a-zA-Z0-9_", members)
+                add_class_members(WORD_CLASS, members)
             case .space:
-                add_class_members(" \t\n\r\f\v", members)
+                add_class_members(SPACE_CLASS, members)
+            case .not_digit:
+                _add_complement(DIGIT_CLASS, members)
+            case .not_word:
+                _add_complement(WORD_CLASS, members)
+            case .not_space:
+                _add_complement(SPACE_CLASS, members)
             case _:
                 members[_class_member(token)] = True
         i += 1
@@ -314,16 +345,25 @@ def _parse_bracket(
     if i >= len(tokens):
         raise Error("Missing closing ']'.")
 
+    # Class text is ASCII. Only `\D`, `\W` and `\S` add the other bytes, and
+    # they add them all, so the opposite class can always be written.
+    var is_flipped = members[128]
+    if is_flipped:
+        for c in range(256):
+            members[c] = not members[c]
+        positive_logic = not positive_logic
+
     # The engines read the class back from the node's text, where they only
     # know about `lo-hi` ranges and single bytes. Keep the source text when it
     # already means the same that way, and rewrite it otherwise.
     var text = String(pattern[byte = start : tokens[i].start_pos + 1])
     var as_read = List[Bool](length=256, fill=False)
-    add_class_members(
-        text[byte = (1 if positive_logic else 2) : text.byte_length() - 1],
-        as_read,
-    )
-    if as_read != members:
+    if not is_flipped:
+        add_class_members(
+            text[byte = (1 if positive_logic else 2) : text.byte_length() - 1],
+            as_read,
+        )
+    if is_flipped or as_read != members:
         if positive_logic:
             var count = 0
             var last = 0

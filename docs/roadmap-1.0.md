@@ -57,8 +57,8 @@ Either keep bytes and document it as final, or match whole UTF-8 characters.
 
 ### Syntax without API impact
 
-**5. Negated predefined classes** `\S`, `\D`, `\W`. Common, and close to the
-negated classes that already work. They depend on item 4 for non-ASCII text.
+**5. Negated predefined classes** `\S`, `\D`, `\W`. Done after 0.22.1. They
+match one byte, like the other negated classes, so item 4 affects them.
 
 **6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. They change where a
 match ends, so they affect the DFA. Its states already keep threads in priority

@@ -44,6 +44,12 @@ enum TokenKind(Writable):
     """Token of a digit."""
     case word
     """Token of a word character."""
+    case not_space
+    """Token of anything but a space."""
+    case not_digit
+    """Token of anything but a digit."""
+    case not_word
+    """Token of anything but a word character."""
     case start
     """Token of match start."""
     case end
