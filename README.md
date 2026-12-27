@@ -98,7 +98,7 @@ pixi run mojo run -I src benchmarks/bench_engine.mojo
 
 Patterns using any of these raise an error instead of matching something else:
 
-- Named groups (`(?<name>...)`)
+- Named groups (`(?P<name>...)`)
 - Case insensitive matching
 - Non-greedy quantifiers (`*?`, `+?`, `??`)
 - Word boundaries (`\b`, `\B`)

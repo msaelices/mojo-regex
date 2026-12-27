@@ -3,120 +3,94 @@
 ## What 1.0 means here
 
 `1.0.0` is a **commitment to a stable public API under SemVer**: after it, any
-breaking change costs a major version (2.0). It is *not* a statement about
-engine quality (the engine already beats Python's `re` and Rust's `regex` on
-the benchmark suite, with 389 tests) and it is deliberately **not** tied to the
-Mojo compiler reaching 1.0. The library and the compiler version independently.
+breaking change costs a major version. It is not a statement about engine
+quality, and it is not tied to the version of the Mojo compiler.
 
-We are on `0.x` on purpose: the public surface is small and mature, but it is
-missing features that users coming from `re` expect, and adding them will shape
-the public API. Freezing now would either lock in an incomplete API or force a
-fast 2.0. The gate below is what makes a 1.0 commitment honest.
+The library stays on `0.x` because it still lacks features that users of `re`
+expect, and some of them will shape the API. Freezing now would lock in an
+incomplete API or force a fast 2.0.
 
-Current public surface (what a freeze would lock):
+What a freeze would lock:
 
-- Functions: `search`, `match_first`, `findall`, `sub`, `compile_regex`, and the
-  comptime `regex.comptime_regex.search / match_first / findall`.
-- Types: `Match` (exposes `get_match_text()`, `group_id`), `MatchList`.
+- `search`, `match_first`, `findall`, `split` and `sub`, exported by `regex`.
+- `compile_regex` and `CompiledRegex`, in `regex.matcher`.
+- The compile-time `search`, `match_first` and `findall`, in
+  `regex.comptime_regex`.
+- `Match` and `MatchList`.
+- What a pattern means. Changing the result of a valid pattern is a breaking
+  change too.
 
-Two structural gaps stand out and both must be settled **before** a freeze:
-there is no **flags** mechanism at all, and `Match` has **no capture-group
-accessor** (`m.group(n)`), only the whole match.
+Since 0.22.1 unsupported syntax raises an error, so new syntax can be added
+without changing the result of any pattern that works today.
 
-## The 1.0 gate (must land and bake before 1.0)
+## Before 1.0
 
-Ordered by "shapes the public API" first, since those are the ones a freeze
-can't take back.
+### Decisions that shape the API
 
-### 1. Capture-group access on `Match` (API-shaping)
+These have to be settled before the freeze.
 
-- **Why**: table stakes for a regex library. Today a user can match `(\d{3})-(\d{4})`
-  but cannot read group 1. Only `sub`'s `\1` interpolation uses group spans, and
-  only internally.
-- **API impact**: additive but load-bearing. Adds `Match.group(i) -> Optional[StringSlice]`
-  (and `Match.group_span(i)`), plus a way to get the group count. This is the
-  single biggest reason not to freeze yet.
-- **Engine impact**: capture spans already exist inside the NFA/PikeVM path for
-  `sub`; this is mostly exposing them on `Match`.
-- **Risk**: low engine risk, high API-design importance.
+**1. Capture groups.** A user can match `(\d{3})-(\d{4})` but cannot read group
+1. Only `sub()` uses the groups, through `match_groups()` in `pikevm.mojo`,
+which finds them inside a match that the DFA has already located.
 
-### 2. Named groups `(?<name>...)`
+The open question is where to keep them. `Match` is a trivial 32-byte struct,
+and `findall` is fast partly because of that. A list of groups in every `Match`
+would make all callers pay for it. The options are a separate type for matches
+with groups, or finding the groups on demand, which needs the compiled pattern.
 
-- **Why**: common, and it extends the same Match accessor.
-- **API impact**: additive, `Match.group("name")`. Best designed *together with*
-  item 1 so the accessor shape is right the first time.
-- **Engine impact**: parser stores names, capture storage keyed by index/name.
+**2. Named groups.** `(?P<name>...)`, as in Python. `(?<name>...)` can be
+accepted too, as Rust does. Design the accessor together with item 1.
 
-### 3. Flags mechanism + case-insensitive (the keystone)
+**3. Flags.** There is no mechanism for them.
 
-- **Why**: `re.IGNORECASE` is the most-requested missing feature; the same
-  mechanism unlocks **multiline** (`(?m)`) and **dot-all** (`(?s)`) for free.
-- **API impact**: this is the one real design decision.
-  - **Inline flags `(?i)` / `(?im)`**: **zero API change**, pure pattern syntax.
-    Do this first.
-  - **A `flags` argument**: additive at runtime (`search(pattern, text, flags=IGNORECASE)`),
-    but on the **comptime** API it means `search[pattern, flags]` (flags as a
-    comptime parameter, with a default). Additive but it touches every comptime
-    signature, so decide it before the freeze.
-- **Engine impact**: parser recognizes the flags; case-insensitivity folds case
-  at the literal / character-class level, which interacts with the SIMD
-  character-class matchers (case-folded lookup tables). This is the heaviest
-  engine work of the gate.
-- **Recommendation**: land inline `(?i)` first (no API cost), then add the
-  `flags` argument (runtime + comptime) as a second step.
+- Inline flags such as `(?i)` are pattern syntax and do not change the API.
+  They go first.
+- A `flags` argument touches every function, and becomes a parameter in the
+  compile-time API: `search[pattern, flags]`.
+- Case-insensitive matching can expand the byte sets when the pattern is
+  parsed, so the engines need no change. Literal prefilters do need care.
+- Multiline and dot-all use the same mechanism.
 
-### 4. Non-greedy quantifiers `*?` `+?` `??` `{n,m}?`
+**4. Bytes or characters.** Matching works on bytes, so `.` and negated classes
+can split a non-ASCII character. Changing that after 1.0 would break code.
+Either keep bytes and document it as final, or match whole UTF-8 characters.
 
-- **Why**: extremely common; users hit it immediately.
-- **API impact**: **none** (pure pattern syntax).
-- **Engine impact**: a "lazy" flag on the quantifier; flips backtracking order in
-  the NFA and thread priority in the PikeVM. The DFA path is unaffected
-  (no submatch).
-- **Risk**: low API risk, high value → do early.
+### Syntax without API impact
 
-### 5. Word boundaries `\b` `\B`
+**5. Negated predefined classes** `\S`, `\D`, `\W`. Common, and close to the
+negated classes that already work. They depend on item 4 for non-ASCII text.
 
-- **Why**: common.
-- **API impact**: **none** (pattern syntax).
-- **Engine impact**: a zero-width assertion that inspects neighbouring
-  characters. `^` / `$` anchors already provide the zero-width-assertion
-  scaffolding to build on.
-- **Risk**: low API risk.
+**6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. They change where a
+match ends, so they affect the DFA. Its states already keep threads in priority
+order, and a lazy quantifier swaps the order of the two branches of a split.
 
-## Not gating 1.0 (post-1.0 or opportunistic)
+**7. Word boundaries** `\b`, `\B`. They look at the bytes on both sides of a
+position. `^` and `$` only look at the ends of the text, so the DFA needs more
+than what it does for them.
 
-These are genuinely additive and can land on `0.x` or after 1.0 without
-reshaping the frozen API:
+### Packaging
 
-- **`split()`**: a new top-level function. Easy, additive, land whenever.
-- **Negated predefined classes `\S` `\D` `\W`**: pattern syntax, additive.
-- **Multiline / dot-all**: arrive with the flags mechanism (item 3).
-- **Unicode character classes `\p{L}` `\p{N}`**: large (Unicode tables, memory
-  footprint). Post-1.0.
-- **Lookahead / lookbehind**: hard engine work. Post-1.0, possibly a 2.0-era
-  feature.
+**8. Pixi git dependency.** `mojo-regex = { git = "..." }` fails because the
+build backend looks for a `recipe.yaml` that is not in the repository.
 
-## Proposed sequencing
+## After 1.0
 
-The versions are a guide, not a contract; group by API impact so the freeze
-lands on a settled surface.
+- Unicode classes `\p{L}`, `\p{N}`, which need large tables.
+- Lookahead and lookbehind, which do not fit in the current engines.
+- Backreferences in the pattern, for the same reason.
 
-- **0.22.0** - Non-greedy quantifiers + word boundaries + `split()`. High value,
-  zero/low public-API impact. Good momentum, low risk.
-- **0.23.0** - Capture-group access on `Match` + named groups. **Freezes the
-  `Match` API** deliberately.
-- **0.24.0** - Flags mechanism: inline `(?i)` then the `flags` argument
-  (runtime + comptime) → case-insensitive, multiline, dot-all.
-- **1.0.0** - API freeze, once the above have shipped and baked for a cycle.
-  A deliberate, documented milestone. Mark `comptime_regex` stable or keep it
-  explicitly experimental behind that line.
+## Proposed order
 
-## Guiding principles
+The versions are a guide, not a contract.
 
-1. **1.0 is an API-freeze commitment**, not a quality badge and not a mirror of
-   the Mojo compiler version.
-2. **Settle API-shaping items (groups, flags) before the freeze**; land
-   pattern-syntax-only features (non-greedy, `\b`) whenever, since they cost no
-   API.
-3. Keep the "runs on stable Mojo 1.0" milestone in the CHANGELOG (v0.21.0),
-   not in the library's own version number.
+| Version | Contents |
+|---|---|
+| 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
+| 0.24.0 | Items 1 and 2: capture groups, with names |
+| 0.25.0 | Items 3 and 4: flags, and bytes or characters |
+| 1.0.0 | API freeze, after the above have been in use for a cycle |
+
+`regex.comptime_regex` has to be declared stable or experimental at the freeze.
+
+Every syntax feature also has to be added to the fuzzer in `fuzz/`, which
+compares the results with Python's `re`.
