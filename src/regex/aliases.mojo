@@ -7,43 +7,15 @@ comptime DIGITS: String = "0123456789"
 comptime WORD_CHARS: String = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 )
-comptime CHAR_LIT_SPACE = ord("s")
-comptime CHAR_LIT_TAB = ord("t")
-comptime CHAR_TAB = ord("\t")
-comptime CHAR_DIGIT = ord("d")
-comptime CHAR_WORD = ord("w")
-comptime CHAR_COLON = ord(":")
-comptime CHAR_DOT = ord(".")
-comptime CHAR_SLASH = ord("\\")
-comptime CHAR_LEFT_PAREN = ord("(")
-comptime CHAR_RIGHT_PAREN = ord(")")
-comptime CHAR_LEFT_BRACKET = ord("[")
-comptime CHAR_RIGHT_BRACKET = ord("]")
-comptime CHAR_LEFT_CURLY = ord("{")
-comptime CHAR_RIGHT_CURLY = ord("}")
-comptime CHAR_CIRCUMFLEX = ord("^")
-comptime CHAR_VERTICAL_BAR = ord("|")
-comptime CHAR_DASH = ord("-")
-comptime CHAR_COMMA = ord(",")
-comptime CHAR_ASTERISK = ord("*")
-comptime CHAR_PLUS = ord("+")
-comptime CHAR_QUESTION_MARK = ord("?")
-comptime CHAR_END = ord("$")
-comptime CHAR_ZERO = ord("0")
-comptime CHAR_NINE = ord("9")
-comptime CHAR_A = ord("a")
-comptime CHAR_Z = ord("z")
-comptime CHAR_A_UPPER = ord("A")
-comptime CHAR_Z_UPPER = ord("Z")
-comptime CHAR_NEWLINE = ord("\n")
-comptime CHAR_SPACE = ord(" ")
-comptime CHAR_TAB_CHAR = ord("\t")
-comptime CHAR_CR = ord("\r")
-comptime CHAR_FF = ord("\f")
-comptime CHAR_VT = 0x0B
-comptime CHAR_BEL = 0x07
-comptime CHAR_BACKSPACE = 0x08
-comptime CHAR_UNDERSCORE = ord("_")
+
+comptime char[text: StaticString]: Int = _char[text]()
+"""The code of an ASCII character, as in `char["["]`."""
+
+
+def _char[text: StaticString]() -> Int:
+    comptime assert text.byte_length() == 1, "expected one ASCII character"
+    return Int(text.as_bytes()[0])
+
 
 comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
 

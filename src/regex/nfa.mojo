@@ -4,21 +4,7 @@ from regex.ast import (
     ASTNode,
     COMPLEX_CHAR_CLASS_THRESHOLD,
 )
-from regex.aliases import (
-    CHAR_A,
-    CHAR_A_UPPER,
-    CHAR_CR,
-    CHAR_FF,
-    CHAR_NEWLINE,
-    CHAR_NINE,
-    CHAR_SPACE,
-    CHAR_TAB_CHAR,
-    CHAR_UNDERSCORE,
-    CHAR_Z,
-    CHAR_Z_UPPER,
-    CHAR_ZERO,
-    byte_in_string,
-)
+from regex.aliases import char, byte_in_string
 from regex.engine import Engine
 from regex.matching import Match, MatchList
 from regex.parser import parse
@@ -589,7 +575,7 @@ struct NFAEngine(Copyable, Engine):
 
         var str_ptr = str.unsafe_ptr()
         var ch_code = Int(str_ptr[unsafe_offset=str_i])
-        if ch_code != CHAR_NEWLINE:  # Exclude newline
+        if ch_code != char["\n"]:  # Exclude newline
             return self._apply_quantifier(
                 ast, str, str_i, 1, match_first_mode, required_start_pos
             )
@@ -616,11 +602,11 @@ struct NFAEngine(Copyable, Engine):
         var str_ptr = str.unsafe_ptr()
         var ch_code = Int(str_ptr[unsafe_offset=str_i])
         if (
-            ch_code == CHAR_SPACE
-            or ch_code == CHAR_TAB_CHAR
-            or ch_code == CHAR_NEWLINE
-            or ch_code == CHAR_CR
-            or ch_code == CHAR_FF
+            ch_code == char[" "]
+            or ch_code == char["\t"]
+            or ch_code == char["\n"]
+            or ch_code == char["\r"]
+            or ch_code == char["\f"]
         ):
             return self._apply_quantifier(
                 ast, str, str_i, 1, match_first_mode, required_start_pos
@@ -655,7 +641,7 @@ struct NFAEngine(Copyable, Engine):
         # `get_digit_matcher()` (see ast.is_match_char for reference).
         var str_ptr = str.unsafe_ptr()
         var ch_code = Int(str_ptr[unsafe_offset=str_i])
-        if CHAR_ZERO <= ch_code <= CHAR_NINE:
+        if char["0"] <= ch_code <= char["9"]:
             return self._apply_quantifier(
                 ast, str, str_i, 1, match_first_mode, required_start_pos
             )
@@ -698,10 +684,10 @@ struct NFAEngine(Copyable, Engine):
         var str_ptr = str.unsafe_ptr()
         var ch_code = Int(str_ptr[unsafe_offset=str_i])
         if (
-            (CHAR_A <= ch_code <= CHAR_Z)
-            or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-            or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-            or ch_code == CHAR_UNDERSCORE
+            (char["a"] <= ch_code <= char["z"])
+            or (char["A"] <= ch_code <= char["Z"])
+            or (char["0"] <= ch_code <= char["9"])
+            or ch_code == char["_"]
         ):
             return self._apply_quantifier(
                 ast, str, str_i, 1, match_first_mode, required_start_pos
@@ -740,26 +726,26 @@ struct NFAEngine(Copyable, Engine):
         match kind:
             case .alnum:
                 ch_found = (
-                    (CHAR_A <= ch_code <= CHAR_Z)
-                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                    (char["a"] <= ch_code <= char["z"])
+                    or (char["A"] <= ch_code <= char["Z"])
+                    or (char["0"] <= ch_code <= char["9"])
                 )
             case .lowercase:
-                ch_found = CHAR_A <= ch_code <= CHAR_Z
+                ch_found = char["a"] <= ch_code <= char["z"]
             case .uppercase:
-                ch_found = CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
+                ch_found = char["A"] <= ch_code <= char["Z"]
             case .digits:
-                ch_found = CHAR_ZERO <= ch_code <= CHAR_NINE
+                ch_found = char["0"] <= ch_code <= char["9"]
             case .alpha:
-                ch_found = (CHAR_A <= ch_code <= CHAR_Z) or (
-                    CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER
+                ch_found = (char["a"] <= ch_code <= char["z"]) or (
+                    char["A"] <= ch_code <= char["Z"]
                 )
             case .complex_alnum:
                 # Check alphanumeric first (common case), then special chars
                 if (
-                    (CHAR_A <= ch_code <= CHAR_Z)
-                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                    (char["a"] <= ch_code <= char["z"])
+                    or (char["A"] <= ch_code <= char["Z"])
+                    or (char["0"] <= ch_code <= char["9"])
                 ):
                     ch_found = True
                 else:
@@ -1294,8 +1280,8 @@ struct NFAEngine(Copyable, Engine):
                         )
                 case .lowercase:
                     return self._quantifier_range_loop(
-                        CHAR_A,
-                        CHAR_Z,
+                        char["a"],
+                        char["z"],
                         ast.positive_logic,
                         str_ptr,
                         str,
@@ -1305,8 +1291,8 @@ struct NFAEngine(Copyable, Engine):
                     )
                 case .uppercase:
                     return self._quantifier_range_loop(
-                        CHAR_A_UPPER,
-                        CHAR_Z_UPPER,
+                        char["A"],
+                        char["Z"],
                         ast.positive_logic,
                         str_ptr,
                         str,
@@ -1355,9 +1341,9 @@ struct NFAEngine(Copyable, Engine):
                         var ch_code = Int(str_ptr[unsafe_offset=pos])
                         var is_match: Bool
                         if (
-                            (CHAR_A <= ch_code <= CHAR_Z)
-                            or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                            or (CHAR_ZERO <= ch_code <= CHAR_NINE)
+                            (char["a"] <= ch_code <= char["z"])
+                            or (char["A"] <= ch_code <= char["Z"])
+                            or (char["0"] <= ch_code <= char["9"])
                         ):
                             is_match = True
                         else:

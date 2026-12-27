@@ -11,23 +11,8 @@ from std.os import abort
 from std.ffi import _Global
 from std.time import monotonic
 
-from regex.aliases import (
-    slice_from_ptr,
-    CHAR_SLASH,
-    CHAR_NEWLINE,
-    CHAR_ZERO,
-    CHAR_NINE,
-    CHAR_LEFT_PAREN,
-    CHAR_RIGHT_PAREN,
-    CHAR_LEFT_CURLY,
-    CHAR_RIGHT_CURLY,
-    CHAR_VERTICAL_BAR,
-    CHAR_LEFT_BRACKET,
-    CHAR_QUESTION_MARK,
-    CHAR_DIGIT,
-)
+from regex.aliases import char, slice_from_ptr
 
-comptime CHAR_ONE = ord("1")
 from regex.ast import ASTNode, NodeKind
 from regex.matching import Match, MatchList
 from regex.nfa import NFAEngine
@@ -481,7 +466,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         var first = hit
         while (
             first > start
-            and Int(text_ptr[unsafe_offset=first - 1]) != CHAR_NEWLINE
+            and Int(text_ptr[unsafe_offset=first - 1]) != char["\n"]
         ):
             first -= 1
         var line = StringSpan(
@@ -526,7 +511,7 @@ def _line_end(text: StringSpan, start: Int) -> Int:
     """Return the position of the first newline from `start` on, or the end."""
     var text_len = text.byte_length()
     var pos = simd_find_byte(
-        text.unsafe_ptr(), start, text_len, UInt8(CHAR_NEWLINE)
+        text.unsafe_ptr(), start, text_len, UInt8(char["\n"])
     )
     return pos if pos != -1 else text_len
 
@@ -572,17 +557,17 @@ def _is_simple_pattern_skip_prefilter(pattern: String) -> Bool:
     var pattern_ptr = pattern.unsafe_ptr()
     for i in range(pattern_len):
         var c = Int(pattern_ptr[unsafe_offset=i])
-        if c == ord("*") or c == ord("+") or c == ord("?"):
+        if c == char["*"] or c == char["+"] or c == char["?"]:
             has_quantifiers = True
-        elif c == ord("|"):
+        elif c == char["|"]:
             has_alternation = True
-        elif c == ord("^") and i == 0:
+        elif c == char["^"] and i == 0:
             has_anchors = True
-        elif c == ord("$") and i == pattern_len - 1:
+        elif c == char["$"] and i == pattern_len - 1:
             has_anchors = True
-        elif c == ord("."):
+        elif c == char["."]:
             has_wildcards = True
-        elif c == ord("["):
+        elif c == char["["]:
             has_character_classes = True
 
     # Patterns likely to yield poor prefilters (mostly single-char literals):
@@ -602,7 +587,7 @@ def _is_simple_pattern_skip_prefilter(pattern: String) -> Bool:
         # Short alternation patterns like "a|b|c" yield single-char literals
         var alternation_chars = 0
         for i in range(pattern_len):
-            if Int(pattern_ptr[unsafe_offset=i]) == ord("|"):
+            if Int(pattern_ptr[unsafe_offset=i]) == char["|"]:
                 alternation_chars += 1
         # If it's mostly single chars separated by |, skip
         if (
@@ -1563,14 +1548,14 @@ def _parse_repl_template(repl: StringSpan) -> List[_ReplSegment]:
     var literal_start = 0
 
     while i < repl_len:
-        if Int(repl_ptr[unsafe_offset=i]) == CHAR_SLASH and i + 1 < repl_len:
+        if Int(repl_ptr[unsafe_offset=i]) == char["\\"] and i + 1 < repl_len:
             var next_ch = Int(repl_ptr[unsafe_offset=i + 1])
-            if next_ch >= CHAR_ONE and next_ch <= CHAR_NINE:
+            if next_ch >= char["1"] and next_ch <= char["9"]:
                 if i > literal_start:
                     segments.append(
                         _ReplSegment(0, literal_start, i - literal_start)
                     )
-                segments.append(_ReplSegment(next_ch - CHAR_ZERO, 0, 0))
+                segments.append(_ReplSegment(next_ch - char["0"], 0, 0))
                 i += 2
                 literal_start = i
                 continue
@@ -1589,9 +1574,9 @@ def _has_group_refs(repl: StringSpan) -> Bool:
     var repl_ptr = repl.unsafe_ptr()
     var repl_len = repl.byte_length()
     for i in range(repl_len - 1):
-        if Int(repl_ptr[unsafe_offset=i]) == CHAR_SLASH:
+        if Int(repl_ptr[unsafe_offset=i]) == char["\\"]:
             var next_ch = Int(repl_ptr[unsafe_offset=i + 1])
-            if next_ch >= CHAR_ONE and next_ch <= CHAR_NINE:
+            if next_ch >= char["1"] and next_ch <= char["9"]:
                 return True
     return False
 
@@ -1716,7 +1701,7 @@ def _sub_impl_with_repl(
                 var all_digits = True
                 for i in range(total_width):
                     var b = Int(text_ptr[unsafe_offset=i])
-                    if b < CHAR_ZERO or b > CHAR_NINE:
+                    if b < char["0"] or b > char["9"]:
                         all_digits = False
                         break
                 if all_digits:

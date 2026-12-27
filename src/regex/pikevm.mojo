@@ -11,7 +11,7 @@ This module provides:
 - PikeVMEngine: executor that runs the bytecode against text
 """
 
-from regex.aliases import CHAR_NEWLINE, slice_from_ptr
+from regex.aliases import char, slice_from_ptr
 from regex.ast import (
     ASTNode,
     add_class_members,
@@ -554,7 +554,7 @@ struct PikeVMEngine(Copyable, Movable):
                                 text_len,
                             )
                     case .any_char:
-                        if ch != 10:
+                        if ch != char["\n"]:
                             self._add_state(
                                 nxt_pcs,
                                 nxt_count,
@@ -727,7 +727,7 @@ def consumes(program: Program, pc: Int, byte: Int) -> Bool:
         case .char_class:
             return program.class_tables[inst.arg0][byte] != 0
         case .any_char:
-            return byte != CHAR_NEWLINE
+            return byte != char["\n"]
         case _:
             return False
 

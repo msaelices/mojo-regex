@@ -1,22 +1,4 @@
-from regex.aliases import (
-    CHAR_ZERO,
-    CHAR_NINE,
-    CHAR_A,
-    CHAR_Z,
-    CHAR_A_UPPER,
-    CHAR_Z_UPPER,
-    CHAR_NEWLINE,
-    CHAR_SPACE,
-    CHAR_TAB_CHAR,
-    CHAR_CR,
-    CHAR_FF,
-    CHAR_VT,
-    CHAR_UNDERSCORE,
-    CHAR_CIRCUMFLEX,
-    CHAR_DASH,
-    WORD_CHARS,
-    byte_in_string,
-)
+from regex.aliases import char, WORD_CHARS, byte_in_string
 
 
 enum NodeKind(Writable):
@@ -208,25 +190,25 @@ struct ASTNode(Copyable, Equatable, Writable):
                     )
                 return False
             case .wildcard:
-                return ch_code != CHAR_NEWLINE
+                return ch_code != char["\n"]
             case .space:
                 return (
-                    ch_code == CHAR_SPACE
-                    or ch_code == CHAR_TAB_CHAR
-                    or ch_code == CHAR_NEWLINE
-                    or ch_code == CHAR_CR
-                    or ch_code == CHAR_FF
-                    or ch_code == CHAR_VT
+                    ch_code == char[" "]
+                    or ch_code == char["\t"]
+                    or ch_code == char["\n"]
+                    or ch_code == char["\r"]
+                    or ch_code == char["\f"]
+                    or ch_code == char["\v"]
                 )
             case .digit:
-                return CHAR_ZERO <= ch_code <= CHAR_NINE
+                return char["0"] <= ch_code <= char["9"]
             case .word:
                 # O(1) range checks instead of O(n) string search
                 return (
-                    (CHAR_A <= ch_code <= CHAR_Z)
-                    or (CHAR_A_UPPER <= ch_code <= CHAR_Z_UPPER)
-                    or (CHAR_ZERO <= ch_code <= CHAR_NINE)
-                    or ch_code == CHAR_UNDERSCORE
+                    (char["a"] <= ch_code <= char["z"])
+                    or (char["A"] <= ch_code <= char["Z"])
+                    or (char["0"] <= ch_code <= char["9"])
+                    or ch_code == char["_"]
                 )
             case .range:
                 var ch_found = False
@@ -269,14 +251,14 @@ struct ASTNode(Copyable, Equatable, Writable):
         var i = 0
         if (
             range_syntax.byte_length() > 0
-            and Int(rs_ptr[unsafe_offset=0]) == CHAR_CIRCUMFLEX
+            and Int(rs_ptr[unsafe_offset=0]) == char["^"]
         ):
             i = 1
 
         while i < range_syntax.byte_length():
             if (
                 i + 2 < range_syntax.byte_length()
-                and Int(rs_ptr[unsafe_offset=i + 1]) == CHAR_DASH
+                and Int(rs_ptr[unsafe_offset=i + 1]) == char["-"]
             ):
                 var start_code = Int(rs_ptr[unsafe_offset=i])
                 var end_code = Int(rs_ptr[unsafe_offset=i + 2])
@@ -331,7 +313,7 @@ def add_class_members(syntax: StringSpan, mut members: List[Bool]):
     var bytes = syntax.as_bytes()
     var i = 0
     while i < len(bytes):
-        if i + 2 < len(bytes) and Int(bytes[i + 1]) == CHAR_DASH:
+        if i + 2 < len(bytes) and Int(bytes[i + 1]) == char["-"]:
             for c in range(Int(bytes[i]), Int(bytes[i + 2]) + 1):
                 members[c] = True
             i += 3
@@ -378,7 +360,7 @@ def _has_range_seq(pattern: StringSpan, lo: Int, hi: Int) -> Bool:
     """
     var ptr = pattern.unsafe_ptr()
     var n = pattern.byte_length()
-    var dash = ord("-")
+    var dash = char["-"]
     for i in range(n - 2):
         if (
             Int(ptr[unsafe_offset=i]) == lo
@@ -414,9 +396,9 @@ def classify_range_kind(pattern: StringSpan) -> RangeKind:
     if pattern.startswith("[") and pattern.endswith("]"):
         if (
             pattern.byte_length() - 2 > COMPLEX_CHAR_CLASS_THRESHOLD
-            and _has_range_seq(pattern, ord("a"), ord("z"))
-            and _has_range_seq(pattern, ord("A"), ord("Z"))
-            and _has_range_seq(pattern, ord("0"), ord("9"))
+            and _has_range_seq(pattern, char["a"], char["z"])
+            and _has_range_seq(pattern, char["A"], char["Z"])
+            and _has_range_seq(pattern, char["0"], char["9"])
         ):
             return RangeKind.complex_alnum
     return RangeKind.other

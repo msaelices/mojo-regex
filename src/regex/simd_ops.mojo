@@ -20,17 +20,7 @@ from std.os import abort
 from std.sys.info import simd_width_of
 from std.ffi import _Global
 
-from regex.aliases import (
-    SimdMatcherKind,
-    DIGITS,
-    WORD_CHARS,
-    CHAR_A,
-    CHAR_Z,
-    CHAR_A_UPPER,
-    CHAR_Z_UPPER,
-    CHAR_ZERO,
-    CHAR_NINE,
-)
+from regex.aliases import char, SimdMatcherKind, DIGITS, WORD_CHARS
 from regex.engine import Engine
 from regex.dfa import DFAEngine
 from regex.nfa import NFAEngine
@@ -834,19 +824,19 @@ struct CharacterClassSIMD(
 @always_inline
 def _create_ascii_lowercase() -> CharacterClassSIMD:
     """Create SIMD matcher for ASCII lowercase letters [a-z]."""
-    return CharacterClassSIMD(CHAR_A, CHAR_Z)
+    return CharacterClassSIMD(char["a"], char["z"])
 
 
 @always_inline
 def _create_ascii_uppercase() -> CharacterClassSIMD:
     """Create SIMD matcher for ASCII uppercase letters [A-Z]."""
-    return CharacterClassSIMD(CHAR_A_UPPER, CHAR_Z_UPPER)
+    return CharacterClassSIMD(char["A"], char["Z"])
 
 
 @always_inline
 def _create_ascii_digits() -> CharacterClassSIMD:
     """Create SIMD matcher for ASCII digits [0-9]."""
-    return CharacterClassSIMD(CHAR_ZERO, CHAR_NINE)
+    return CharacterClassSIMD(char["0"], char["9"])
 
 
 @always_inline
@@ -854,11 +844,11 @@ def _create_ascii_alphanumeric() -> CharacterClassSIMD:
     """Create SIMD matcher for ASCII alphanumeric [a-zA-Z0-9]."""
     var result = CharacterClassSIMD("")
 
-    for i in range(CHAR_A, CHAR_Z + 1):
+    for i in range(char["a"], char["z"] + 1):
         result.lookup_table[i] = 1
-    for i in range(CHAR_A_UPPER, CHAR_Z_UPPER + 1):
+    for i in range(char["A"], char["Z"] + 1):
         result.lookup_table[i] = 1
-    for i in range(CHAR_ZERO, CHAR_NINE + 1):
+    for i in range(char["0"], char["9"] + 1):
         result.lookup_table[i] = 1
 
     result._detect_ranges()
@@ -878,9 +868,9 @@ def _create_ascii_alpha() -> CharacterClassSIMD:
     """Create SIMD matcher for ASCII letters [a-zA-Z]."""
     var result = CharacterClassSIMD("")
 
-    for i in range(CHAR_A, CHAR_Z + 1):
+    for i in range(char["a"], char["z"] + 1):
         result.lookup_table[i] = 1
-    for i in range(CHAR_A_UPPER, CHAR_Z_UPPER + 1):
+    for i in range(char["A"], char["Z"] + 1):
         result.lookup_table[i] = 1
 
     result._detect_ranges()
@@ -893,9 +883,9 @@ def _create_ascii_alnum_lower() -> CharacterClassSIMD:
     """Create SIMD matcher for lowercase alphanumeric [a-z0-9]."""
     var result = CharacterClassSIMD("")
 
-    for i in range(CHAR_A, CHAR_Z + 1):
+    for i in range(char["a"], char["z"] + 1):
         result.lookup_table[i] = 1
-    for i in range(CHAR_ZERO, CHAR_NINE + 1):
+    for i in range(char["0"], char["9"] + 1):
         result.lookup_table[i] = 1
 
     result._detect_ranges()
@@ -908,9 +898,9 @@ def _create_ascii_alnum_upper() -> CharacterClassSIMD:
     """Create SIMD matcher for uppercase alphanumeric [A-Z0-9]."""
     var result = CharacterClassSIMD("")
 
-    for i in range(CHAR_A_UPPER, CHAR_Z_UPPER + 1):
+    for i in range(char["A"], char["Z"] + 1):
         result.lookup_table[i] = 1
-    for i in range(CHAR_ZERO, CHAR_NINE + 1):
+    for i in range(char["0"], char["9"] + 1):
         result.lookup_table[i] = 1
 
     result._detect_ranges()
