@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.23.0 (unreleased)
+
+### New syntax (PRs #193, #196, #197)
+
+These patterns used to raise an error. They now give the same results as Python's `re`, in the runtime and compile-time APIs, and the fuzzer generates them.
+
+- **Negated classes** `\S`, `\D` and `\W`, alone or inside a class, as in `[^\S\n]`. They match one byte, so a single `\S` can split a non-ASCII character (#193).
+- **Non-greedy quantifiers** `*?`, `+?`, `??` and `{n,m}?` (#196).
+- **Word boundaries** `\b` and `\B`. They are ASCII only, like `\w`. `\B` matches an empty text, as in Python 3.14 (#197).
+
+### Patterns of any size (PR #198)
+
+- The backtracking engine is gone. It ran the patterns that compile to more than 8,192 instructions, and some of its results were wrong: `(?:ab){5000}c` found nothing in a text that has it. The lazy DFA runs them now, so `\b` and non-greedy quantifiers work in them too.
+- These huge patterns are right, but usually slower than before: `a{100000}` takes 207 ms instead of 98, including its compilation.
+- `\s` did not match a vertical tab in that engine (#195).
+
+### Fixes and a smaller code base (PR #199)
+
+- `search()` for a literal that is not in the text took quadratic time: 12 ms for 20 KB, now 1 us.
+- The DFA of a pattern was never freed, about 19 KB each, not even with `clear_regex_cache()`.
+- `src/` goes from 10,026 to 6,360 lines. Nothing used most of what is removed: SIMD matchers, literal searchers, the PikeVM executor, Boyer-Moore and the token constructors. The literal prefilter goes too, as both DFAs already skip to where a match can start.
+- `pikevm.mojo` is split into `program.mojo` and `lazy_dfa.mojo`. **Code that imports internal modules may need changes**: `simd_matchers`, `literal_optimizer`, `prefilter`, `engine` and `nfa` no longer exist. The functions exported by `regex` and `CompiledRegex` keep their names and arguments, but `CompiledRegex.compiled_at` is gone, and `get_stats()` says `LazyDFA` where it said `NFA`.
+
+### Character codes (PR #194)
+
+- The `CHAR_*` constants of `regex.aliases` are replaced with `char["x"]`, which is resolved when compiling. No change in behaviour or speed.
+
 ## v0.22.1 (2026-12-24)
 
 ### Results that silently differed from Python's `re`
