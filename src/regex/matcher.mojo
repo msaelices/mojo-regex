@@ -15,13 +15,8 @@ from regex.aliases import char, slice_from_ptr
 from regex.ast import ASTNode, NodeKind
 from regex.matching import Match, MatchList
 from regex.dfa import DFAEngine, compile_dfa_pattern
-from regex.pikevm import (
-    compile_ast,
-    PikeVMEngine,
-    LazyDFA,
-    Program,
-    match_groups,
-)
+from regex.lazy_dfa import LazyDFA
+from regex.program import Program, compile_ast, match_groups
 from regex.simd_ops import simd_find_byte, simd_search
 from regex.optimizer import (
     PatternAnalyzer,
@@ -290,9 +285,7 @@ struct LazyDFAMatcher(Copyable):
         if prefix.byte_length() < 2:
             prefix = ""  # The first byte filter does it
         self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
-        self._lazy_dfa_ptr.unsafe_write(
-            LazyDFA(PikeVMEngine(compile_ast(ast)), prefix^)
-        )
+        self._lazy_dfa_ptr.unsafe_write(LazyDFA(compile_ast(ast), prefix^))
 
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""

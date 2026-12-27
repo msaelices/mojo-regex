@@ -1,0 +1,487 @@
+"""
+Lazy DFA: the engine for the patterns that `dfa.mojo` does not take.
+
+It caches the transitions between sets of threads of the program as it runs,
+so after warming up it is nearly as fast as a DFA built up front, and patterns
+of any size work.
+"""
+
+from std.sys import size_of
+
+from regex.aliases import is_word_byte, slice_from_ptr
+from regex.matching import Match, MatchList
+from regex.program import (
+    Program,
+    SeenSet,
+    Surroundings,
+    accepts,
+    accepts_at_end,
+    resolve_threads,
+    start_threads,
+    step_threads,
+)
+from regex.simd_ops import (
+    build_nibble_tables,
+    find_first_in_nibble_tables,
+    simd_search,
+)
+
+
+comptime MAX_CACHED_STATES_BYTES = 64 * 1024 * 1024
+"""Memory for the states of a lazy DFA. It starts over when they need more."""
+
+# Special state IDs
+comptime LAZY_DFA_DEAD = -1
+"""Dead state: no NFA states active, no match possible."""
+comptime LAZY_DFA_UNKNOWN = -2
+"""Transition not yet cached."""
+
+
+struct CachedState(Copyable, Movable):
+    """A cached DFA state: the live NFA threads in priority order."""
+
+    var threads: List[Int]
+    """Program counters of the threads, highest priority first."""
+    var is_match: Bool
+    """Whether a match can end here."""
+    var is_match_at_end: Bool
+    """Whether a match can end here if the text does too."""
+    var boundary_matches: Int
+    """Whether a match can end here before a word byte (bit 1) or before any
+    other (bit 0). Only set in patterns with word boundaries."""
+    var after_word: Bool
+    """Whether the last byte is a word one. Only set if a thread needs it."""
+    var at_start: Bool
+    """Whether this is the start of the text. Only set if a thread needs it."""
+    var transitions: Array[Int, 256]
+    """Next DFA state ID per input byte. LAZY_DFA_UNKNOWN = not cached."""
+
+    def __init__(
+        out self,
+        program: Program,
+        var threads: List[Int],
+        after_word: Bool,
+        at_start: Bool,
+        mut seen: SeenSet,
+    ):
+        self.after_word = after_word
+        self.at_start = at_start
+        self.is_match = accepts(program, threads)
+        self.boundary_matches = 0
+        if program.has_boundaries:
+            var resolved = List[Int]()
+            for word in range(2):
+                var around = Surroundings(
+                    at_start=at_start, after_word=after_word, before_word=word
+                )
+                if resolve_threads(program, threads, around, seen, resolved):
+                    self.boundary_matches |= 1 << word
+            self.is_match_at_end = resolve_threads(
+                program,
+                threads,
+                Surroundings(
+                    at_start=at_start,
+                    at_end=True,
+                    after_word=after_word,
+                    before_word=0,
+                ),
+                seen,
+                resolved,
+            )
+        else:
+            self.is_match_at_end = accepts_at_end(program, threads, seen)
+        self.threads = threads^
+        self.transitions = Array[Int, 256](fill=LAZY_DFA_UNKNOWN)
+
+
+struct LazyDFA(Copyable, Movable):
+    """DFA that creates its states as the text needs them.
+
+    A state is a set of threads of the program. Once it knows where a byte
+    leads to, following it again is a table lookup."""
+
+    var program: Program
+    """The compiled pattern, to compute the transitions not seen yet."""
+    var first_byte_filter: SIMD[DType.uint8, 256]
+    """Lookup table with the bytes that can start a match."""
+    var has_filter: Bool
+    """True if `first_byte_filter` leaves out enough bytes to be useful."""
+    var states: List[CachedState]
+    """Cached DFA states. Index = DFA state ID."""
+    var _state_ids: Dict[UInt64, Int]
+    """State IDs by the hash of what identifies them, to find them again."""
+    var _states_bytes: Int
+    """Memory taken by the states."""
+    var _seen: SeenSet
+    """Reused between steps, as allocating it for each one is quadratic."""
+    var start_state_id: Int
+    """DFA state ID for a match starting at the beginning of the text."""
+    var mid_start_state_id: Int
+    """DFA state ID for a match starting anywhere else, where `^` fails.
+    LAZY_DFA_DEAD if the pattern can only match at the beginning."""
+    var word_start_state_id: Int
+    """Like `mid_start_state_id`, for a match that starts after a word byte."""
+    var literal_prefix: String
+    """Literal that every match starts with, to skip to candidates. Empty if
+    there is none worth searching for."""
+    var _filter_lo_nibble: SIMD[DType.uint8, 16]
+    """Low-nibble lookup table for SIMD first-byte scan."""
+    var _filter_hi_nibble: SIMD[DType.uint8, 16]
+    """High-nibble lookup table for SIMD first-byte scan."""
+
+    def __init__(
+        out self, var program: Program, var literal_prefix: String = ""
+    ):
+        self._filter_lo_nibble = SIMD[DType.uint8, 16](0)
+        self._filter_hi_nibble = SIMD[DType.uint8, 16](0)
+        self.program = program^
+        self.first_byte_filter = SIMD[DType.uint8, 256](0)
+        self.has_filter = False
+        self.literal_prefix = literal_prefix^
+        self.states = List[CachedState](capacity=16)
+        self._state_ids = {}
+        self._states_bytes = 0
+        self._seen = SeenSet(self.program)
+        self.start_state_id = LAZY_DFA_DEAD
+        self.mid_start_state_id = LAZY_DFA_DEAD
+        self.word_start_state_id = LAZY_DFA_DEAD
+        self._add_start_states()
+        self._build_first_byte_filter()
+        if self.has_filter:
+            self._build_filter_nibble_tables()
+
+    def _add_start_states(mut self):
+        """Create the states that a match can start from."""
+        self.start_state_id = self._find_or_create_state(
+            start_threads(self.program, True, self._seen), at_start=True
+        )
+        self.mid_start_state_id = self._find_or_create_state(
+            start_threads(self.program, False, self._seen)
+        )
+        self.word_start_state_id = self._find_or_create_state(
+            start_threads(self.program, False, self._seen),
+            after_word=True,
+        )
+
+    def _build_first_byte_filter(mut self):
+        """Extract which bytes can start a match from the epsilon closure
+        of state 0. Used to skip positions in search/findall."""
+        if len(self.program) == 0:
+            return
+
+        # Compute epsilon closure of state 0
+        var seen = List[Bool](length=len(self.program), fill=False)
+        var stack = List[Int]()
+        stack.append(0)
+
+        var matching_bytes = 0
+        while len(stack) > 0:
+            var pc = stack.pop()
+            if pc >= len(self.program) or seen[pc]:
+                continue
+            seen[pc] = True
+            ref inst = self.program.instructions[pc]
+
+            match inst.opcode:
+                case .byte:
+                    self.first_byte_filter[inst.arg0] = 1
+                    matching_bytes += 1
+                case .char_class:
+                    ref table = self.program.class_tables[inst.arg0]
+                    for c in range(256):
+                        if table[c] != 0:
+                            self.first_byte_filter[c] = 1
+                            matching_bytes += 1
+                case .range:
+                    for c in range(inst.arg0, inst.arg1 + 1):
+                        self.first_byte_filter[c] = 1
+                        matching_bytes += 1
+                case .any_char:
+                    # Matches everything except newline - filter won't help
+                    self.has_filter = False
+                    return
+                case .accept:
+                    # Empty match possible - filter won't help
+                    self.has_filter = False
+                    return
+                case .split:
+                    stack.append(inst.arg0)
+                    stack.append(inst.arg1)
+                case .jump:
+                    stack.append(inst.arg0)
+                case .start_anchor | .end_anchor | .word_boundary | .save:
+                    stack.append(pc + 1)
+
+        # Filter is useful if it excludes at least half the byte values
+        self.has_filter = matching_bytes < 128
+
+    def _build_filter_nibble_tables(mut self):
+        """Build nibble lookup tables from first_byte_filter for SIMD scan."""
+        var tables = build_nibble_tables(self.first_byte_filter)
+        self._filter_lo_nibble = tables[0]
+        self._filter_hi_nibble = tables[1]
+
+    @always_inline
+    def _find_first_candidate(
+        self,
+        text_ptr: Pointer[Byte, _],
+        start: Int,
+        text_len: Int,
+    ) -> Int:
+        """Find first text position where the first-byte filter matches,
+        using SIMD nibble scan. Returns -1 if not found."""
+        if self.literal_prefix.byte_length() > 0:
+            return simd_search(
+                self.literal_prefix.as_bytes(),
+                slice_from_ptr(text_ptr, text_len),
+                start,
+            )
+        return find_first_in_nibble_tables(
+            self._filter_lo_nibble,
+            self._filter_hi_nibble,
+            self.first_byte_filter,
+            text_ptr,
+            start,
+            text_len,
+        )
+
+    @always_inline
+    def match_first[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
+        """Match at position using cached DFA transitions."""
+        return self._run_lazy(text, start)
+
+    @always_inline
+    def match_next[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
+        """Search using cached DFA with SIMD first-byte prefilter."""
+        if self.mid_start_state_id == LAZY_DFA_DEAD:
+            return self._run_lazy(text, 0) if start == 0 else None
+
+        var text_len = text.byte_length()
+        if self.has_filter:
+            var text_ptr = text.unsafe_ptr()
+            var pos = start
+            while pos < text_len:
+                pos = self._find_first_candidate(text_ptr, pos, text_len)
+                if pos == -1:
+                    break
+                var result = self._run_lazy(text, pos)
+                if result:
+                    return result
+                pos += 1
+            return None
+
+        for try_pos in range(start, text_len + 1):
+            var result = self._run_lazy(text, try_pos)
+            if result:
+                return result
+        return None
+
+    @always_inline
+    def match_all[O: ImmOrigin](mut self, text: StringSpan[O]) -> MatchList[O]:
+        """Find all matches using cached DFA."""
+        var text_len = text.byte_length()
+        var matches = MatchList[O](
+            capacity=text_len >> 7 if text_len >= 1024 else 0
+        )
+        var pos = 0
+
+        if self.mid_start_state_id == LAZY_DFA_DEAD:
+            var result = self._run_lazy(text, 0)
+            if case .some(m) = result:
+                matches.append(m)
+            return matches^
+
+        if self.has_filter:
+            var text_ptr = text.unsafe_ptr()
+            while pos < text_len:
+                pos = self._find_first_candidate(text_ptr, pos, text_len)
+                if pos == -1:
+                    break
+                var result = self._run_lazy(text, pos)
+                if case .some(m) = result:
+                    matches.append(m)
+                    pos = max(pos + 1, m.end_idx)
+                else:
+                    pos += 1
+            return matches^
+
+        while pos <= text_len:
+            var result = self._run_lazy(text, pos)
+            if case .some(m) = result:
+                matches.append(m)
+                pos = max(pos + 1, m.end_idx)
+            else:
+                pos += 1
+        return matches^
+
+    @always_inline
+    def _run_lazy[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Run the lazy DFA from a start position."""
+        if self.program.has_boundaries:
+            return self._run_with_boundaries(text, start)
+        return self._run_states[False](text, start)
+
+    @no_inline
+    def _run_with_boundaries[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Run a pattern with word boundaries, out of the way of the rest."""
+        return self._run_states[True](text, start)
+
+    @always_inline
+    def _run_states[
+        O: ImmOrigin, //, has_boundaries: Bool
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Follow the transitions from a start position."""
+        var text_ptr = text.unsafe_ptr()
+        var text_len = text.byte_length()
+        var state_id = (
+            self.start_state_id if start == 0 else self.mid_start_state_id
+        )
+        comptime if has_boundaries:
+            if start > 0 and is_word_byte(
+                Int(text_ptr[unsafe_offset=start - 1])
+            ):
+                state_id = self.word_start_state_id
+        var match_end = -1
+
+        if state_id == LAZY_DFA_DEAD:
+            return None
+
+        # Get direct pointer to states data for unchecked access in hot loop
+        var states_ptr = self.states.unsafe_ptr()
+
+        var pos = start
+        while pos < text_len:
+            # Check if current state is a match
+            if states_ptr[unsafe_offset=state_id].is_match:
+                match_end = pos
+
+            var ch = Int(text_ptr[unsafe_offset=pos])
+
+            comptime if has_boundaries:
+                var ends = states_ptr[unsafe_offset=state_id].boundary_matches
+                if ends != 0 and (ends >> Int(is_word_byte(ch))) & 1:
+                    match_end = pos
+
+            # Look up cached transition
+            var next_id = states_ptr[unsafe_offset=state_id].transitions[ch]
+
+            if next_id == LAZY_DFA_UNKNOWN:
+                # Cache miss: compute by stepping the program
+                next_id = self._compute_transition(state_id, ch)
+                # Re-fetch pointer in case _compute_transition grew the list
+                states_ptr = self.states.unsafe_ptr()
+
+            if next_id == LAZY_DFA_DEAD:
+                break
+
+            state_id = next_id
+            pos += 1
+
+        ref last = states_ptr[unsafe_offset=state_id]
+        if last.is_match or (pos == text_len and last.is_match_at_end):
+            match_end = pos
+
+        if match_end >= 0:
+            return Match(0, start, match_end, text)
+        return None
+
+    @no_inline
+    def _compute_transition(mut self, state_id: Int, ch: Int) -> Int:
+        """Compute and cache the next DFA state for (state_id, ch).
+
+        It may drop every other state, so only the returned ID is valid.
+        """
+        ref program = self.program
+        ref state = self.states[state_id]
+        var is_word = False
+        var threads: List[Int]
+        if program.has_boundaries:
+            is_word = is_word_byte(ch)
+            var resolved = List[Int]()
+            _ = resolve_threads(
+                program,
+                state.threads,
+                Surroundings(
+                    at_start=state.at_start,
+                    after_word=state.after_word,
+                    before_word=Int(is_word),
+                ),
+                self._seen,
+                resolved,
+            )
+            threads = step_threads(program, resolved, ch, self._seen)
+        else:
+            threads = step_threads(program, state.threads, ch, self._seen)
+
+        if self._states_bytes > MAX_CACHED_STATES_BYTES:
+            self.states.clear()
+            self._state_ids.clear()
+            self._states_bytes = 0
+            self._add_start_states()
+            return self._find_or_create_state(threads^, after_word=is_word)
+
+        var next_id = self._find_or_create_state(threads^, after_word=is_word)
+        self.states[state_id].transitions[ch] = next_id
+        return next_id
+
+    def _find_or_create_state(
+        mut self,
+        var threads: List[Int],
+        after_word: Bool = False,
+        at_start: Bool = False,
+    ) -> Int:
+        """Find existing cached state or create a new one."""
+        if len(threads) == 0:
+            return LAZY_DFA_DEAD
+
+        # What comes before only matters to threads still at this position
+        var is_pending = False
+        if self.program.has_boundaries:
+            for pc in threads:
+                match self.program.instructions[pc].opcode:
+                    case .word_boundary | .end_anchor:
+                        is_pending = True
+                    case _:
+                        pass
+        var needs_word = is_pending and after_word
+        var needs_start = is_pending and at_start
+
+        var key = UInt64(needs_word) | UInt64(needs_start) << 1
+        for pc in threads:
+            key = (key ^ UInt64(pc)) * 0x9E3779B97F4A7C15
+            key ^= key >> 32
+        while True:
+            guard case .some(i) = self._state_ids.get(key) else:
+                break
+            ref state = self.states[i]
+            if (
+                state.threads == threads
+                and state.after_word == needs_word
+                and state.at_start == needs_start
+            ):
+                return i
+            key += 1  # Another state has the same hash
+
+        var id = len(self.states)
+        self._state_ids[key] = id
+        self._states_bytes += (
+            size_of[CachedState]() + len(threads) * size_of[Int]()
+        )
+        self.states.append(
+            CachedState(
+                self.program,
+                threads^,
+                needs_word,
+                needs_start,
+                self._seen,
+            )
+        )
+        return id

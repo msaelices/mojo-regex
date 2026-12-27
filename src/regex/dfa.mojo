@@ -13,7 +13,7 @@ from regex.optimizer import (
     is_literal_pattern,
     pattern_has_anchors,
 )
-from regex.pikevm import (
+from regex.program import (
     SeenSet,
     Program,
     accepts,
