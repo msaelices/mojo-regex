@@ -98,7 +98,7 @@ pixi run mojo run -I src benchmarks/bench_engine.mojo
 
 Patterns using any of these raise an error instead of matching something else:
 
-- Named groups (`(?<name>...)`)
+- Named groups (`(?P<name>...)`)
 - Case insensitive matching
 - Non-greedy quantifiers (`*?`, `+?`, `??`)
 - Word boundaries (`\b`, `\B`)
@@ -109,6 +109,9 @@ Patterns using any of these raise an error instead of matching something else:
 - Backreferences in the pattern (`(a)\1`)
 - Possessive quantifiers (`a++`)
 - Non-ASCII characters inside a class (`[áé]`)
+
+See [docs/roadmap-1.0.md](docs/roadmap-1.0.md) for which of these gate a
+stable 1.0 release and in what order they are planned.
 
 ## Differences from Python's `re`
 
