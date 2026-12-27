@@ -28,7 +28,7 @@ def test_literal_extraction() raises:
     var ast1 = parse("hello")
     var literals1 = extract_literals(ast1)
     assert_true(
-        literals1.get_best_literal().value().get_literal(literals1) == "hello",
+        literals1.get_best_literal().value().literal == "hello",
         "Should extract 'hello' literal",
     )
     assert_true(
@@ -47,7 +47,7 @@ def test_literal_extraction() raises:
     )
     var found_hello = False
     for lit in literals2.literals:
-        if lit.get_literal(literals2) == "hello":
+        if lit.literal == "hello":
             found_hello = True
             assert_true(lit.is_prefix, "hello should be prefix")
     assert_true(found_hello, "Should find 'hello' literal")
@@ -58,7 +58,7 @@ def test_literal_extraction() raises:
     # Should find common prefix "hel"
     var found_prefix = False
     for lit in literals3.literals:
-        if lit.get_literal(literals3) == "hel":
+        if lit.literal == "hel":
             found_prefix = True
             assert_true(lit.is_required, "Common prefix should be required")
     assert_true(found_prefix, "Should find common prefix 'hel'")
@@ -68,7 +68,7 @@ def test_literal_extraction() raises:
     var literals4 = extract_literals(ast4)
     var found_example = False
     for lit in literals4.literals:
-        var lit_str = lit.get_literal(literals4)
+        var lit_str = lit.literal
         if "@example" in lit_str or "example" in lit_str:
             found_example = True
     assert_true(found_example, "Should find literal containing 'example'")
@@ -119,9 +119,7 @@ def test_two_way_searcher() raises:
 
     # Test simple pattern
     var pattern1 = "fox"
-    var pattern1_span = Span[Byte](
-        unsafe_ptr=pattern1.unsafe_ptr(), length=pattern1.byte_length()
-    )
+    var pattern1_span = pattern1.as_bytes()
     var pos1 = twoway_search(pattern1_span, text)
     assert_equal(pos1, 16, "Should find 'fox' at position 16")
 
@@ -131,25 +129,19 @@ def test_two_way_searcher() raises:
 
     # Test pattern not found
     var pattern2 = "cat"
-    var pattern2_span = Span[Byte](
-        unsafe_ptr=pattern2.unsafe_ptr(), length=pattern2.byte_length()
-    )
+    var pattern2_span = pattern2.as_bytes()
     var pos3 = twoway_search(pattern2_span, text)
     assert_equal(pos3, -1, "Should return -1 when pattern not found")
 
     # Test longer pattern
     var pattern3 = "quick brown"
-    var pattern3_span = Span[Byte](
-        unsafe_ptr=pattern3.unsafe_ptr(), length=pattern3.byte_length()
-    )
+    var pattern3_span = pattern3.as_bytes()
     var pos4 = twoway_search(pattern3_span, text)
     assert_equal(pos4, 4, "Should find 'quick brown' at position 4")
 
     # Test pattern at end - use "quick" instead of "quick." to avoid regex metachar
     var pattern4 = "quick"
-    var pattern4_span = Span[Byte](
-        unsafe_ptr=pattern4.unsafe_ptr(), length=pattern4.byte_length()
-    )
+    var pattern4_span = pattern4.as_bytes()
     var pos5 = twoway_search(
         pattern4_span, text, 50
     )  # Search from position 50 to find the second "quick"

@@ -9,10 +9,11 @@ generic priors.
 A pure-Mojo regex library with four dispatch paths:
 
 - **DFA** (`src/regex/dfa.mojo`) — fastest, used for simple patterns
-  that compile to a deterministic automaton.
-- **NFA** (`src/regex/nfa.mojo`) — backtracking engine with literal
-  prefiltering. Used for complex patterns when lazy DFA isn't
-  applicable (e.g. `$` anchors).
+  that compile to a deterministic automaton. All of them are built by
+  subset construction from the PikeVM program (`compile_program`), so
+  don't add compilers for specific pattern shapes.
+- **NFA** (`src/regex/nfa.mojo`) — backtracking engine. Only used for
+  capture groups in `sub()` and for programs too big for the lazy DFA.
 - **PikeVM + LazyDFA** (`src/regex/pikevm.mojo`) — Thompson NFA
   simulation. `LazyDFA` caches state-set transitions for near-full-DFA
   speed after warmup. `MAX_STATES = 512`.
@@ -28,10 +29,12 @@ prefilters is in `src/regex/literal_optimizer.mojo`. SIMD primitives
 | Task | Command |
 |---|---|
 | Run tests | `pixi run test` |
+| Fuzz against Python's `re` | `pixi run fuzz` (`--seed N --cases N`) |
 | Format code | `pixi run format` |
 | Full bench (stable, ~4 min) | `mojo run -I src benchmarks/bench_engine.mojo` |
 | Fast dev bench (~8 s, noisier) | `mojo run -I src benchmarks/bench_engine.mojo -- --dev` |
 | Filtered bench | `mojo run -I src benchmarks/bench_engine.mojo -- --filter=<substr>` |
+| Compare with Python and Rust (~7 min, needs `cargo`) | `python3 benchmarks/compare_all.py` |
 
 Benchmarks compose the flags: `-- --dev --filter=sub_` runs the `sub_*`
 subset in dev mode for rapid iteration. See
@@ -118,16 +121,26 @@ new commit.
    changelog header to today's UTC date.
 3. Commit as `Bump version to X.Y.Z with <one-line summary>` —
    single commit covering both files.
-4. Push, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Capture the bump commit's short SHA — this is what the recipe pins.
+4. Open a PR and merge it with a merge commit, not squash or rebase, so
+   the bump commit's SHA stays reachable from `main`. Then tag that
+   commit: `git tag vX.Y.Z <bump SHA> && git push origin vX.Y.Z`.
+5. Capture the bump commit's full SHA — this is what the recipe pins.
 
 ### Updating modular-community
 
-The recipe lives at
-`/home/msaelices/src/my-repos/modular-community/recipes/mojo-regex/recipe.yaml`.
+The recipe is `recipes/mojo-regex/recipe.yaml` in `modular-community`.
+There is no fixed local checkout. If you don't find one, make a temporary
+clone outside this repo:
+
+```bash
+git clone --depth 1 git@github.com:msaelices/modular-community.git
+cd modular-community
+git remote add upstream git@github.com:modular/modular-community.git
+```
+
 Workflow:
 
-1. `cd` into the `modular-community` worktree. The fork's `origin` is
+1. `cd` into the `modular-community` clone. The fork's `origin` is
    `msaelices/modular-community`; upstream is
    `modular/modular-community`. Always `git fetch upstream main` and
    branch off `upstream/main` (not `origin/main`, which can be stale).
@@ -170,9 +183,12 @@ on `main` are folded into the in-flight version:
   the recipe ignores them; what matters is that the SHA is reachable
   on `https://github.com/msaelices/mojo-regex.git`.
 - After publishing the recipe PR, the GitHub Actions on
-  `modular-community` will rebuild against the pinned SHA. If `mojo`
-  pinning in `pixi.toml` (`mojo = ">=0.26.1,<0.27"`) is incompatible
-  with the recipe's `mojo_version: "=0.26.2"`, CI fails.
+  `modular-community` will rebuild against the pinned SHA. The
+  recipe's `mojo_version` must match the `mojo` pin in `pixi.toml`
+  (both `==1.3.0` as of v0.22.0).
+- A `.mojoc` only loads in the compiler version that built it, so the
+  recipe pins `mojo-compiler` exactly in `run` too. Every Mojo upgrade
+  needs a new package release.
 
 ## Mojo syntax notes
 
@@ -185,13 +201,24 @@ most often in this repo:
   rejects them outright, not silently.
 - Mojo `Dict` `__getitem__` raises even after a `in` check; wrap the
   subscript in `try/except` or propagate `raises` up.
+- Don't build strings with `a + b`, not even in tests: each `+` allocates a
+  temporary. Use a t-string (`t"x={x}"`), `String(a, b)`, `out.write(a, b)`
+  or `print(a, b, sep="")`. `out += slice` is fine.
 - `sys.argv()` returns `Span[StaticString, StaticConstantOrigin]`.
 - SIMD bit-pattern reinterpretation uses the free function
   `bitcast[dtype, size](value)` from `std.memory`, not a method.
 - **1.0.0b1 turns CPU bounds checks on by default** for `List`, `Span`,
-  and (when called via `[i]`) `StringSlice`. The per-access check is
+  and (when called via `[i]`) `StringSpan`. The per-access check is
   small but adds up in tight loops; index through `unsafe_ptr()` on
   hot paths where bounds are already guaranteed (see `verify_match`
   in `simd_ops.mojo` and the DFA start-state probe in `dfa.mojo`).
   Global `-D ASSERT=none` is a sledgehammer; prefer per-callsite
   `unsafe_ptr` so non-hot code keeps the safety net.
+- `find()` / `rfind()` return `Optional[Int]` since 1.3. Comparing the
+  result with `-1` still compiles and is always `False`; use `in`,
+  `if case .some(i) = ...` or `.or_else(-1)`.
+- `ASTNode` owns its text and children and is not implicitly copyable.
+  Borrow with `ref child = node.get_child(i)`. A `ref` or `Pointer`
+  cannot be re-pointed one level deeper, so walk trees by recursion.
+- Node kinds, opcodes and tokens are enums. Prefer `match` over `elif`
+  chains: the compiler reports the missing cases.

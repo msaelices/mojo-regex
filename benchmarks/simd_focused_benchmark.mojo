@@ -102,63 +102,54 @@ def make_range_heavy_text[length: Int]() -> String:
 # ===-----------------------------------------------------------------------===#
 # Direct NFA Engine SIMD Benchmarks
 # ===-----------------------------------------------------------------------===#
-
-
-@parameter
 def bench_nfa_simd_digits[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized digit matching."""
     var test_text = make_digit_heavy_text[text_length]()
     var engine = NFAEngine("\\d+")
 
     @always_inline
-    @parameter
-    def call_fn() raises:
+    def call_fn() raises {imm}:
         for _ in range(20):
             var result = engine.match_all(test_text)
             keep(len(result))
 
-    b.iter[call_fn]()
+    b.iter(call_fn)
     keep(Bool(test_text))
     _ = engine^
 
 
-@parameter
 def bench_nfa_simd_whitespace[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized whitespace matching."""
     var test_text = make_space_heavy_text[text_length]()
     var engine = NFAEngine("\\s+")
 
     @always_inline
-    @parameter
-    def call_fn() raises:
+    def call_fn() raises {imm}:
         for _ in range(20):
             var result = engine.match_all(test_text)
             keep(len(result))
 
-    b.iter[call_fn]()
+    b.iter(call_fn)
     keep(Bool(test_text))
     _ = engine^
 
 
-@parameter
 def bench_nfa_simd_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized character range matching."""
     var test_text = make_range_heavy_text[text_length]()
     var engine = NFAEngine("[a-zA-Z0-9]+")
 
     @always_inline
-    @parameter
-    def call_fn() raises:
+    def call_fn() raises {imm}:
         for _ in range(20):
             var result = engine.match_all(test_text)
             keep(len(result))
 
-    b.iter[call_fn]()
+    b.iter(call_fn)
     keep(Bool(test_text))
     _ = engine^
 
 
-@parameter
 def bench_nfa_simd_negated_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized negated character range matching.
     """
@@ -166,18 +157,16 @@ def bench_nfa_simd_negated_range[text_length: Int](mut b: Bencher) raises:
     var engine = NFAEngine("[^a-zA-Z0-9]+")
 
     @always_inline
-    @parameter
-    def call_fn() raises:
+    def call_fn() raises {imm}:
         for _ in range(20):
             var result = engine.match_all(test_text)
             keep(len(result))
 
-    b.iter[call_fn]()
+    b.iter(call_fn)
     keep(Bool(test_text))
     _ = engine^
 
 
-@parameter
 def bench_nfa_simd_quantified_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized quantified character range matching.
     """
@@ -185,13 +174,12 @@ def bench_nfa_simd_quantified_range[text_length: Int](mut b: Bencher) raises:
     var engine = NFAEngine("[a-z]{3,10}")
 
     @always_inline
-    @parameter
-    def call_fn() raises:
+    def call_fn() raises {imm}:
         for _ in range(20):
             var result = engine.match_all(test_text)
             keep(len(result))
 
-    b.iter[call_fn]()
+    b.iter(call_fn)
     keep(Bool(test_text))
     _ = engine^
 
@@ -208,47 +196,53 @@ def main() raises:
 
     # Digit matching with SIMD optimizations
     print("--- Digit Matching (\\d+) ---")
-    m.bench_function[bench_nfa_simd_digits[10000]](
-        BenchId(String("nfa_simd_digits_10k"))
+    m.bench_function(
+        bench_nfa_simd_digits[10000], BenchId(String("nfa_simd_digits_10k"))
     )
-    m.bench_function[bench_nfa_simd_digits[50000]](
-        BenchId(String("nfa_simd_digits_50k"))
+    m.bench_function(
+        bench_nfa_simd_digits[50000], BenchId(String("nfa_simd_digits_50k"))
     )
 
     # Whitespace matching with SIMD optimizations
     print("--- Whitespace Matching (\\s+) ---")
-    m.bench_function[bench_nfa_simd_whitespace[10000]](
-        BenchId(String("nfa_simd_whitespace_10k"))
+    m.bench_function(
+        bench_nfa_simd_whitespace[10000],
+        BenchId(String("nfa_simd_whitespace_10k")),
     )
-    m.bench_function[bench_nfa_simd_whitespace[50000]](
-        BenchId(String("nfa_simd_whitespace_50k"))
+    m.bench_function(
+        bench_nfa_simd_whitespace[50000],
+        BenchId(String("nfa_simd_whitespace_50k")),
     )
 
     # Character range matching with SIMD optimizations
     print("--- Character Range Matching ([a-zA-Z0-9]+) ---")
-    m.bench_function[bench_nfa_simd_range[10000]](
-        BenchId(String("nfa_simd_range_10k"))
+    m.bench_function(
+        bench_nfa_simd_range[10000], BenchId(String("nfa_simd_range_10k"))
     )
-    m.bench_function[bench_nfa_simd_range[50000]](
-        BenchId(String("nfa_simd_range_50k"))
+    m.bench_function(
+        bench_nfa_simd_range[50000], BenchId(String("nfa_simd_range_50k"))
     )
 
     # Negated character range matching with SIMD optimizations
     print("--- Negated Character Range Matching ([^a-zA-Z0-9]+) ---")
-    m.bench_function[bench_nfa_simd_negated_range[10000]](
-        BenchId(String("nfa_simd_negated_range_10k"))
+    m.bench_function(
+        bench_nfa_simd_negated_range[10000],
+        BenchId(String("nfa_simd_negated_range_10k")),
     )
-    m.bench_function[bench_nfa_simd_negated_range[50000]](
-        BenchId(String("nfa_simd_negated_range_50k"))
+    m.bench_function(
+        bench_nfa_simd_negated_range[50000],
+        BenchId(String("nfa_simd_negated_range_50k")),
     )
 
     # Quantified character range matching with SIMD optimizations
     print("--- Quantified Character Range Matching ([a-z]{3,10}) ---")
-    m.bench_function[bench_nfa_simd_quantified_range[10000]](
-        BenchId(String("nfa_simd_quantified_range_10k"))
+    m.bench_function(
+        bench_nfa_simd_quantified_range[10000],
+        BenchId(String("nfa_simd_quantified_range_10k")),
     )
-    m.bench_function[bench_nfa_simd_quantified_range[50000]](
-        BenchId(String("nfa_simd_quantified_range_50k"))
+    m.bench_function(
+        bench_nfa_simd_quantified_range[50000],
+        BenchId(String("nfa_simd_quantified_range_50k")),
     )
 
     print("\n=== Benchmark Results ===")

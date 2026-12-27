@@ -6,7 +6,9 @@ identify potential match locations before running the full regex engine, inspire
 by the Rust regex-automata prefilter system.
 """
 
-from regex.ast import ASTNode, RE, ELEMENT, GROUP, OR, WILDCARD, START, END
+from regex.ast import (
+    ASTNode,
+)
 from regex.aliases import EMPTY_STRING
 from regex.optimizer import is_literal_pattern, get_literal_string
 
@@ -67,11 +69,11 @@ struct LiteralInfo(Copyable, Movable):
             return None
 
         var best_literal = self.required_literals[0]
-        var best_len = len(best_literal)
+        var best_len = best_literal.byte_length()
 
         for i in range(1, len(self.required_literals)):
             var current_literal = self.required_literals[i]
-            var current_len = len(current_literal)
+            var current_len = current_literal.byte_length()
             if current_len > best_len:
                 best_literal = current_literal
                 best_len = current_len
@@ -84,11 +86,11 @@ struct LiteralInfo(Copyable, Movable):
             return None
 
         var best_prefix = self.literal_prefixes[0]
-        var best_len = len(best_prefix)
+        var best_len = best_prefix.byte_length()
 
         for i in range(1, len(self.literal_prefixes)):
             var current_prefix = self.literal_prefixes[i]
-            var current_len = len(current_prefix)
+            var current_len = current_prefix.byte_length()
             if current_len > best_len:
                 best_prefix = current_prefix
                 best_len = current_len
@@ -104,7 +106,7 @@ struct LiteralExtractor:
         """Initialize the literal extractor."""
         pass
 
-    def extract(self, ast: ASTNode[MutUntrackedOrigin]) -> LiteralInfo:
+    def extract(self, ast: ASTNode) -> LiteralInfo:
         """Extract literal information from an AST pattern.
 
         Args:
@@ -118,7 +120,7 @@ struct LiteralExtractor:
         # Check for exact literal patterns first
         if is_literal_pattern(ast):
             var literal_str = get_literal_string(ast)
-            if len(literal_str) > 0:
+            if literal_str.byte_length() > 0:
                 info.required_literals.append(literal_str)
                 info.literal_prefixes.append(literal_str)
                 info.literal_suffixes.append(literal_str)
@@ -135,35 +137,31 @@ struct LiteralExtractor:
 
         return info^
 
-    def _has_anchors(self, ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+    def _has_anchors(self, ast: ASTNode) -> Bool:
         """Check if pattern has start or end anchors."""
         return self._check_anchors_recursive(ast)
 
-    def _check_anchors_recursive(
-        self, ast: ASTNode[MutUntrackedOrigin]
-    ) -> Bool:
+    def _check_anchors_recursive(self, ast: ASTNode) -> Bool:
         """Recursively check for anchors in AST."""
-        if ast.type == START or ast.type == END:
+        if ast.type == .start or ast.type == .end:
             return True
-        elif ast.type == GROUP or ast.type == RE:
+        elif ast.type == .group or ast.type == .root:
             for i in range(ast.get_children_len()):
                 if self._check_anchors_recursive(ast.get_child(i)):
                     return True
         return False
 
-    def _extract_from_node(
-        self, ast: ASTNode[MutUntrackedOrigin], mut info: LiteralInfo
-    ):
+    def _extract_from_node(self, ast: ASTNode, mut info: LiteralInfo):
         """Extract literals from a specific AST node."""
-        if ast.type == RE:
+        if ast.type == .root:
             # Process root node children
             for i in range(ast.get_children_len()):
                 self._extract_from_node(ast.get_child(i), info)
 
-        elif ast.type == GROUP:
+        elif ast.type == .group:
             # Check if this is a literal group
             var literal_text = self._extract_literal_sequence(ast)
-            if len(literal_text) > 0:
+            if literal_text.byte_length() > 0:
                 info.required_literals.append(literal_text)
                 # If it's at the beginning, it's also a prefix
                 if self._is_at_beginning(ast):
@@ -176,11 +174,11 @@ struct LiteralExtractor:
                 for i in range(ast.get_children_len()):
                     self._extract_from_node(ast.get_child(i), info)
 
-        elif ast.type == OR:
+        elif ast.type == .alternation:
             # Extract common prefixes from alternation branches
             self._extract_alternation_literals(ast, info)
 
-        elif ast.type == ELEMENT:
+        elif ast.type == .element:
             # Single character literal
             if ast.min == 1 and ast.max == 1:
                 var char_value = ast.get_value()
@@ -192,24 +190,22 @@ struct LiteralExtractor:
                     if self._is_at_end(ast):
                         info.literal_suffixes.append(char_str)
 
-    def _extract_literal_sequence(
-        self, ast: ASTNode[MutUntrackedOrigin]
-    ) -> String:
+    def _extract_literal_sequence(self, ast: ASTNode) -> String:
         """Extract literal string from a sequence of ELEMENT nodes."""
-        if ast.type == ELEMENT:
+        if ast.type == .element:
             if ast.min == 1 and ast.max == 1:
                 var char_value = ast.get_value()
                 if char_value:
                     return String(char_value.value())
             return EMPTY_STRING
 
-        elif ast.type == GROUP:
+        elif ast.type == .group:
             var result = String()
             for i in range(ast.get_children_len()):
                 var child_literal = self._extract_literal_sequence(
                     ast.get_child(i)
                 )
-                if len(child_literal) == 0:
+                if child_literal.byte_length() == 0:
                     return EMPTY_STRING  # Non-literal child found
                 result += child_literal
             return result^
@@ -217,7 +213,7 @@ struct LiteralExtractor:
         return EMPTY_STRING
 
     def _extract_alternation_literals(
-        self, ast: ASTNode[MutUntrackedOrigin], mut info: LiteralInfo
+        self, ast: ASTNode, mut info: LiteralInfo
     ):
         """Extract literals from alternation patterns (a|b|c)."""
         var branches = List[String]()
@@ -229,7 +225,7 @@ struct LiteralExtractor:
         # Check if all branches are literals
         var all_literal = True
         for branch in branches:
-            if len(branch) == 0:
+            if branch.byte_length() == 0:
                 all_literal = False
                 break
 
@@ -240,19 +236,19 @@ struct LiteralExtractor:
 
             # Check for common prefix among all branches
             var common_prefix = self._compute_common_prefix(branches)
-            if len(common_prefix) > 0:
+            if common_prefix.byte_length() > 0:
                 info.literal_prefixes.append(common_prefix)
 
             # Check for common suffix among all branches
             var common_suffix = self._compute_common_suffix(branches)
-            if len(common_suffix) > 0:
+            if common_suffix.byte_length() > 0:
                 info.literal_suffixes.append(common_suffix)
 
     def _collect_alternation_branches(
-        self, ast: ASTNode[MutUntrackedOrigin], mut branches: List[String]
+        self, ast: ASTNode, mut branches: List[String]
     ):
         """Collect literal branches from alternation tree."""
-        if ast.type == OR:
+        if ast.type == .alternation:
             # Process both children
             self._collect_alternation_branches(ast.get_child(0), branches)
             self._collect_alternation_branches(ast.get_child(1), branches)
@@ -268,12 +264,12 @@ struct LiteralExtractor:
 
         var prefix = String()
         var first_branch = branches[0]
-        var min_length = len(first_branch)
+        var min_length = first_branch.byte_length()
 
         # Find minimum length
         for i in range(1, len(branches)):
-            if len(branches[i]) < min_length:
-                min_length = len(branches[i])
+            if branches[i].byte_length() < min_length:
+                min_length = branches[i].byte_length()
 
         # Find common prefix
         var fb_ptr = first_branch.unsafe_ptr()
@@ -301,12 +297,12 @@ struct LiteralExtractor:
 
         var suffix = String()
         var first_branch = branches[0]
-        var min_length = len(first_branch)
+        var min_length = first_branch.byte_length()
 
         # Find minimum length
         for i in range(1, len(branches)):
-            if len(branches[i]) < min_length:
-                min_length = len(branches[i])
+            if branches[i].byte_length() < min_length:
+                min_length = branches[i].byte_length()
 
         if min_length == 0:
             return EMPTY_STRING
@@ -314,30 +310,35 @@ struct LiteralExtractor:
         # Find common suffix (work backwards)
         var fb_ptr = first_branch.unsafe_ptr()
         for pos in range(1, min_length + 1):
-            var char_at_pos = Int(fb_ptr[unsafe_offset=len(first_branch) - pos])
+            var char_at_pos = Int(
+                fb_ptr[unsafe_offset=first_branch.byte_length() - pos]
+            )
             var all_match = True
 
             for i in range(1, len(branches)):
                 var branch = branches[i]
                 var br_ptr = branch.unsafe_ptr()
-                if Int(br_ptr[unsafe_offset=len(branch) - pos]) != char_at_pos:
+                if (
+                    Int(br_ptr[unsafe_offset=branch.byte_length() - pos])
+                    != char_at_pos
+                ):
                     all_match = False
                     break
 
             if all_match:
-                suffix = chr(char_at_pos) + suffix
+                suffix = String(chr(char_at_pos), suffix)
             else:
                 break
 
         return suffix^
 
-    def _is_at_beginning(self, ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+    def _is_at_beginning(self, ast: ASTNode) -> Bool:
         """Check if this node is at the beginning of the pattern."""
         # Simplified check - in a full implementation, this would check
         # the position within the parent's children
         return True  # Conservative approach for now
 
-    def _is_at_end(self, ast: ASTNode[MutUntrackedOrigin]) -> Bool:
+    def _is_at_end(self, ast: ASTNode) -> Bool:
         """Check if this node is at the end of the pattern."""
         # Simplified check - in a full implementation, this would check
         # the position within the parent's children
@@ -348,7 +349,7 @@ trait PrefilterMatcher:
     """Interface for prefilter matchers that quickly identify candidate positions.
     """
 
-    def find_candidates(self, text: StringSlice) -> List[Int]:
+    def find_candidates(self, text: StringSpan) -> List[Int]:
         """Find candidate positions where the full regex might match.
 
         Args:
@@ -360,7 +361,7 @@ trait PrefilterMatcher:
         ...
 
     def find_first_candidate(
-        self, text: StringSlice, start: Int = 0
+        self, text: StringSpan, start: Int = 0
     ) -> Optional[Int]:
         """Find the first candidate position at or after start.
 
@@ -403,14 +404,13 @@ struct MemchrPrefilter(Copyable, Movable, PrefilterMatcher):
         self.literal = move.literal^
         self.is_prefix = move.is_prefix
 
-    def find_candidates(self, text: StringSlice) -> List[Int]:
+    def find_candidates(self, text: StringSpan) -> List[Int]:
         """Find all candidate positions of the literal in text."""
         var candidates = List[Int]()
         var start = 0
 
         while start < text.byte_length():
-            var pos = text.find(self.literal, start)
-            if pos == -1:
+            guard case .some(pos) = text.find(self.literal, start) else:
                 break
             candidates.append(pos)
             start = pos + 1
@@ -418,16 +418,13 @@ struct MemchrPrefilter(Copyable, Movable, PrefilterMatcher):
         return candidates^
 
     def find_first_candidate(
-        self, text: StringSlice, start: Int = 0
+        self, text: StringSpan, start: Int = 0
     ) -> Optional[Int]:
         """Find the first occurrence of the literal at or after start."""
         if start >= text.byte_length():
             return None
 
-        var pos = text.find(self.literal, start)
-        if pos == -1:
-            return None
-        return pos
+        return text.find(self.literal, start)
 
 
 struct ExactLiteralMatcher(PrefilterMatcher):
@@ -444,16 +441,15 @@ struct ExactLiteralMatcher(PrefilterMatcher):
         """
         self.literals = literals^
 
-    def find_candidates(self, text: StringSlice) -> List[Int]:
+    def find_candidates(self, text: StringSpan) -> List[Int]:
         """Find all positions where any of the literals match exactly."""
         var candidates = List[Int]()
 
         for literal in self.literals:
             var start = 0
 
-            while start <= len(text) - len(literal):
-                var pos = text.find(literal, start)
-                if pos == -1:
+            while start <= text.byte_length() - literal.byte_length():
+                guard case .some(pos) = text.find(literal, start) else:
                     break
                 # Verify this is a complete match (for anchored patterns)
                 candidates.append(pos)
@@ -462,18 +458,17 @@ struct ExactLiteralMatcher(PrefilterMatcher):
         return candidates^
 
     def find_first_candidate(
-        self, text: StringSlice, start: Int = 0
+        self, text: StringSpan, start: Int = 0
     ) -> Optional[Int]:
         """Find the first exact literal match at or after start."""
         var best_pos: Optional[Int] = None
 
         for literal in self.literals:
-            if start + len(literal) > len(text):
+            if start + literal.byte_length() > text.byte_length():
                 continue
 
-            var pos = text.find(literal, start)
-            if pos != -1:
-                if not best_pos or pos < best_pos.value():
+            if case .some(pos) = text.find(literal, start):
+                if pos < best_pos.or_else(Int.max):
                     best_pos = pos
 
         return best_pos
@@ -496,17 +491,15 @@ def create_prefilter(literal_info: LiteralInfo) -> Optional[MemchrPrefilter]:
 
     # Use the best required literal for prefiltering
     var best_literal = literal_info.get_best_required_literal()
-    if best_literal:
-        var literal = best_literal.value()
+    if case .some(literal) = best_literal:
         # Only use literals that are long enough to be effective
-        if len(literal) >= 2:
+        if literal.byte_length() >= 2:
             return MemchrPrefilter(literal, False)
 
     # Use the best prefix if available
     var best_prefix = literal_info.get_best_prefix()
-    if best_prefix:
-        var prefix = best_prefix.value()
-        if len(prefix) >= 2:
+    if case .some(prefix) = best_prefix:
+        if prefix.byte_length() >= 2:
             return MemchrPrefilter(prefix, True)
 
     return None

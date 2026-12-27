@@ -100,10 +100,10 @@ def main():
             var complexity = compiled.matcher.get_complexity()
 
             var complexity_str: String
-            if complexity.value == 0:  # SIMPLE
+            if complexity == .simple:  # SIMPLE
                 complexity_str = "SIMPLE"
                 simple_count += 1
-            elif complexity.value == 1:  # MEDIUM
+            elif complexity == .medium:  # MEDIUM
                 complexity_str = "MEDIUM"
                 medium_count += 1
             else:  # COMPLEX
@@ -116,58 +116,64 @@ def main():
                 nfa_count += 1
 
             print(
-                "  "
-                + name
-                + ": "
-                + pattern
-                + " -> "
-                + engine
-                + " ("
-                + complexity_str
-                + ")"
+                "  ",
+                name,
+                ": ",
+                pattern,
+                " -> ",
+                engine,
+                " (",
+                complexity_str,
+                ")",
+                sep="",
             )
         except e:
-            print("  " + name + ": " + pattern + " -> ERROR")
+            print("  ", name, ": ", pattern, " -> ERROR", sep="")
 
     print("")
     print("=== SUMMARY ===")
-    print("Total patterns analyzed: " + String(len(patterns)))
+    print("Total patterns analyzed: ", len(patterns), sep="")
     print(
-        "DFA engine used: "
-        + String(dfa_count)
-        + " patterns ("
-        + String(Int(100 * dfa_count / len(patterns)))
-        + "%)"
+        "DFA engine used: ",
+        dfa_count,
+        " patterns (",
+        Int(100 * dfa_count / len(patterns)),
+        "%)",
+        sep="",
     )
     print(
-        "NFA engine used: "
-        + String(nfa_count)
-        + " patterns ("
-        + String(Int(100 * nfa_count / len(patterns)))
-        + "%)"
+        "NFA engine used: ",
+        nfa_count,
+        " patterns (",
+        Int(100 * nfa_count / len(patterns)),
+        "%)",
+        sep="",
     )
     print("")
     print("Complexity breakdown:")
     print(
-        "  SIMPLE: "
-        + String(simple_count)
-        + " patterns ("
-        + String(Int(100 * simple_count / len(patterns)))
-        + "%)"
+        "  SIMPLE: ",
+        simple_count,
+        " patterns (",
+        Int(100 * simple_count / len(patterns)),
+        "%)",
+        sep="",
     )
     print(
-        "  MEDIUM: "
-        + String(medium_count)
-        + " patterns ("
-        + String(Int(100 * medium_count / len(patterns)))
-        + "%)"
+        "  MEDIUM: ",
+        medium_count,
+        " patterns (",
+        Int(100 * medium_count / len(patterns)),
+        "%)",
+        sep="",
     )
     print(
-        "  COMPLEX: "
-        + String(complex_count)
-        + " patterns ("
-        + String(Int(100 * complex_count / len(patterns)))
-        + "%)"
+        "  COMPLEX: ",
+        complex_count,
+        " patterns (",
+        Int(100 * complex_count / len(patterns)),
+        "%)",
+        sep="",
     )
 
     print("")

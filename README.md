@@ -5,7 +5,7 @@ Regular Expressions Library for Mojo
 
 It aims to provide a similar interface as the [re](https://docs.python.org/3/library/re.html) stdlib package while leveraging Mojo's performance capabilities.
 
-Beats Python's C-based `re` module on 96% of benchmarks. Beats Rust's `regex` crate on 61%.
+Faster than Python's C-based `re` module on all 76 shared benchmarks, and than Rust's `regex` crate on about 85%.
 
 ## Installation
 
@@ -42,6 +42,11 @@ print(cleaned)  # "hello world"
 # Capture group interpolation
 var formatted = sub("(\\d{3})(\\d{3})(\\d{4})", "\\1-\\2-\\3", "6502530000")
 print(formatted)  # "650-253-0000"
+
+# Splitting (re.split equivalent)
+var fields = split("\\s*,\\s*", "a, b ,c,  d")
+for f in fields:
+    print(f)  # "a" "b" "c" "d"
 ```
 
 ## Compile-time patterns (experimental)
@@ -74,7 +79,7 @@ the design and the verified envelope.
 
 ## Performance
 
-See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for detailed results across 80 benchmarks comparing Mojo, Python, and Rust.
+See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for detailed results across 76 benchmarks comparing Mojo, Python, and Rust. `python3 benchmarks/compare_all.py` measures them again.
 
 ## Building and Testing
 
@@ -82,21 +87,40 @@ See [benchmarks/results/comparison.md](benchmarks/results/comparison.md) for det
 # Run tests
 pixi run test
 
+# Compare random patterns against Python's `re`
+pixi run fuzz
+
 # Run benchmarks
 pixi run mojo run -I src benchmarks/bench_engine.mojo
 ```
 
 ## Missing Features
 
+Patterns using any of these raise an error instead of matching something else:
+
 - Named groups (`(?<name>...)`)
 - Case insensitive matching
-- String splitting (`split()`)
 - Non-greedy quantifiers (`*?`, `+?`, `??`)
 - Word boundaries (`\b`, `\B`)
 - Unicode character classes (`\p{L}`, `\p{N}`)
 - Multiline mode, dot-all mode
 - Lookahead / lookbehind
 - Negated predefined classes (`\S`, `\D`, `\W`)
+- Backreferences in the pattern (`(a)\1`)
+- Possessive quantifiers (`a++`)
+- Non-ASCII characters inside a class (`[áé]`)
+
+## Differences from Python's `re`
+
+Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
+
+- `.` and negated classes match one byte, so they can split a non-ASCII
+  character. `\w` and `\s` are ASCII only.
+- `$` matches at the very end only, not before a trailing newline.
+- After an empty match, `findall` resumes one byte later. `re` first tries a
+  non-empty match at the same position.
+- A repeated group whose body can match nothing, like `(a?)*`, may match more
+  than in `re`, which leaves the loop at the first empty repetition.
 
 See [docs/roadmap-1.0.md](docs/roadmap-1.0.md) for which of these gate a
 stable 1.0 release and in what order they are planned.

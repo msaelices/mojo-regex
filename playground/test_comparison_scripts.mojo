@@ -34,30 +34,32 @@ def main():
             var complexity = compiled.matcher.get_complexity()
 
             var complexity_str: String
-            if complexity.value == 0:
+            if complexity == .simple:
                 complexity_str = "SIMPLE"
-            elif complexity.value == 1:
+            elif complexity == .medium:
                 complexity_str = "MEDIUM"
             else:
                 complexity_str = "COMPLEX"
 
             print(
-                "[ENGINE] "
-                + name
-                + " -> Pattern: '"
-                + pattern
-                + "' | Engine: "
-                + engine_type
-                + " | Complexity: "
-                + complexity_str
+                "[ENGINE] ",
+                name,
+                " -> Pattern: '",
+                pattern,
+                "' | Engine: ",
+                engine_type,
+                " | Complexity: ",
+                complexity_str,
+                sep="",
             )
         except e:
             print(
-                "[ENGINE] "
-                + name
-                + " -> Pattern: '"
-                + pattern
-                + "' | Engine: ERROR"
+                "[ENGINE] ",
+                name,
+                " -> Pattern: '",
+                pattern,
+                "' | Engine: ERROR",
+                sep="",
             )
 
     print("")

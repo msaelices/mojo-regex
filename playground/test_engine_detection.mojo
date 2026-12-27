@@ -34,15 +34,21 @@ def main():
             var engine = compiled.matcher.get_engine_type()
             var stats = compiled.get_stats()
             print(
-                "  Pattern: '"
-                + pattern
-                + "' -> Engine: "
-                + engine
-                + " | "
-                + stats
+                "  Pattern: '",
+                pattern,
+                "' -> Engine: ",
+                engine,
+                " | ",
+                stats,
+                sep="",
             )
         except e:
-            print("  Pattern: '" + pattern + "' -> ERROR: compilation failed")
+            print(
+                "  Pattern: '",
+                pattern,
+                "' -> ERROR: compilation failed",
+                sep="",
+            )
 
     print("")
     print("Expected NFA patterns:")
@@ -53,15 +59,21 @@ def main():
             var engine = compiled.matcher.get_engine_type()
             var stats = compiled.get_stats()
             print(
-                "  Pattern: '"
-                + pattern
-                + "' -> Engine: "
-                + engine
-                + " | "
-                + stats
+                "  Pattern: '",
+                pattern,
+                "' -> Engine: ",
+                engine,
+                " | ",
+                stats,
+                sep="",
             )
         except e:
-            print("  Pattern: '" + pattern + "' -> ERROR: compilation failed")
+            print(
+                "  Pattern: '",
+                pattern,
+                "' -> ERROR: compilation failed",
+                sep="",
+            )
 
     print("")
     print("=== ENGINE DETECTION TEST COMPLETE ===")

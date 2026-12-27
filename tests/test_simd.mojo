@@ -153,9 +153,7 @@ def test_whitespace() raises:
 def test_simd_string_search() raises:
     """Test SIMD-accelerated string search."""
     var pattern = "hello"
-    var pattern_span = Span[Byte](
-        unsafe_ptr=pattern.unsafe_ptr(), length=pattern.byte_length()
-    )
+    var pattern_span = pattern.as_bytes()
 
     # Test basic search
     assert_equal(simd_search(pattern_span, "hello world"), 0)
@@ -169,9 +167,7 @@ def test_simd_string_search() raises:
 def test_simd_string_search_all() raises:
     """Test finding all occurrences with SIMD string search."""
     var pattern = "ll"
-    var pattern_span = Span[Byte](
-        unsafe_ptr=pattern.unsafe_ptr(), length=pattern.byte_length()
-    )
+    var pattern_span = pattern.as_bytes()
     var text = "hello world, all well"
 
     # Find all non-overlapping occurrences manually using simd_search
@@ -195,9 +191,7 @@ def test_simd_string_search_all() raises:
 def test_simd_string_search_empty() raises:
     """Test SIMD string search with empty pattern."""
     var pattern = ""
-    var pattern_span = Span[Byte](
-        unsafe_ptr=pattern.unsafe_ptr(), length=pattern.byte_length()
-    )
+    var pattern_span = pattern.as_bytes()
 
     # Empty pattern should match at any position
     assert_equal(simd_search(pattern_span, "hello"), 0)
@@ -207,9 +201,7 @@ def test_simd_string_search_empty() raises:
 def test_simd_string_search_single_char() raises:
     """Test SIMD string search with single character."""
     var pattern = "a"
-    var pattern_span = Span[Byte](
-        unsafe_ptr=pattern.unsafe_ptr(), length=pattern.byte_length()
-    )
+    var pattern_span = pattern.as_bytes()
 
     assert_equal(simd_search(pattern_span, "banana"), 1)
     assert_equal(simd_search(pattern_span, "hello"), -1)

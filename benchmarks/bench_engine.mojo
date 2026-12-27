@@ -159,19 +159,33 @@ def _find_median(mut times: List[Float64]) -> Float64:
     return (times[n // 2 - 1] + times[n // 2]) / 2.0
 
 
+def _pad_to(width: Int, used: Int) -> String:
+    """Return the spaces needed to pad `used` columns out to `width` (never
+    negative)."""
+    var n = width - used
+    return " " * n if n > 0 else ""
+
+
 def _print_result(name: String, median_ms: Float64, total_iters: Int):
     """Print benchmark result in table format."""
-    var padded_name = name + " " * (25 - name.byte_length())
+    var mstr = String(median_ms)
+    # Truncate to the column width without over-slicing: `[byte=:24]` on a
+    # shorter string is an out-of-bounds slice under Mojo 1.0.0.
+    var take = 24 if mstr.byte_length() > 24 else mstr.byte_length()
+    var mcol = String(mstr[byte=0:take])
+    var iters = String(total_iters)
     print(
-        "| "
-        + padded_name
-        + " | "
-        + String(median_ms)[byte=:24]
-        + " " * (25 - String(median_ms)[byte=:24].byte_length())
-        + " | "
-        + String(total_iters)
-        + " " * (6 - String(total_iters).byte_length())
-        + " |"
+        "| ",
+        name,
+        _pad_to(25, name.byte_length()),
+        " | ",
+        mcol,
+        _pad_to(25, mcol.byte_length()),
+        " | ",
+        iters,
+        _pad_to(6, iters.byte_length()),
+        " |",
+        sep="",
     )
 
 
@@ -187,7 +201,7 @@ def benchmark_match_first(
     # Pre-compile regex outside timing loop
     var compiled = compile_regex(pattern)
     var stats = compiled.get_stats()
-    print("[ENGINE] " + name + " -> " + stats)
+    print(t"[ENGINE] {name} -> {stats}")
 
     # Warmup with compiled regex
     for _ in range(WARMUP_ITERATIONS):
@@ -239,7 +253,7 @@ def benchmark_search(
 
     var compiled = compile_regex(pattern)
     var stats = compiled.get_stats()
-    print("[ENGINE] " + name + " -> " + stats)
+    print(t"[ENGINE] {name} -> {stats}")
 
     # Warmup with compiled regex
     for _ in range(WARMUP_ITERATIONS):
@@ -297,7 +311,7 @@ def benchmark_search_comptime[
     var min_sample_ns = _min_sample_ns()
     var target_runtime_ns = _target_runtime_ns()
 
-    print("[ENGINE] " + name + " -> Pattern: '" + pattern + "', comptime API")
+    print(t"[ENGINE] {name} -> Pattern: '{pattern}', comptime API")
 
     for _ in range(WARMUP_ITERATIONS):
         _ = ct_search[pattern](text)
@@ -350,7 +364,7 @@ def benchmark_search_runtime_api(
     var min_sample_ns = _min_sample_ns()
     var target_runtime_ns = _target_runtime_ns()
 
-    print("[ENGINE] " + name + " -> Pattern: '" + pattern + "', runtime API")
+    print(t"[ENGINE] {name} -> Pattern: '{pattern}', runtime API")
 
     for _ in range(WARMUP_ITERATIONS):
         _ = runtime_search(pattern, text)
@@ -400,7 +414,7 @@ def benchmark_findall(
 
     var compiled = compile_regex(pattern)
     var stats = compiled.get_stats()
-    print("[ENGINE] " + name + " -> " + stats)
+    print(t"[ENGINE] {name} -> {stats}")
 
     # Warmup with compiled regex
     for _ in range(WARMUP_ITERATIONS):
@@ -450,7 +464,7 @@ def benchmark_is_match(
 
     var compiled = compile_regex(pattern)
     var stats = compiled.get_stats()
-    print("[ENGINE] " + name + " -> " + stats)
+    print(t"[ENGINE] {name} -> {stats}")
 
     # Warmup with compiled regex
     for _ in range(WARMUP_ITERATIONS):
@@ -560,14 +574,14 @@ def main() raises:
         )
     var filter = _arg_value("--filter=")
     if filter.byte_length() > 0:
-        print("Filter: only running benchmarks matching '" + filter + "'")
+        print(t"Filter: only running benchmarks matching '{filter}'")
     print()
 
     # Prepare test data - same as original benchmarks
     var text_1000 = make_test_string(1000)
     var text_5000 = make_test_string(5000)
     var text_10000 = make_test_string(10000)
-    var text_range_10000 = make_test_string(10000) + "0123456789"
+    var text_range_10000 = String(make_test_string(10000), "0123456789")
 
     # Add hello to texts to ensure literal matches
     text_1000 += "hello world"
@@ -953,7 +967,7 @@ def main() raises:
     benchmark_findall(
         "optimize_large_quantifiers",
         "[A-Z]{10,20}[0-9]{15,25}",
-        "PREFIX" + "A" * 15 + "1" * 20 + "SUFFIX " * 50,
+        String("PREFIX", "A" * 15, "1" * 20, "SUFFIX " * 50),
         100,
     )
     benchmark_findall(
@@ -964,7 +978,9 @@ def main() raises:
     )
 
     # ===== is_match (Bool-only) Benchmarks =====
-    var text_digits_10000 = "0123456789" * 1000 + "abcdefghijklmnopqrstuvwxyz"
+    var text_digits_10000 = String(
+        "0123456789" * 1000, "abcdefghijklmnopqrstuvwxyz"
+    )
     benchmark_is_match("is_match_lowercase", "[a-z]+", text_range_10000, 1000)
     benchmark_is_match("is_match_digits", "[0-9]+", text_digits_10000, 1000)
     benchmark_is_match(
@@ -1054,7 +1070,7 @@ def main() raises:
     )  # ~1800 bytes
     var sparse_phone_text = String()
     for _ in range(20):
-        sparse_phone_text += filler + "Call 555-123-4567 now. "
+        sparse_phone_text.write(filler, "Call 555-123-4567 now. ")
 
     benchmark_findall(
         "sparse_phone_findall",
@@ -1065,19 +1081,19 @@ def main() raises:
     benchmark_search(
         "sparse_phone_search",
         "\\(\\d{3}\\)\\s\\d{3}-\\d{4}",
-        filler * 50 + "(555) 123-4567" + filler * 50,
+        String(filler * 50, "(555) 123-4567", filler * 50),
         5,
     )
     benchmark_findall(
         "sparse_email_findall",
         "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}",
-        (filler + "Contact admin@example.com for details. ") * 10,
+        String(filler, "Contact admin@example.com for details. ") * 10,
         5,
     )
     # Sparse match with NFA/lazy-DFA pattern (flexible phone with optional parens)
     var sparse_flex_text = String()
     for _ in range(10):
-        sparse_flex_text += filler + "Reach us at (555) 123-4567 today. "
+        sparse_flex_text.write(filler, "Reach us at (555) 123-4567 today. ")
     benchmark_findall(
         "sparse_flex_phone_findall",
         "\\(?\\d{3}\\)?[\\s.-]?\\d{3}[\\s.-]?\\d{4}",

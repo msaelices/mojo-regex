@@ -15,14 +15,14 @@ def test_pattern_analyzer_simple_literal_basic() raises:
     var analyzer = PatternAnalyzer()
     var ast = parse("hello")
     var complexity = analyzer.classify(ast)
-    assert_equal(complexity.value, PatternComplexity.SIMPLE)
+    assert_equal(complexity, PatternComplexity.simple)
 
 
 def test_pattern_analyzer_simple_literal_start_anchor() raises:
     """Test pattern analyzer with literal and start anchor."""
     var analyzer = PatternAnalyzer()
     var ast = parse("^hello")
-    assert_equal(analyzer.classify(ast).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_simple_literal_end_anchor() raises:
@@ -30,7 +30,7 @@ def test_pattern_analyzer_simple_literal_end_anchor() raises:
     var analyzer = PatternAnalyzer()
     var ast = parse("hello$")
     var complexity = analyzer.classify(ast)
-    assert_equal(complexity.value, PatternComplexity.SIMPLE)
+    assert_equal(complexity, PatternComplexity.simple)
 
 
 def test_pattern_analyzer_simple_quantifiers() raises:
@@ -39,47 +39,47 @@ def test_pattern_analyzer_simple_quantifiers() raises:
 
     # Simple quantifiers should be classified as SIMPLE
     var ast1 = parse("a*")
-    assert_equal(analyzer.classify(ast1).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast1), PatternComplexity.simple)
 
     var ast2 = parse("a+")
-    assert_equal(analyzer.classify(ast2).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast2), PatternComplexity.simple)
 
     var ast3 = parse("a?")
-    assert_equal(analyzer.classify(ast3).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast3), PatternComplexity.simple)
 
     var ast4 = parse("a{3}")
-    assert_equal(analyzer.classify(ast4).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast4), PatternComplexity.simple)
 
     var ast5 = parse("a{2,5}")
-    assert_equal(analyzer.classify(ast5).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast5), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_character_class_basic() raises:
     """Test pattern analyzer with basic character class."""
     var analyzer = PatternAnalyzer()
     var ast = parse("[a-z]")
-    assert_equal(analyzer.classify(ast).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_character_class_plus() raises:
     """Test pattern analyzer with character class and plus quantifier."""
     var analyzer = PatternAnalyzer()
     var ast = parse("[a-z]+")
-    assert_equal(analyzer.classify(ast).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_character_class_star() raises:
     """Test pattern analyzer with character class and star quantifier."""
     var analyzer = PatternAnalyzer()
     var ast = parse("[0-9]*")
-    assert_equal(analyzer.classify(ast).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_character_class_negated() raises:
     """Test pattern analyzer with negated character class."""
     var analyzer = PatternAnalyzer()
     var ast = parse("[^a-z]")
-    assert_equal(analyzer.classify(ast).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_medium_groups() raises:
@@ -87,7 +87,7 @@ def test_pattern_analyzer_medium_groups() raises:
     var analyzer = PatternAnalyzer()
     # Simple quantified groups are now SIMPLE (can use DFA)
     var ast1 = parse("(abc)+")
-    assert_equal(analyzer.classify(ast1).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(ast1), PatternComplexity.simple)
 
 
 def test_pattern_analyzer_medium_alternation() raises:
@@ -97,10 +97,7 @@ def test_pattern_analyzer_medium_alternation() raises:
     var ast2 = parse("a|b|c")
     var complexity2 = analyzer.classify(ast2)
     # This could be SIMPLE or MEDIUM depending on implementation
-    assert_true(
-        complexity2.value == PatternComplexity.SIMPLE
-        or complexity2.value == PatternComplexity.MEDIUM
-    )
+    assert_true(complexity2 == .simple or complexity2 == .medium)
 
 
 def test_is_literal_pattern_hello() raises:
@@ -217,25 +214,25 @@ def test_pattern_has_anchors_both() raises:
 def test_wildcard_classification_basic() raises:
     """Test classification of basic wildcard pattern."""
     var analyzer = PatternAnalyzer()
-    assert_equal(analyzer.classify(parse(".")).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(parse(".")), PatternComplexity.simple)
 
 
 def test_wildcard_classification_star() raises:
     """Test classification of wildcard with star quantifier."""
     var analyzer = PatternAnalyzer()
-    assert_equal(analyzer.classify(parse(".*")).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(parse(".*")), PatternComplexity.simple)
 
 
 def test_wildcard_classification_plus() raises:
     """Test classification of wildcard with plus quantifier."""
     var analyzer = PatternAnalyzer()
-    assert_equal(analyzer.classify(parse(".+")).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(parse(".+")), PatternComplexity.simple)
 
 
 def test_wildcard_classification_question() raises:
     """Test classification of wildcard with question quantifier."""
     var analyzer = PatternAnalyzer()
-    assert_equal(analyzer.classify(parse(".?")).value, PatternComplexity.SIMPLE)
+    assert_equal(analyzer.classify(parse(".?")), PatternComplexity.simple)
 
 
 def test_space_classification() raises:
@@ -243,15 +240,9 @@ def test_space_classification() raises:
     var analyzer = PatternAnalyzer()
 
     # Whitespace patterns should be SIMPLE
-    assert_equal(
-        analyzer.classify(parse("\\s")).value, PatternComplexity.SIMPLE
-    )
-    assert_equal(
-        analyzer.classify(parse("\\s*")).value, PatternComplexity.SIMPLE
-    )
-    assert_equal(
-        analyzer.classify(parse("\\s+")).value, PatternComplexity.SIMPLE
-    )
+    assert_equal(analyzer.classify(parse("\\s")), PatternComplexity.simple)
+    assert_equal(analyzer.classify(parse("\\s*")), PatternComplexity.simple)
+    assert_equal(analyzer.classify(parse("\\s+")), PatternComplexity.simple)
 
 
 def test_complex_quantifiers() raises:
@@ -261,14 +252,11 @@ def test_complex_quantifiers() raises:
     # Large quantifiers should be MEDIUM or COMPLEX
     var ast1 = parse("a{50,100}")
     var complexity1 = analyzer.classify(ast1)
-    assert_true(
-        complexity1.value == PatternComplexity.MEDIUM
-        or complexity1.value == PatternComplexity.COMPLEX
-    )
+    assert_true(complexity1 == .medium or complexity1 == .complex)
 
     # Very large quantifiers should be COMPLEX
     var ast2 = parse("a{1000,2000}")
-    assert_equal(analyzer.classify(ast2).value, PatternComplexity.COMPLEX)
+    assert_equal(analyzer.classify(ast2), PatternComplexity.complex)
 
 
 def main() raises:

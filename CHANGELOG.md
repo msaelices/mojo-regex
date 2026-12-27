@@ -1,6 +1,49 @@
 # Changelog
 
+## v0.22.1 (2026-12-24)
+
+### Results that silently differed from Python's `re`
+
+Fuzzing against `re` showed that about 4% of random cases gave another result. After this change, 180,000 cases agree, except for the differences listed in the README.
+
+- **Unsupported syntax now raises** instead of matching something else: `\b`, `\D`, `\W`, `\S`, backreferences, `(?i)` and other `(?...)` groups, lookarounds, `a+?`, `a++` and non-ASCII characters in a class. So do invalid patterns such as `*a`, `a**` or `a\`. **Code that used these patterns without noticing will start to fail.**
+- `[áé]` and `a{2,1}` crashed the process. They raise too.
+- `ab*` was read as `(ab)*`, `(ab)+` split its matches, `\d{3,}` accepted shorter runs, `^\w` matched anywhere in `findall`, `\w$` found nothing, `.*` crossed newlines and `aa` overlapped with itself.
+- Classes: escapes (`[^\d]`, `[\d-]`, `[\]]`), special characters (`[a|b]`, `[(]`) and a leading `]` now work. `[a-zA-Z0-9._%]` no longer accepts `-`.
+- New escapes: `\n`, `\r`, `\f`, `\v`, `\a`, `\0` and `\xhh` (ASCII).
+- `a|ab` prefers the first branch, as in Python. It used to return the longest match.
+- `sub()`: empty matches repeated or misplaced text, and `\1` was wrong for patterns such as `(b)-?`.
+
+The DFA had a compiler for each pattern shape, and most of the bugs were there. They are replaced with one subset construction over the PikeVM program, which the lazy DFA and the capture groups share, so `dfa.mojo` goes from 3,486 to about 750 lines. The OnePass engine is gone, as the lazy DFA now handles `$`.
+
+`pixi run fuzz` compares random patterns with `re`, and runs in CI.
+
+Stable bench, 3-run medians over 92 benchmarks: 4% faster on average (geometric mean ratio 0.961) leaving out `.*`, which goes from 2 to 204 ns because it now looks for newlines. `ultra_dense_quantifiers` is 2.6x slower, as it now tries every possible start around a separator. `sub()` with variable-width groups is about 1.3x slower.
+
+### Fewer temporary strings
+
+`sub()` with group references writes into the result directly instead of building a string per match, which makes the `sub_group_*` benchmarks about 10% faster. Strings built with `+` now use t-strings, `String(a, b)` or `write()`, in the tests and benchmarks too.
+
+## v0.22.0 (2026-12-23)
+
+### Mojo 1.3.0, recursive AST and enums (PR #186)
+
+- Moves to **Mojo 1.3.0** (pin `mojo ==1.3.0`), which is now required; stay on v0.21.0 for Mojo 1.0.0. The regex functions keep the same names and arguments. `mojo package` is deprecated, so CI builds a `.mojoc` with `mojo precompile`.
+- `ASTNode` is an owned recursive value (`List[Self]` children) instead of a 560 byte handle into a leaked arena. 20,000 parses grew the process by 472 MiB before and by 4 KiB now, and sequences are no longer limited to 256 elements.
+- Node kinds, range kinds, opcodes, token kinds, SIMD matcher kinds and `PatternComplexity` are enums dispatched with exhaustive `match`.
+- Fixes: `|` and other empty alternations crashed the process, `\t` matched a backslash instead of a tab, and `sub()` applied a stale template when a replacement buffer was reused.
+- Stable bench, 5-run medians over 88 benchmarks against 1.0.0: overall a tie (geometric mean ratio 0.984, within run-to-run noise), with 18 faster and 24 slower by more than 10%. The slowest (`*_quantifiers`, up to 1.5x) are branch alignment on a CPU with the JCC erratum: with branches aligned that group is 6% faster than before. `literal_prefix_long` is slower because of the standard library `find`.
+
 ## v0.21.0 (2026-08-01)
+
+### `split()` (PR #182)
+
+- New top-level `split(pattern, text, maxsplit=0)`, equivalent to Python's `re.split`: it returns the text between matches, with empty fields for adjacent, leading and trailing separators. A negative `maxsplit` performs no split, as in Python. Capture groups are not added to the result.
+
+### Packaging and benchmark fixes for Mojo 1.0.0 (PRs #183, #184)
+
+- `mojo package src/regex` failed under 1.0.0 with 33 errors, mostly `len()` on strings, which is now `byte_length()`. CI builds the package on every run so this cannot regress unnoticed (#184).
+- The benchmark harness no longer crashes on an out-of-bounds slice when printing a median (#183).
 
 ### Stable Mojo 1.0.0 (PR #180)
 
