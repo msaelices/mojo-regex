@@ -4,7 +4,7 @@ SIMD-optimized matchers for character classes using advanced byte lookup techniq
 Based on techniques from: http://0x80.pl/notesen/2018-10-18-simd-byte-lookup.html
 """
 
-from regex.aliases import SimdMatcherKind
+from regex.aliases import char, SimdMatcherKind
 from std.os import abort
 from std.sys.info import simd_width_of
 from std.ffi import _Global
@@ -149,9 +149,9 @@ def create_hex_digit_matcher() -> RangeBasedMatcher:
         Optimized matcher for hex digits.
     """
     var matcher = RangeBasedMatcher()
-    matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-    matcher.add_range(UInt8(ord("A")), UInt8(ord("F")))
-    matcher.add_range(UInt8(ord("a")), UInt8(ord("f")))
+    matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
+    matcher.add_range(UInt8(char["A"]), UInt8(char["F"]))
+    matcher.add_range(UInt8(char["a"]), UInt8(char["f"]))
     return matcher
 
 
@@ -245,7 +245,7 @@ def create_digit_matcher() -> RangeBasedMatcher:
         Optimized matcher for digits.
     """
     var matcher = RangeBasedMatcher()
-    matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+    matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
     return matcher
 
 
@@ -256,8 +256,8 @@ def create_alpha_matcher() -> RangeBasedMatcher:
         Optimized matcher for alphabetic characters.
     """
     var matcher = RangeBasedMatcher()
-    matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-    matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
+    matcher.add_range(UInt8(char["a"]), UInt8(char["z"]))
+    matcher.add_range(UInt8(char["A"]), UInt8(char["Z"]))
     return matcher
 
 
@@ -268,9 +268,9 @@ def create_alnum_matcher() -> RangeBasedMatcher:
         Optimized matcher for alphanumeric characters.
     """
     var matcher = RangeBasedMatcher()
-    matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-    matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-    matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+    matcher.add_range(UInt8(char["a"]), UInt8(char["z"]))
+    matcher.add_range(UInt8(char["A"]), UInt8(char["Z"]))
+    matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
     return matcher
 
 
@@ -363,9 +363,10 @@ def analyze_character_class_pattern(pattern: String) -> String:
         # Check if it's a simple range
         if pattern.startswith("[") and pattern.endswith("]") and "-" in pattern:
             var inner = pattern[byte = 1 : pattern.byte_length() - 1]
-            if inner.byte_length() == 3 and Int(
-                inner.unsafe_ptr()[unsafe_offset=1]
-            ) == ord("-"):
+            if (
+                inner.byte_length() == 3
+                and Int(inner.unsafe_ptr()[unsafe_offset=1]) == char["-"]
+            ):
                 return "range"
         return "lookup"
 
@@ -418,24 +419,24 @@ def _create_range_matcher_for_type(
 
     match matcher_type:
         case .digits:
-            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+            matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
         case .alpha:
-            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
+            matcher.add_range(UInt8(char["a"]), UInt8(char["z"]))
+            matcher.add_range(UInt8(char["A"]), UInt8(char["Z"]))
         case .alnum:
-            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+            matcher.add_range(UInt8(char["a"]), UInt8(char["z"]))
+            matcher.add_range(UInt8(char["A"]), UInt8(char["Z"]))
+            matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
         case .hex_digits:
-            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-            matcher.add_range(UInt8(ord("A")), UInt8(ord("F")))
-            matcher.add_range(UInt8(ord("a")), UInt8(ord("f")))
+            matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
+            matcher.add_range(UInt8(char["A"]), UInt8(char["F"]))
+            matcher.add_range(UInt8(char["a"]), UInt8(char["f"]))
         case .word_chars:
-            matcher.add_range(UInt8(ord("a")), UInt8(ord("z")))
-            matcher.add_range(UInt8(ord("A")), UInt8(ord("Z")))
-            matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
+            matcher.add_range(UInt8(char["a"]), UInt8(char["z"]))
+            matcher.add_range(UInt8(char["A"]), UInt8(char["Z"]))
+            matcher.add_range(UInt8(char["0"]), UInt8(char["9"]))
             matcher.add_range(
-                UInt8(ord("_")), UInt8(ord("_"))
+                UInt8(char["_"]), UInt8(char["_"])
             )  # Single character range for underscore
         case _:
             pass

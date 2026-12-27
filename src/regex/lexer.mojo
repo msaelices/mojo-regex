@@ -1,131 +1,97 @@
-from regex.aliases import (
-    CHAR_A,
-    CHAR_A_UPPER,
-    CHAR_ASTERISK,
-    CHAR_BACKSPACE,
-    CHAR_BEL,
-    CHAR_CIRCUMFLEX,
-    CHAR_COMMA,
-    CHAR_CR,
-    CHAR_DASH,
-    CHAR_DIGIT,
-    CHAR_WORD,
-    CHAR_DOT,
-    CHAR_END,
-    CHAR_FF,
-    CHAR_LEFT_BRACKET,
-    CHAR_LEFT_CURLY,
-    CHAR_LEFT_PAREN,
-    CHAR_NEWLINE,
-    CHAR_NINE,
-    CHAR_PLUS,
-    CHAR_QUESTION_MARK,
-    CHAR_RIGHT_BRACKET,
-    CHAR_RIGHT_CURLY,
-    CHAR_RIGHT_PAREN,
-    CHAR_SLASH,
-    CHAR_LIT_SPACE,
-    CHAR_LIT_TAB,
-    CHAR_TAB,
-    CHAR_VERTICAL_BAR,
-    CHAR_VT,
-    CHAR_Z,
-    CHAR_Z_UPPER,
-    CHAR_ZERO,
-)
+from regex.aliases import char
 from regex.tokens import Token, TokenKind
 
 
 @always_inline
 def _is_digit(ch: Int) -> Bool:
-    return ch >= CHAR_ZERO and ch <= CHAR_NINE
+    return ch >= char["0"] and ch <= char["9"]
 
 
-def _token_kind(char: Int) -> TokenKind:
+def _token_kind(c: Int) -> TokenKind:
     """Classify an unescaped pattern byte."""
-    match char:
-        case == CHAR_DOT:
+    match c:
+        case == char["."]:
             return .wildcard
-        case == CHAR_LEFT_PAREN:
+        case == char["("]:
             return .left_parenthesis
-        case == CHAR_RIGHT_PAREN:
+        case == char[")"]:
             return .right_parenthesis
-        case == CHAR_LEFT_BRACKET:
+        case == char["["]:
             return .left_bracket
-        case == CHAR_RIGHT_BRACKET:
+        case == char["]"]:
             return .right_bracket
-        case == CHAR_LEFT_CURLY:
+        case == char["{"]:
             return .left_curly_brace
-        case == CHAR_RIGHT_CURLY:
+        case == char["}"]:
             return .right_curly_brace
-        case == CHAR_DASH:
+        case == char["-"]:
             return .dash
-        case == CHAR_CIRCUMFLEX:
+        case == char["^"]:
             return .circumflex
-        case == CHAR_END:
+        case == char["$"]:
             return .end
-        case == CHAR_QUESTION_MARK:
+        case == char["?"]:
             return .question_mark
-        case == CHAR_ASTERISK:
+        case == char["*"]:
             return .asterisk
-        case == CHAR_PLUS:
+        case == char["+"]:
             return .plus
-        case == CHAR_VERTICAL_BAR:
+        case == char["|"]:
             return .vertical_bar
         case _:
             return .element
 
 
-def _escaped_token(char: Int, pos: Int) raises -> Token:
-    """Build the token for `\\char`, where `char` is at `pos`."""
+def _escaped_token(c: Int, pos: Int) raises -> Token:
+    """Build the token for `\\c`, where `c` is at `pos`."""
     # Classes start at the backslash, escaped literals at the literal.
-    match char:
-        case == CHAR_LIT_TAB:
-            return Token(.element, CHAR_TAB, pos - 1)
-        case == ord("n"):
-            return Token(.element, CHAR_NEWLINE, pos - 1)
-        case == ord("r"):
-            return Token(.element, CHAR_CR, pos - 1)
-        case == ord("f"):
-            return Token(.element, CHAR_FF, pos - 1)
-        case == ord("v"):
-            return Token(.element, CHAR_VT, pos - 1)
-        case == ord("a"):
-            return Token(.element, CHAR_BEL, pos - 1)
-        case == CHAR_ZERO:
+    match c:
+        case == char["t"]:
+            return Token(.element, char["\t"], pos - 1)
+        case == char["n"]:
+            return Token(.element, char["\n"], pos - 1)
+        case == char["r"]:
+            return Token(.element, char["\r"], pos - 1)
+        case == char["f"]:
+            return Token(.element, char["\f"], pos - 1)
+        case == char["v"]:
+            return Token(.element, char["\v"], pos - 1)
+        case == char["a"]:
+            return Token(.element, char["\a"], pos - 1)
+        case == char["0"]:
             return Token(.element, 0, pos - 1)
-        case == CHAR_LIT_SPACE:
-            return Token(.space, char, pos - 1)
-        case == CHAR_DIGIT:
-            return Token(.digit, char, pos - 1)
-        case == CHAR_WORD:
-            return Token(.word, char, pos - 1)
-        case == ord("S"):
-            return Token(.not_space, char, pos - 1)
-        case == ord("D"):
-            return Token(.not_digit, char, pos - 1)
-        case == ord("W"):
-            return Token(.not_word, char, pos - 1)
+        case == char["s"]:
+            return Token(.space, c, pos - 1)
+        case == char["d"]:
+            return Token(.digit, c, pos - 1)
+        case == char["w"]:
+            return Token(.word, c, pos - 1)
+        case == char["S"]:
+            return Token(.not_space, c, pos - 1)
+        case == char["D"]:
+            return Token(.not_digit, c, pos - 1)
+        case == char["W"]:
+            return Token(.not_word, c, pos - 1)
         case _:
             pass
     # Punctuation is escaped to be literal, but a letter or a digit asks for
     # something this library lacks. Matching it literally would be silent.
     if (
-        _is_digit(char)
-        or CHAR_A <= char <= CHAR_Z
-        or CHAR_A_UPPER <= char <= CHAR_Z_UPPER
+        _is_digit(c)
+        or char["a"] <= c <= char["z"]
+        or char["A"] <= c <= char["Z"]
     ):
-        raise Error("Unsupported escape '\\", chr(char), "' at index ", pos - 1)
-    return Token(.element, char, pos)
+        raise Error("Unsupported escape '\\", chr(c), "' at index ", pos - 1)
+    return Token(.element, c, pos)
 
 
-def _hex_digit(char: Int) -> Int:
+def _hex_digit(c: Int) -> Int:
     """Return the value of a hexadecimal digit, or -1."""
-    if _is_digit(char):
-        return char - CHAR_ZERO
-    var lower = char | 0x20
-    if CHAR_A <= lower <= ord("f"):
-        return lower - CHAR_A + 10
+    if _is_digit(c):
+        return c - char["0"]
+    var lower = c | 0x20
+    if char["a"] <= lower <= char["f"]:
+        return lower - char["a"] + 10
     return -1
 
 
@@ -140,9 +106,9 @@ def _scan_escape(
     var pos = slash + 1
     if pos >= len(bytes):
         raise Error("Trailing backslash at index ", slash)
-    var char = Int(bytes[pos])
+    var c = Int(bytes[pos])
 
-    if char == ord("x"):
+    if c == char["x"]:
         var hi = _hex_digit(Int(bytes[pos + 1])) if pos + 2 < len(bytes) else -1
         var lo = _hex_digit(Int(bytes[pos + 2])) if pos + 2 < len(bytes) else -1
         if hi < 0 or lo < 0:
@@ -153,16 +119,16 @@ def _scan_escape(
         return pos + 2
 
     if (
-        char == CHAR_ZERO
+        c == char["0"]
         and pos + 1 < len(bytes)
         and _is_digit(Int(bytes[pos + 1]))
     ):
         raise Error("Unsupported octal escape at index ", slash)
 
-    if in_class and char == ord("b"):
-        tokens.append(Token(.element, CHAR_BACKSPACE, slash))
+    if in_class and c == char["b"]:
+        tokens.append(Token(.element, char["\b"], slash))
     else:
-        tokens.append(_escaped_token(char, pos))
+        tokens.append(_escaped_token(c, pos))
     return pos
 
 
@@ -178,22 +144,22 @@ def _scan_class(
         The position of the closing bracket.
     """
     var i = start
-    if i < len(bytes) and Int(bytes[i]) == CHAR_CIRCUMFLEX:
-        tokens.append(Token(.circumflex, CHAR_CIRCUMFLEX, i))
+    if i < len(bytes) and Int(bytes[i]) == char["^"]:
+        tokens.append(Token(.circumflex, char["^"], i))
         i += 1
     var first = i
     while i < len(bytes):
-        var char = Int(bytes[i])
-        if char == CHAR_RIGHT_BRACKET and i > first:
-            tokens.append(Token(.right_bracket, char, i))
+        var c = Int(bytes[i])
+        if c == char["]"] and i > first:
+            tokens.append(Token(.right_bracket, c, i))
             return i
-        elif char == CHAR_SLASH:
+        elif c == char["\\"]:
             i = _scan_escape(bytes, i, tokens, in_class=True)
-        elif char == CHAR_DASH:
-            tokens.append(Token(.dash, char, i))
+        elif c == char["-"]:
+            tokens.append(Token(.dash, c, i))
         else:
             # Includes a `]` in first position, which is a literal
-            tokens.append(Token(.element, char, i))
+            tokens.append(Token(.element, c, i))
         i += 1
     raise Error("Missing closing ']'.")
 
@@ -212,17 +178,17 @@ def scan(regex: String) raises -> List[Token]:
     var regex_bytes = regex.as_bytes()
 
     while i < len(regex_bytes):
-        var char = Int(regex_bytes[i])
+        var c = Int(regex_bytes[i])
 
-        if char == CHAR_SLASH:
+        if c == char["\\"]:
             i = _scan_escape(regex_bytes, i, tokens, in_class=False)
-        elif char == CHAR_CIRCUMFLEX and i == 0:
-            tokens.append(Token(.start, char, i))
+        elif c == char["^"] and i == 0:
+            tokens.append(Token(.start, c, i))
         else:
-            tokens.append(Token(_token_kind(char), char, i))
-            if char == CHAR_LEFT_CURLY:
+            tokens.append(Token(_token_kind(c), c, i))
+            if c == char["{"]:
                 i = _scan_repetition(regex_bytes, i + 1, tokens)
-            elif char == CHAR_LEFT_BRACKET:
+            elif c == char["["]:
                 i = _scan_class(regex_bytes, i + 1, tokens)
         i += 1
 
@@ -238,14 +204,14 @@ def _scan_repetition(
         The position of the closing brace.
     """
     for i in range(start, len(bytes)):
-        var char = Int(bytes[i])
-        if char == CHAR_COMMA:
-            tokens.append(Token(.comma, char, i))
-        elif _is_digit(char):
-            tokens.append(Token(.element, char, i))
-        elif char == CHAR_RIGHT_CURLY:
-            tokens.append(Token(.right_curly_brace, char, i))
+        var c = Int(bytes[i])
+        if c == char[","]:
+            tokens.append(Token(.comma, c, i))
+        elif _is_digit(c):
+            tokens.append(Token(.element, c, i))
+        elif c == char["}"]:
+            tokens.append(Token(.right_curly_brace, c, i))
             return i
         else:
-            raise Error("Bad token at index ", i, ".", chr(char))
+            raise Error("Bad token at index ", i, ".", chr(c))
     raise Error("Missing closing '}'.")

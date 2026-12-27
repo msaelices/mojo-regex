@@ -1,34 +1,4 @@
-from regex.aliases import (
-    DIGITS,
-    CHAR_LIT_TAB,
-    CHAR_LIT_SPACE,
-    CHAR_DIGIT,
-    CHAR_WORD,
-    CHAR_COLON,
-    CHAR_DOT,
-    CHAR_SLASH,
-    CHAR_LEFT_PAREN,
-    CHAR_RIGHT_PAREN,
-    CHAR_LEFT_BRACKET,
-    CHAR_RIGHT_BRACKET,
-    CHAR_LEFT_CURLY,
-    CHAR_RIGHT_CURLY,
-    CHAR_CIRCUMFLEX,
-    CHAR_VERTICAL_BAR,
-    CHAR_DASH,
-    CHAR_COMMA,
-    CHAR_ASTERISK,
-    CHAR_PLUS,
-    CHAR_QUESTION_MARK,
-    CHAR_END,
-    CHAR_ZERO,
-    CHAR_NINE,
-    CHAR_A,
-    CHAR_Z,
-    CHAR_A_UPPER,
-    CHAR_Z_UPPER,
-    CHAR_NEWLINE,
-)
+from regex.aliases import char, DIGITS
 
 
 enum TokenKind(Writable):
@@ -113,50 +83,50 @@ struct Token(Boolable, Equatable, ImplicitlyCopyable, Movable):
     """Position in original pattern where this token starts."""
 
     def __init__(out self, type: TokenKind):
-        var char: Int
+        var code: Int
         match type:
             case .wildcard:
-                char = CHAR_DOT
+                code = char["."]
             case .word:
-                char = CHAR_WORD
+                code = char["w"]
             case .start:
-                char = CHAR_CIRCUMFLEX
+                code = char["^"]
             case .end:
-                char = CHAR_END
+                code = char["$"]
             case .escape:
-                char = CHAR_SLASH
+                code = char["\\"]
             case .comma:
-                char = CHAR_COMMA
+                code = char[","]
             case .left_parenthesis:
-                char = CHAR_LEFT_PAREN
+                code = char["("]
             case .right_parenthesis:
-                char = CHAR_RIGHT_PAREN
+                code = char[")"]
             case .left_curly_brace:
-                char = CHAR_LEFT_CURLY
+                code = char["{"]
             case .right_curly_brace:
-                char = CHAR_RIGHT_CURLY
+                code = char["}"]
             case .left_bracket:
-                char = CHAR_LEFT_BRACKET
+                code = char["["]
             case .right_bracket:
-                char = CHAR_RIGHT_BRACKET
+                code = char["]"]
             case .asterisk:
-                char = CHAR_ASTERISK
+                code = char["*"]
             case .plus:
-                char = CHAR_PLUS
+                code = char["+"]
             case .question_mark:
-                char = CHAR_QUESTION_MARK
+                code = char["?"]
             case .vertical_bar:
-                char = CHAR_VERTICAL_BAR
+                code = char["|"]
             case .circumflex:
-                char = CHAR_CIRCUMFLEX
+                code = char["^"]
             case .dash:
-                char = CHAR_DASH
+                code = char["-"]
             case .or_token:
-                char = CHAR_VERTICAL_BAR
+                code = char["|"]
             case _:
-                char = 0  # Null codepoint
+                code = 0  # Null codepoint
         self.type = type
-        self.char = char
+        self.char = code
         self.start_pos = 0  # Default to 0, will be set by lexer
 
     def __init__(out self, type: TokenKind, char: Int):

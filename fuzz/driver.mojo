@@ -8,6 +8,7 @@ caller can tell which case crashed or hung.
 from std.sys import argv
 
 from regex import findall, match_first, search, sub
+from regex.aliases import char
 
 
 def _unhex(text: StringSpan) -> String:
@@ -17,7 +18,9 @@ def _unhex(text: StringSpan) -> String:
         var value = 0
         for k in range(2):
             var c = Int(digits[i + k])
-            value = value * 16 + (c - 48 if c < 58 else c - 87)
+            value = value * 16 + (
+                c - char["0"] if c <= char["9"] else c - char["a"] + 10
+            )
         bytes.append(Byte(value))
     # SAFETY: run.py only encodes valid UTF-8.
     return String(StringSpan(unsafe_from_utf8=bytes))

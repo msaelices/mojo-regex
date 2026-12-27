@@ -1,10 +1,4 @@
-from regex.aliases import (
-    CHAR_CIRCUMFLEX,
-    CHAR_COLON,
-    CHAR_DASH,
-    CHAR_NINE,
-    CHAR_ZERO,
-)
+from regex.aliases import char
 from regex.lexer import scan
 from regex.tokens import Token
 from regex.ast import (
@@ -69,8 +63,8 @@ def check_for_quantifiers(
             # Parse min value directly as integer
             while i < len(tokens) and tokens[i].type == .element:
                 var digit_char = tokens[i].char
-                if digit_char >= CHAR_ZERO and digit_char <= CHAR_NINE:
-                    min_val = min_val * 10 + (digit_char - CHAR_ZERO)
+                if digit_char >= char["0"] and digit_char <= char["9"]:
+                    min_val = min_val * 10 + (digit_char - char["0"])
                     has_min = True
                 else:
                     raise Error("Invalid digit in quantifier")
@@ -84,8 +78,8 @@ def check_for_quantifiers(
                 # Parse max value directly as integer
                 while i < len(tokens) and tokens[i].type == .element:
                     var digit_char = tokens[i].char
-                    if digit_char >= ord("0") and digit_char <= ord("9"):
-                        max_val = max_val * 10 + (digit_char - ord("0"))
+                    if digit_char >= char["0"] and digit_char <= char["9"]:
+                        max_val = max_val * 10 + (digit_char - char["0"])
                         has_max = True
                     else:
                         raise Error("Invalid digit in quantifier")
@@ -379,39 +373,39 @@ def _parse_bracket(
 
 def _class_text(members: List[Bool], positive_logic: Bool) -> String:
     """Write a set of ASCII bytes as a class without escapes."""
-    var bytes: List[Byte] = [Byte(ord("["))]
+    var bytes: List[Byte] = [Byte(char["["])]
     if not positive_logic:
-        bytes.append(Byte(CHAR_CIRCUMFLEX))
+        bytes.append(Byte(char["^"]))
     var c = 0
     var has_runs = False
     while c < 128:
-        if not members[c] or c == CHAR_CIRCUMFLEX or c == CHAR_DASH:
+        if not members[c] or c == char["^"] or c == char["-"]:
             c += 1
             continue
         var end = c
         while (
             end + 1 < 128
             and members[end + 1]
-            and end + 1 != CHAR_CIRCUMFLEX
-            and end + 1 != CHAR_DASH
+            and end + 1 != char["^"]
+            and end + 1 != char["-"]
         ):
             end += 1
         bytes.append(Byte(c))
         if end > c + 1:
-            bytes.append(Byte(CHAR_DASH))
+            bytes.append(Byte(char["-"]))
         if end > c:
             bytes.append(Byte(end))
         has_runs = True
         c = end + 1
     # A leading `^` would negate the class, and a `-` between two members
     # would be a range, so these two go last.
-    if has_runs and members[CHAR_CIRCUMFLEX]:
-        bytes.append(Byte(CHAR_CIRCUMFLEX))
-    if members[CHAR_DASH]:
-        bytes.append(Byte(CHAR_DASH))
-    if not has_runs and members[CHAR_CIRCUMFLEX]:
-        bytes.append(Byte(CHAR_CIRCUMFLEX))
-    bytes.append(Byte(ord("]")))
+    if has_runs and members[char["^"]]:
+        bytes.append(Byte(char["^"]))
+    if members[char["-"]]:
+        bytes.append(Byte(char["-"]))
+    if not has_runs and members[char["^"]]:
+        bytes.append(Byte(char["^"]))
+    bytes.append(Byte(char["]"]))
     # SAFETY: every byte is ASCII.
     return String(StringSpan(unsafe_from_utf8=bytes))
 
@@ -431,7 +425,7 @@ def _parse_group(
         i + 1 < len(tokens)
         and tokens[i].type == .question_mark
         and tokens[i + 1].type == .element
-        and tokens[i + 1].char == CHAR_COLON
+        and tokens[i + 1].char == char[":"]
     ):
         is_capturing = False
         i += 2  # Skip ? and :
