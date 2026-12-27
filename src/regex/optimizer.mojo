@@ -17,7 +17,7 @@ from regex.ast import (
 
 comptime MAX_LITERAL_QUANT_REPETITIONS = 10
 """Cap on `c{N}` repetitions still treated as a flat literal for DFA
-routing. Patterns above this cap keep the MEDIUM/NFA classification."""
+routing. Patterns above this cap keep the MEDIUM classification."""
 
 
 enum PatternComplexity(Writable):
@@ -29,7 +29,7 @@ enum PatternComplexity(Writable):
     case medium
     """Such as "(a|b)+", simple groups, basic quantifiers: hybrid approach."""
     case complex
-    """Nested groups and alternations: requires the NFA."""
+    """Nested groups and alternations: requires the lazy DFA."""
 
 
 struct PatternAnalyzer:
@@ -227,7 +227,7 @@ struct PatternAnalyzer:
                 # Quantified alternation groups like (a|b)* can use DFA
                 return PatternComplexity.simple
             else:
-                # Complex quantified groups still need NFA
+                # Complex quantified groups still need the lazy DFA
                 return PatternComplexity.medium
 
         # Fast path: group containing a single OR of literal branches

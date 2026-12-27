@@ -81,7 +81,7 @@ run_and_parse_benchmarks() {
             echo "Engine Usage Summary for $branch:"
             echo "=============================="
             echo "DFA Engine: $(grep -c "Engine: DFA" "$output_txt" 2>/dev/null || echo 0) patterns"
-            echo "NFA Engine: $(grep -c "Engine: NFA" "$output_txt" 2>/dev/null || echo 0) patterns"
+            echo "Lazy DFA Engine: $(grep -c "Engine: LazyDFA" "$output_txt" 2>/dev/null || echo 0) patterns"
             echo "SIMPLE Complexity: $(grep -c "Complexity: SIMPLE" "$output_txt" 2>/dev/null || echo 0) patterns"
             echo "MEDIUM Complexity: $(grep -c "Complexity: MEDIUM" "$output_txt" 2>/dev/null || echo 0) patterns"
             echo "COMPLEX Complexity: $(grep -c "Complexity: COMPLEX" "$output_txt" 2>/dev/null || echo 0) patterns"
@@ -139,10 +139,10 @@ if [[ -f "$CURRENT_OUTPUT" && -f "$TARGET_OUTPUT" ]] && grep -q "\[ENGINE\]" "$C
     echo "========================"
     echo "Branch: $CURRENT_BRANCH"
     echo "  DFA Engine: $(grep -c "Engine: DFA" "$CURRENT_OUTPUT" 2>/dev/null || echo 0) patterns"
-    echo "  NFA Engine: $(grep -c "Engine: NFA" "$CURRENT_OUTPUT" 2>/dev/null || echo 0) patterns"
+    echo "  Lazy DFA Engine: $(grep -c "Engine: LazyDFA" "$CURRENT_OUTPUT" 2>/dev/null || echo 0) patterns"
     echo "Branch: $TARGET_BRANCH"
     echo "  DFA Engine: $(grep -c "Engine: DFA" "$TARGET_OUTPUT" 2>/dev/null || echo 0) patterns"
-    echo "  NFA Engine: $(grep -c "Engine: NFA" "$TARGET_OUTPUT" 2>/dev/null || echo 0) patterns"
+    echo "  Lazy DFA Engine: $(grep -c "Engine: LazyDFA" "$TARGET_OUTPUT" 2>/dev/null || echo 0) patterns"
 fi
 echo ""
 

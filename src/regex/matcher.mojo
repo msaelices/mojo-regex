@@ -1,5 +1,5 @@
 """
-Regex matcher traits and hybrid architecture for optimal performance.
+Matchers and the public functions.
 
 This module provides the unified interface for different regex matching engines
 and implements the hybrid routing system that selects the optimal engine based
@@ -9,7 +9,6 @@ from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.ffi import _Global
-from std.time import monotonic
 
 from regex.aliases import char, slice_from_ptr
 
@@ -215,38 +214,7 @@ def check_ast_for_anchors(ast: ASTNode) -> Bool:
     return False
 
 
-trait RegexMatcher:
-    """Interface for different regex matching engines."""
-
-    def match_first[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Find the first match in text starting from the given position.
-
-        Args:
-            text: Input text to search.
-            start: Starting position in text (default 0).
-
-        Returns:
-            Optional Match if found, None otherwise.
-        """
-        ...
-
-    def match_all[
-        O: ImmOrigin
-    ](self, text: StringSpan[O]) raises -> MatchList[O]:
-        """Find all non-overlapping matches in text.
-
-        Args:
-            text: Input text to search.
-
-        Returns:
-            MatchList container with all matches found.
-        """
-        ...
-
-
-struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
+struct DFAMatcher(Boolable, Copyable):
     """High-performance DFA-based matcher for simple patterns."""
 
     var engine_ptr: Optional[ArcPointer[DFAEngine]]
@@ -296,11 +264,11 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
         return self.engine_ptr.value()[].match_all(text)
 
 
-struct NFAMatcher(Copyable, Movable, RegexMatcher):
+struct LazyDFAMatcher(Copyable):
     """Matcher for any pattern, with a lazy DFA.
 
     The lazy DFA is behind a pointer because it caches transitions as it
-    runs, and the `RegexMatcher` trait demands a read-only `self`.
+    runs, while the matching methods take a read-only `self`.
     """
 
     var _lazy_dfa_ptr: Pointer[LazyDFA, MutUntrackedOrigin]
@@ -429,14 +397,14 @@ def _is_wildcard_match_any(pattern: String) -> Bool:
     return pattern == ".*"
 
 
-struct HybridMatcher(Copyable, Movable, RegexMatcher):
+struct HybridMatcher(Copyable):
     """Intelligent matcher that routes to optimal engine based on pattern complexity.
     """
 
     var dfa_matcher: DFAMatcher
     """DFA matcher for simple patterns."""
-    var nfa_matcher: NFAMatcher
-    """NFA matcher as fallback for complex patterns."""
+    var lazy_dfa_matcher: LazyDFAMatcher
+    """Matcher for the patterns that the DFA does not take."""
     var complexity: PatternComplexity
     """Analyzed complexity level of the regex pattern."""
     var is_wildcard_match_any: Bool
@@ -464,11 +432,11 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             self.dfa_matcher = DFAMatcher()
             self._use_dfa = False
             self._required_byte = RequiredByte()
-            # Create minimal NFA matcher (required field, but won't be used)
+            # Create a minimal matcher (required field, but won't be used)
             var dummy_ast = parse(
                 "a"
             )  # Simple dummy pattern for required initialization
-            self.nfa_matcher = NFAMatcher(dummy_ast)
+            self.lazy_dfa_matcher = LazyDFAMatcher(dummy_ast)
             return
 
         var ast = parse(pattern)
@@ -477,8 +445,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         var analyzer = PatternAnalyzer()
         self.complexity = analyzer.classify(ast)
 
-        # Always create NFA matcher as fallback
-        self.nfa_matcher = NFAMatcher(ast)
+        # Always there, for the groups of `sub()` too
+        self.lazy_dfa_matcher = LazyDFAMatcher(ast)
 
         # Create DFA matcher if pattern is simple enough
         if self.complexity == .simple:
@@ -486,7 +454,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 self.dfa_matcher = DFAMatcher(ast, pattern)
                 self._use_dfa = Bool(self.dfa_matcher)
             except:
-                # DFA compilation failed, fall back to NFA only
+                # DFA compilation failed, use the lazy DFA
                 self.dfa_matcher = DFAMatcher()
                 self._use_dfa = False
         else:
@@ -511,24 +479,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher.lookup_table,
             )
 
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.dfa_matcher = copy.dfa_matcher.copy()
-        self.nfa_matcher = copy.nfa_matcher.copy()
-        self.complexity = copy.complexity
-        self.is_wildcard_match_any = copy.is_wildcard_match_any
-        self._use_dfa = copy._use_dfa
-        self._required_byte = copy._required_byte
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.dfa_matcher = move.dfa_matcher^
-        self.nfa_matcher = move.nfa_matcher^
-        self.complexity = move.complexity
-        self.is_wildcard_match_any = move.is_wildcard_match_any
-        self._use_dfa = move._use_dfa
-        self._required_byte = move._required_byte
-
     @always_inline
     def is_match(self, text: StringSpan, start: Int = 0) -> Bool:
         """Check if pattern matches without computing boundaries."""
@@ -538,8 +488,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if self._use_dfa:
             return self.dfa_matcher.is_match(text, start)
 
-        # NFA fallback: use full match
-        return Bool(self.nfa_matcher.match_first(text, start))
+        # The lazy DFA has no shortcut: use the full match
+        return Bool(self.lazy_dfa_matcher.match_first(text, start))
 
     @always_inline
     def match_first[
@@ -560,8 +510,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             # Use high-performance DFA for simple patterns
             return self.dfa_matcher.match_first(text, start)
         else:
-            # Fall back to NFA for complex patterns
-            return self.nfa_matcher.match_first(text, start)
+            # The lazy DFA runs the rest
+            return self.lazy_dfa_matcher.match_first(text, start)
 
     @always_inline
     def match_next[
@@ -578,7 +528,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if self._use_dfa:
             return self.dfa_matcher.match_next(text, start)
         else:
-            return self.nfa_matcher.match_next(text, start)
+            return self.lazy_dfa_matcher.match_next(text, start)
 
     def match_all[
         O: ImmOrigin
@@ -606,7 +556,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if self._use_dfa:
             return self.dfa_matcher.match_all(text)
         else:
-            return self.nfa_matcher.match_all(text)
+            return self.lazy_dfa_matcher.match_all(text)
 
     def _match_all_required_byte[
         O: ImmOrigin
@@ -661,13 +611,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         Returns:
             String indicating which engine is active.
         """
-        var base_engine: String
-        if self._use_dfa:
-            base_engine = "DFA"
-        else:
-            base_engine = "NFA"
-
-        return base_engine
+        return "DFA" if self._use_dfa else "LazyDFA"
 
     def get_complexity(self) -> PatternComplexity:
         """Get the analyzed complexity of the pattern.
@@ -681,25 +625,19 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 struct CompiledRegex(ImplicitlyCopyable, Movable):
     """High-level compiled regex object with caching and optimization.
 
-    Uses cached HybridMatcher instances for optimal performance. The caching approach
-    avoids expensive matcher recreation on each operation while maintaining correctness
-    for normal regex operations.
-
-    Note: There is a known corruption issue that affects complex pattern sequences,
-    but this occurs at a deeper level in the regex engine beyond the caching layer.
+    Compile a pattern once with it to skip the cache lookup of the module
+    level functions.
     """
 
     var matcher: HybridMatcher
     """The hybrid matcher instance for this compiled regex."""
     var pattern: String
     """The original regex pattern string."""
-    var compiled_at: Int
-    """Timestamp when the regex was compiled, used for cache management."""
     var _fixed_sub_total_width: Int
     """For patterns matching a sequence of fixed-width `(\\d{N})`
     capture groups (with optional fixed-byte literal separators): the
     total byte width of one match. Negative means the pattern isn't a
-    fixed-width form and `sub()` goes through the general NFA path."""
+    fixed-width form and `sub()` looks for the groups of each match."""
     var _fixed_sub_num_groups: Int
     """Number of capture groups in the fixed-width pattern (1..9)."""
     var _fixed_sub_offsets: Array[Int, 10]
@@ -721,7 +659,6 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         self.pattern = pattern
         self.matcher = HybridMatcher(pattern)
-        self.compiled_at = Int(monotonic())
         self._fixed_sub_total_width = -1
         self._fixed_sub_num_groups = 0
         self._fixed_sub_offsets = Array[Int, 10](fill=0)
@@ -730,26 +667,14 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._try_precompute_fixed_sub()
 
     def __init__(out self, *, copy: Self):
-        """Copy constructor."""
+        """Copy constructor, written by hand to allow implicit copies."""
         self.matcher = copy.matcher.copy()
         self.pattern = copy.pattern
-        self.compiled_at = copy.compiled_at
         self._fixed_sub_total_width = copy._fixed_sub_total_width
         self._fixed_sub_num_groups = copy._fixed_sub_num_groups
         self._fixed_sub_offsets = copy._fixed_sub_offsets.copy()
         self._fixed_sub_widths = copy._fixed_sub_widths.copy()
         self._fixed_sub_concat = copy._fixed_sub_concat
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.matcher = move.matcher^
-        self.pattern = move.pattern^
-        self.compiled_at = move.compiled_at
-        self._fixed_sub_total_width = move._fixed_sub_total_width
-        self._fixed_sub_num_groups = move._fixed_sub_num_groups
-        self._fixed_sub_offsets = move._fixed_sub_offsets^
-        self._fixed_sub_widths = move._fixed_sub_widths^
-        self._fixed_sub_concat = move._fixed_sub_concat
 
     def _try_precompute_fixed_sub(mut self) raises:
         """If `pattern` is a sequence of fixed-width `(\\d{N})` capture
@@ -804,17 +729,6 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._fixed_sub_num_groups = num_groups
         self._fixed_sub_total_width = total_width
         self._fixed_sub_concat = only_groups
-
-    # @always_inline
-    # fn __del__(deinit self):
-    #     """Destructor to clean up resources."""
-    #     call_location = __call_location()
-    #     print(
-    #         "CompiledRegex for pattern '",
-    #         self.pattern,
-    #         "' is being deleted in ",
-    #         call_location,
-    #     )
 
     @always_inline
     def match_first[
@@ -1426,7 +1340,7 @@ def _sub_impl_with_repl(
                 guard case .some(m) = found else:
                     break
                 var groups = match_groups(
-                    compiled.matcher.nfa_matcher._capture_program,
+                    compiled.matcher.lazy_dfa_matcher._capture_program,
                     text,
                     m.start_idx,
                     m.end_idx,

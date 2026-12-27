@@ -2,7 +2,7 @@
 DFA (Deterministic Finite Automaton) implementation for high-performance regex matching.
 
 This module provides O(n) time complexity regex matching for simple patterns that can be
-compiled to DFA, as opposed to the exponential worst-case of NFA backtracking.
+compiled to DFA, as opposed to the exponential worst case of backtracking.
 """
 
 from regex.aliases import WORD_CHARS

@@ -1053,7 +1053,7 @@ def main() raises:
         "Event on 2026-04-12 and 2025-12-25 and 2024-01-01. " * 50,
         20,
     )
-    # General group path (not fixed-width, falls through to NFA)
+    # General group path (not fixed-width, searches the groups of each match)
     benchmark_sub(
         "sub_group_word_swap",
         "(\\w+) (\\w+)",
@@ -1090,7 +1090,7 @@ def main() raises:
         String(filler, "Contact admin@example.com for details. ") * 10,
         5,
     )
-    # Sparse match with NFA/lazy-DFA pattern (flexible phone with optional parens)
+    # Sparse match with lazy DFA pattern (flexible phone with optional parens)
     var sparse_flex_text = String()
     for _ in range(10):
         sparse_flex_text.write(filler, "Reach us at (555) 123-4567 today. ")
