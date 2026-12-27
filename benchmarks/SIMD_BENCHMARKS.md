@@ -9,7 +9,7 @@ The mojo-regex library includes SIMD optimizations for character class matching 
 ## Benchmark Files
 
 ### 1. `simd_focused_benchmark.mojo`
-Direct NFA engine benchmarks that test SIMD-optimized patterns:
+Benchmarks that test SIMD-optimized patterns:
 - **Digit Matching (`\d+`)**: Tests SIMD digit character class matching
 - **Whitespace Matching (`\s+`)**: Tests SIMD whitespace character class matching
 - **Character Range Matching (`[a-zA-Z0-9]+`)**: Tests SIMD alphanumeric character class matching
@@ -68,8 +68,7 @@ SIMD optimizations show the most benefit in:
 ## Comparison with Previous Approach
 
 Unlike previous attempts that modified the hybrid engine routing, these benchmarks:
-- **Preserve existing architecture**: No changes to the optimal DFA/NFA routing logic
-- **Focus on NFA strengths**: Direct testing of NFA engine SIMD capabilities
+- **Preserve existing architecture**: No changes to the engine routing logic
 - **Avoid performance degradation**: No overhead introduced to existing fast paths
 - **Isolate SIMD benefits**: Clear demonstration of where SIMD provides value
 
@@ -83,7 +82,5 @@ When comparing the simd-optimizations branch to the main branch:
 
 ## Technical Notes
 
-- SIMD optimizations are implemented in the NFA engine's `_apply_quantifier` method
-- The `ast.enable_simd` flag controls whether SIMD optimizations are used
 - SIMD bulk matching is particularly effective for consecutive character class matches
 - The benchmarks use realistic text patterns to ensure representative performance testing

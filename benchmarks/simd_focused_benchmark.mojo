@@ -1,7 +1,7 @@
 # RUN: %mojo-no-debug %s -t
 
 from std.benchmark import Bench, BenchConfig, Bencher, BenchId, Unit, keep, run
-from regex.nfa import NFAEngine
+from regex.matcher import CompiledRegex
 from regex.ast import ASTNode
 from regex.parser import parse
 
@@ -105,7 +105,7 @@ def make_range_heavy_text[length: Int]() -> String:
 def bench_nfa_simd_digits[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized digit matching."""
     var test_text = make_digit_heavy_text[text_length]()
-    var engine = NFAEngine("\\d+")
+    var engine = CompiledRegex("\\d+")
 
     @always_inline
     def call_fn() raises {imm}:
@@ -121,7 +121,7 @@ def bench_nfa_simd_digits[text_length: Int](mut b: Bencher) raises:
 def bench_nfa_simd_whitespace[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized whitespace matching."""
     var test_text = make_space_heavy_text[text_length]()
-    var engine = NFAEngine("\\s+")
+    var engine = CompiledRegex("\\s+")
 
     @always_inline
     def call_fn() raises {imm}:
@@ -137,7 +137,7 @@ def bench_nfa_simd_whitespace[text_length: Int](mut b: Bencher) raises:
 def bench_nfa_simd_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized character range matching."""
     var test_text = make_range_heavy_text[text_length]()
-    var engine = NFAEngine("[a-zA-Z0-9]+")
+    var engine = CompiledRegex("[a-zA-Z0-9]+")
 
     @always_inline
     def call_fn() raises {imm}:
@@ -154,7 +154,7 @@ def bench_nfa_simd_negated_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized negated character range matching.
     """
     var test_text = make_range_heavy_text[text_length]()
-    var engine = NFAEngine("[^a-zA-Z0-9]+")
+    var engine = CompiledRegex("[^a-zA-Z0-9]+")
 
     @always_inline
     def call_fn() raises {imm}:
@@ -171,7 +171,7 @@ def bench_nfa_simd_quantified_range[text_length: Int](mut b: Bencher) raises:
     """Benchmark NFA engine with SIMD-optimized quantified character range matching.
     """
     var test_text = make_range_heavy_text[text_length]()
-    var engine = NFAEngine("[a-z]{3,10}")
+    var engine = CompiledRegex("[a-z]{3,10}")
 
     @always_inline
     def call_fn() raises {imm}:

@@ -19,7 +19,6 @@ from regex.literal_optimizer import (
 )
 from regex.simd_ops import twoway_search, MultiLiteralSearcher
 from regex.optimizer import PatternAnalyzer
-from regex.nfa import NFAEngine
 
 
 def test_literal_extraction() raises:

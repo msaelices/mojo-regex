@@ -55,7 +55,6 @@ enum RangeKind(Writable):
 
 
 # Threshold for complex character class patterns (e.g. [a-zA-Z0-9._%+-]).
-# Shared between classify_range_kind() and nfa.mojo's _match_range fallback.
 comptime COMPLEX_CHAR_CLASS_THRESHOLD = 10
 
 
@@ -276,15 +275,6 @@ struct ASTNode(Copyable, Equatable, Writable):
                 if Int(rs_ptr[unsafe_offset=i]) == ch_code:
                     return True
                 i += 1
-        return False
-
-    def needs_lazy_dfa(self) -> Bool:
-        """Check if the backtracking engine cannot run the tree."""
-        if self.lazy or self.type == .word_boundary:
-            return True
-        for ref child in self.children:
-            if child.needs_lazy_dfa():
-                return True
         return False
 
     def is_capturing(self) -> Bool:

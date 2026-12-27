@@ -67,11 +67,29 @@ def test_non_greedy_groups() raises:
     assert_equal(sub('"(.*?)"', "<\\1>", '"a" "b"'), "<a> <b>")
 
 
-def test_pattern_too_big_for_the_lazy_dfa() raises:
-    with assert_raises(contains="too big"):
-        _ = findall("(?:ab){5000}c+?", "a")
-    with assert_raises(contains="too big"):
-        _ = findall("\\b(?:ab){5000}", "a")
+def _match_lengths(pattern: String, text: String) raises -> String:
+    var out = String()
+    var matches = findall(pattern, text)
+    for i in range(len(matches)):
+        out.write(matches[i].end_idx - matches[i].start_idx, "|")
+    return out^
+
+
+def test_big_patterns() raises:
+    var text = String("ab" * 5000, "c")
+    assert_equal(_match_lengths("(?:ab){5000}c", text), "10001|")
+    assert_equal(_match_lengths("(?:ab){5000}c+?", text), "10001|")
+    assert_equal(_match_lengths("\\b(?:ab){5000}c\\b", text), "10001|")
+    assert_equal(_match_lengths("[ab]{0,9000}?c", text), "9001|")
+    # Every thread is live at once, and following them is 9,000 splits deep
+    assert_equal(_match_lengths("(?:a??){9000}b", "aaab"), "4|")
+
+
+def test_more_states_than_the_cache_holds() raises:
+    var text = String(" ", "a" * 80000, "b")
+    assert_equal(_match_lengths("a{40000}", text), "40000|40000|")
+    assert_equal(_match_lengths("\\ba{40000}(?:a{40000})?b", text), "80001|")
+    assert_equal(_match_lengths("^a{40000}", text), "")
 
 
 def test_word_boundaries() raises:

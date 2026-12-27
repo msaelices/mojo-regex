@@ -15,6 +15,7 @@ from regex.optimizer import (
     pattern_has_anchors,
 )
 from regex.pikevm import (
+    SeenSet,
     Program,
     accepts,
     accepts_at_end,
@@ -208,12 +209,13 @@ struct DFAEngine(Engine):
                     classes.append(others^)
 
         var sets = List[List[Int]]()
+        var seen = SeenSet(program)
         self.states.clear()
         self.start_state = self._add_state(
-            program, sets, start_threads(program, at_start=True)
+            program, sets, start_threads(program, True, seen), seen
         )
         self.mid_start_state = self._add_state(
-            program, sets, start_threads(program, at_start=False)
+            program, sets, start_threads(program, False, seen), seen
         )
         var current = 0
         while current < len(sets):
@@ -221,7 +223,8 @@ struct DFAEngine(Engine):
                 var target = self._add_state(
                     program,
                     sets,
-                    step_threads(program, sets[current], classes[k][0]),
+                    step_threads(program, sets[current], classes[k][0], seen),
+                    seen,
                 )
                 if target == -1:
                     continue
@@ -236,6 +239,7 @@ struct DFAEngine(Engine):
         program: Program,
         mut sets: List[List[Int]],
         var threads: List[Int],
+        mut seen: SeenSet,
     ) raises -> Int:
         """Return the state for `threads`, or -1 if there are none left."""
         if len(threads) == 0:
@@ -247,7 +251,8 @@ struct DFAEngine(Engine):
             raise Error("Pattern too complex for current DFA implementation")
         self.states.append(
             DFAState(
-                accepts(program, threads), accepts_at_end(program, threads)
+                accepts(program, threads),
+                accepts_at_end(program, threads, seen),
             )
         )
         sets.append(threads^)

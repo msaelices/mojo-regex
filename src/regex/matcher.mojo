@@ -15,7 +15,6 @@ from regex.aliases import char, slice_from_ptr
 
 from regex.ast import ASTNode, NodeKind
 from regex.matching import Match, MatchList
-from regex.nfa import NFAEngine
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.pikevm import (
     compile_ast,
@@ -370,25 +369,14 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
 
 
 struct NFAMatcher(Copyable, Movable, RegexMatcher):
-    """NFA-based matcher with lazy DFA acceleration.
+    """Matcher for any pattern, with a lazy DFA.
 
-    Owns an optional heap-allocated `LazyDFA`. The lazy DFA is stored
-    behind a nullable `Pointer` rather than an `Optional[LazyDFA]`
-    inline so that calling `mut self` methods on it (the lazy DFA caches
-    transitions as it runs) is possible through the read-only `self` that
-    the `RegexMatcher` trait demands. An empty `Optional` means no lazy
-    DFA is available; this collapses the previous `(ptr, has_dfa_bool)`
-    pair into a single source of truth and avoids the dead-store-
-    elimination pitfall that would fire when the bool was zeroed in
-    `__moveinit__`.
+    The lazy DFA is behind a pointer because it caches transitions as it
+    runs, and the `RegexMatcher` trait demands a read-only `self`.
     """
 
-    var engine: NFAEngine
-    """The underlying NFA engine for pattern matching."""
-    var _lazy_dfa_ptr: Optional[Pointer[LazyDFA, MutUntrackedOrigin]]
-    """Heap-allocated lazy DFA. None when the pattern is not eligible
-    for lazy-DFA acceleration (e.g., the program is too big).
-    """
+    var _lazy_dfa_ptr: Pointer[LazyDFA, MutUntrackedOrigin]
+    """Heap-allocated lazy DFA, owned by the matcher."""
     var _capture_program: Program
     """Program that finds the groups of a match, for `sub()`."""
     var _dotstar_shape: _DotstarShape
@@ -396,37 +384,24 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     var _dotstar_literal: String
     """The literal of such a pattern."""
 
-    def __init__(out self, ast: ASTNode, pattern: String):
-        """Initialize NFA matcher with LazyDFA acceleration."""
-        self.engine = NFAEngine(pattern)
-        var vm = PikeVMEngine(compile_ast(ast))
+    def __init__(out self, ast: ASTNode):
+        """Compile the pattern."""
         self._capture_program = compile_ast(ast, captures=True)
         var dotstar = _dotstar_shape(ast)
         self._dotstar_shape = dotstar[0]
         self._dotstar_literal = dotstar[1]
-        if vm.is_supported():
-            var prefix = _leading_literal(ast)
-            if prefix.byte_length() < 2:
-                prefix = ""  # The first byte filter does it
-            var ptr = unsafe_alloc[LazyDFA](1)
-            # `unsafe_write` constructs into uninitialized memory.
-            # The previous `self._lazy_dfa_ptr[] = LazyDFA(vm^)` form ran
-            # move-assignment into garbage storage, which was the source
-            # of the flaky double-free at process exit (issue #97).
-            ptr.unsafe_write(LazyDFA(vm^, prefix^))
-            self._lazy_dfa_ptr = ptr
-        else:
-            self._lazy_dfa_ptr = None
+        var prefix = _leading_literal(ast)
+        if prefix.byte_length() < 2:
+            prefix = ""  # The first byte filter does it
+        self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
+        self._lazy_dfa_ptr.unsafe_write(
+            LazyDFA(PikeVMEngine(compile_ast(ast)), prefix^)
+        )
 
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""
-        self.engine = copy.engine.copy()
-        if copy._lazy_dfa_ptr:
-            var ptr = unsafe_alloc[LazyDFA](1)
-            ptr.unsafe_write(copy._lazy_dfa_ptr.value()[].copy())
-            self._lazy_dfa_ptr = ptr
-        else:
-            self._lazy_dfa_ptr = None
+        self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
+        self._lazy_dfa_ptr.unsafe_write(copy._lazy_dfa_ptr[].copy())
         self._capture_program = copy._capture_program.copy()
         self._dotstar_shape = copy._dotstar_shape
         self._dotstar_literal = copy._dotstar_literal
@@ -434,28 +409,22 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
     def __init__(out self, *, deinit move: Self):
         """Move constructor. Transfers ownership of the heap-allocated
         engines from `move` to `self`."""
-        self.engine = move.engine^
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
         self._capture_program = move._capture_program^
         self._dotstar_shape = move._dotstar_shape
         self._dotstar_literal = move._dotstar_literal^
 
     def __deinit__(deinit self):
-        """Free the heap-allocated engines if we still own them."""
-        if self._lazy_dfa_ptr:
-            var ptr = self._lazy_dfa_ptr.value()
-            ptr.unsafe_deinit_pointee()
-            ptr.unsafe_free()
+        """Free the heap-allocated lazy DFA."""
+        self._lazy_dfa_ptr.unsafe_deinit_pointee()
+        self._lazy_dfa_ptr.unsafe_free()
 
     @always_inline
     def match_first[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Match at `start`. The backtracking NFA is only for programs that
-        are too big for the lazy DFA."""
-        if self._lazy_dfa_ptr:
-            return self._lazy_dfa_ptr.value()[].match_first(text, start)
-        return self.engine.match_first(text, start)
+        """Match at `start`."""
+        return self._lazy_dfa_ptr[].match_first(text, start)
 
     def _match_next_dotstar[
         O: ImmOrigin
@@ -489,9 +458,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         """Search for match."""
         if self._dotstar_shape != _DotstarShape.none:
             return self._match_next_dotstar(text, start)
-        if self._lazy_dfa_ptr:
-            return self._lazy_dfa_ptr.value()[].match_next(text, start)
-        return self.engine.match_next(text, start)
+        return self._lazy_dfa_ptr[].match_next(text, start)
 
     @always_inline
     def match_all[
@@ -508,9 +475,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
                 matches.append(m)
                 pos = m.end_idx
             return matches^
-        if self._lazy_dfa_ptr:
-            return self._lazy_dfa_ptr.value()[].match_all(text)
-        return self.engine.match_all(text)
+        return self._lazy_dfa_ptr[].match_all(text)
 
 
 @always_inline
@@ -675,7 +640,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             var dummy_ast = parse(
                 "a"
             )  # Simple dummy pattern for required initialization
-            self.nfa_matcher = NFAMatcher(dummy_ast, "a")
+            self.nfa_matcher = NFAMatcher(dummy_ast)
             return
 
         var ast = parse(pattern)
@@ -746,7 +711,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             self.prefilter = None
 
         # Always create NFA matcher as fallback
-        self.nfa_matcher = NFAMatcher(ast, pattern)
+        self.nfa_matcher = NFAMatcher(ast)
 
         # Create DFA matcher if pattern is simple enough
         if self.complexity == .simple:
@@ -760,16 +725,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         else:
             self.dfa_matcher = DFAMatcher()
             self._use_dfa = False
-
-        if (
-            not self._use_dfa
-            and not self.nfa_matcher._lazy_dfa_ptr
-            and ast.needs_lazy_dfa()
-        ):
-            raise Error(
-                "Pattern too big to use non-greedy quantifiers or word"
-                " boundaries"
-            )
 
         # Enable the single-byte required prefilter when:
         # - pattern is DFA-routed with no anchors

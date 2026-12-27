@@ -1,7 +1,6 @@
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
 from regex.matcher import match_first, findall
-from regex.nfa import match_first as nfa_match_first
 
 
 # ===== DIGIT (\d) TESTS =====
@@ -391,15 +390,15 @@ def test_performance_stress() raises:
 
 def test_nfa_digit_direct() raises:
     """Test \\d directly through NFA engine."""
-    var result1 = nfa_match_first("\\d", "5")
+    var result1 = match_first("\\d", "5")
     assert_true(result1)
     var matched1 = result1.value()
     assert_equal(matched1.get_match_text(), "5")
 
-    var result2 = nfa_match_first("\\d", "a")
+    var result2 = match_first("\\d", "a")
     assert_false(result2)
 
-    var result3 = nfa_match_first("\\d*", "@#$")
+    var result3 = match_first("\\d*", "@#$")
     assert_true(result3)
     var matched3 = result3.value()
     assert_equal(matched3.get_match_text(), "")
@@ -407,15 +406,15 @@ def test_nfa_digit_direct() raises:
 
 def test_nfa_word_direct() raises:
     """Test \\w directly through NFA engine."""
-    var result1 = nfa_match_first("\\w", "a")
+    var result1 = match_first("\\w", "a")
     assert_true(result1)
     var matched1 = result1.value()
     assert_equal(matched1.get_match_text(), "a")
 
-    var result2 = nfa_match_first("\\w", "@")
+    var result2 = match_first("\\w", "@")
     assert_false(result2)
 
-    var result3 = nfa_match_first("\\w*", "@#$")
+    var result3 = match_first("\\w*", "@#$")
     assert_true(result3)
     var matched3 = result3.value()
     assert_equal(matched3.get_match_text(), "")

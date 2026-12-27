@@ -189,7 +189,7 @@ The `run_comparison.sh` script supports different benchmark suites:
 
 # Available options:
 # - bench_engine (default): Main comprehensive benchmark suite
-# - simd_focused_benchmark: SIMD-specific NFA engine benchmarks
+# - simd_focused_benchmark: SIMD-specific benchmarks
 ```
 
 Each suite generates its own set of output files with appropriate prefixes to avoid conflicts.
