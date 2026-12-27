@@ -110,6 +110,9 @@ Patterns using any of these raise an error instead of matching something else:
 - Possessive quantifiers (`a++`)
 - Non-ASCII characters inside a class (`[áé]`)
 
+See [docs/roadmap-1.0.md](docs/roadmap-1.0.md) for which of these gate a
+stable 1.0 release and in what order they are planned.
+
 ## Differences from Python's `re`
 
 Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
@@ -121,9 +124,6 @@ Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
   non-empty match at the same position.
 - A repeated group whose body can match nothing, like `(a?)*`, may match more
   than in `re`, which leaves the loop at the first empty repetition.
-
-See [docs/roadmap-1.0.md](docs/roadmap-1.0.md) for which of these gate a
-stable 1.0 release and in what order they are planned.
 
 ## Contributing
 
