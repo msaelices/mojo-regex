@@ -6,17 +6,16 @@ generic priors.
 
 ## Project shape
 
-A pure-Mojo regex library with four dispatch paths:
+A pure-Mojo regex library with three dispatch paths:
 
 - **DFA** (`src/regex/dfa.mojo`) — fastest, used for simple patterns
   that compile to a deterministic automaton. All of them are built by
   subset construction from the PikeVM program (`compile_program`), so
   don't add compilers for specific pattern shapes.
-- **NFA** (`src/regex/nfa.mojo`) — backtracking engine. Only used for
-  capture groups in `sub()` and for programs too big for the lazy DFA.
-- **PikeVM + LazyDFA** (`src/regex/pikevm.mojo`) — Thompson NFA
-  simulation. `LazyDFA` caches state-set transitions for near-full-DFA
-  speed after warmup. `MAX_STATES = 512`.
+- **LazyDFA** (`src/regex/pikevm.mojo`) — runs everything else, of any
+  size. It builds the states as the text needs them, and starts over
+  when they take more than `MAX_CACHED_STATES_BYTES`. `match_groups`
+  finds the capture groups of a match for `sub()`.
 - **HybridMatcher** (`src/regex/matcher.mojo`) — `CompiledRegex` entry
   point. Dispatches to the right engine based on pattern complexity.
 

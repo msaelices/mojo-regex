@@ -13,7 +13,7 @@ if [[ "$BENCHMARK_TYPE" != "bench_engine" && "$BENCHMARK_TYPE" != "simd_focused_
     echo ""
     echo "Available benchmark types:"
     echo "  bench_engine           - General regex engine benchmarks (default)"
-    echo "  simd_focused_benchmark - SIMD-focused NFA engine benchmarks"
+    echo "  simd_focused_benchmark - SIMD-focused benchmarks"
     exit 1
 fi
 

@@ -23,7 +23,6 @@ from std.ffi import _Global
 from regex.aliases import char, SimdMatcherKind, DIGITS, WORD_CHARS
 from regex.engine import Engine
 from regex.dfa import DFAEngine
-from regex.nfa import NFAEngine
 from regex.simd_matchers import (
     SIMDMatcher,
     NibbleBasedMatcher,
