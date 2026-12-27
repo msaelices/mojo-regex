@@ -9,10 +9,7 @@ from regex.simd_ops import (
     _create_whitespace,
     simd_search,
     verify_match,
-    simd_memcmp,
-    simd_count_char,
 )
-from regex.dfa import DFAEngine
 
 
 def test_character_class_simd_basic() raises:
@@ -40,44 +37,6 @@ def test_character_class_simd_range() raises:
     assert_false(char_class.contains(ord("A")))
     assert_false(char_class.contains(ord("1")))
     assert_false(char_class.contains(ord("@")))
-
-
-def test_character_class_find_first() raises:
-    """Test finding first match with SIMD."""
-    var char_class = CharacterClassSIMD("aeiou")  # vowels
-
-    # Test finding first vowel
-    assert_equal(char_class.find_first_match("hello world"), 1)  # 'e'
-    assert_equal(char_class.find_first_match("programming"), 2)  # 'o'
-
-    # Test no match
-    assert_equal(char_class.find_first_match("xyz"), -1)
-
-    # Test with start position
-    assert_equal(char_class.find_first_match("hello world", 2), 4)  # 'o'
-
-
-def test_character_class_find_all() raises:
-    """Test finding all matches with SIMD."""
-    var char_class = CharacterClassSIMD("l")
-
-    var matches = char_class.find_all_matches("hello world")
-    assert_equal(len(matches), 3)
-    assert_equal(matches[0], 2)
-    assert_equal(matches[1], 3)
-    assert_equal(matches[2], 9)
-
-
-def test_character_class_count() raises:
-    """Test counting matches with SIMD."""
-    var char_class = CharacterClassSIMD("a")
-
-    assert_equal(char_class.count_matches("banana"), 3)
-    assert_equal(char_class.count_matches("hello"), 0)
-    assert_equal(char_class.count_matches("aardvark"), 3)
-
-    # Test with range
-    assert_equal(char_class.count_matches("banana", 1, 5), 2)  # "anan"
 
 
 def test_ascii_lowercase() raises:
@@ -223,67 +182,6 @@ def test_simd_string_search_single_char() raises:
     assert_equal(positions[0], 1)
     assert_equal(positions[1], 3)
     assert_equal(positions[2], 5)
-
-
-def test_simd_memcmp() raises:
-    """Test SIMD-accelerated memory comparison."""
-    assert_true(simd_memcmp("hello", 0, "hello", 0, 5))
-    assert_true(simd_memcmp("hello world", 0, "hello there", 0, 5))
-    assert_false(simd_memcmp("hello", 0, "world", 0, 5))
-
-    # Test with offsets
-    assert_true(simd_memcmp("hello world", 6, "world peace", 0, 5))
-    assert_false(simd_memcmp("hello world", 6, "peace", 0, 5))
-
-    # Test zero length
-    assert_true(simd_memcmp("abc", 0, "xyz", 0, 0))
-
-
-def test_simd_count_char() raises:
-    """Test SIMD character counting."""
-    assert_equal(simd_count_char("hello world", "l"), 3)
-    assert_equal(simd_count_char("banana", "a"), 3)
-    assert_equal(simd_count_char("hello", "x"), 0)
-
-    # Test single character
-    assert_equal(simd_count_char("a", "a"), 1)
-    assert_equal(simd_count_char("", "a"), 0)
-
-
-def test_character_class_performance() raises:
-    """Test character class with larger text for performance validation."""
-    var char_class = CharacterClassSIMD("aeiou")
-
-    # Create a longer string for testing SIMD efficiency
-    var long_text = "the quick brown fox jumps over the lazy dog " * 10
-
-    # This should find multiple vowels efficiently
-    var first_match = char_class.find_first_match(long_text)
-    assert_true(first_match >= 0)
-
-    var all_matches = char_class.find_all_matches(long_text)
-    assert_true(len(all_matches) > 10)  # Should find many vowels
-
-    var count = char_class.count_matches(long_text)
-    assert_equal(count, len(all_matches))
-
-
-def test_simd_edge_cases() raises:
-    """Test SIMD operations with edge cases."""
-    # Empty string
-    var char_class = CharacterClassSIMD("abc")
-    assert_equal(char_class.find_first_match(""), -1)
-    assert_equal(len(char_class.find_all_matches("")), 0)
-    assert_equal(char_class.count_matches(""), 0)
-
-    # Single character string
-    assert_equal(char_class.find_first_match("a"), 0)
-    assert_equal(char_class.find_first_match("x"), -1)
-
-    # Empty character class
-    var empty_class = CharacterClassSIMD("")
-    assert_equal(empty_class.find_first_match("hello"), -1)
-    assert_equal(len(empty_class.find_all_matches("hello")), 0)
 
 
 def test_nibble_table_high_nibble_chars() raises:

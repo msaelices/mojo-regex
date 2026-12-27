@@ -1,7 +1,7 @@
 """
 Tests for literal optimization functionality.
 
-Tests the literal extraction, Two-Way search, and integration with regex engines.
+Tests the literal extraction and integration with regex engines.
 """
 
 from std.testing import assert_true, assert_false, assert_equal, TestSuite
@@ -17,8 +17,6 @@ from regex.literal_optimizer import (
     LiteralInfo,
     LiteralSet,
 )
-from regex.simd_ops import twoway_search, MultiLiteralSearcher
-from regex.optimizer import PatternAnalyzer
 
 
 def test_literal_extraction() raises:
@@ -112,68 +110,6 @@ def test_extract_literal_prefix() raises:
     assert_equal(extract_literal_prefix(parse("[a-z]+")), "")
 
 
-def test_two_way_searcher() raises:
-    """Test Two-Way string search algorithm."""
-    var text = "The quick brown fox jumps over the lazy dog. The fox is quick."
-
-    # Test simple pattern
-    var pattern1 = "fox"
-    var pattern1_span = pattern1.as_bytes()
-    var pos1 = twoway_search(pattern1_span, text)
-    assert_equal(pos1, 16, "Should find 'fox' at position 16")
-
-    # Test search from offset
-    var pos2 = twoway_search(pattern1_span, text, pos1 + 1)
-    assert_equal(pos2, 49, "Should find second 'fox' at position 49")
-
-    # Test pattern not found
-    var pattern2 = "cat"
-    var pattern2_span = pattern2.as_bytes()
-    var pos3 = twoway_search(pattern2_span, text)
-    assert_equal(pos3, -1, "Should return -1 when pattern not found")
-
-    # Test longer pattern
-    var pattern3 = "quick brown"
-    var pattern3_span = pattern3.as_bytes()
-    var pos4 = twoway_search(pattern3_span, text)
-    assert_equal(pos4, 4, "Should find 'quick brown' at position 4")
-
-    # Test pattern at end - use "quick" instead of "quick." to avoid regex metachar
-    var pattern4 = "quick"
-    var pattern4_span = pattern4.as_bytes()
-    var pos5 = twoway_search(
-        pattern4_span, text, 50
-    )  # Search from position 50 to find the second "quick"
-    assert_equal(pos5, 56, "Should find second 'quick' at position 56")
-
-
-def test_multi_literal_searcher() raises:
-    """Test multi-literal search functionality."""
-    var text = "apple banana cherry apple pie banana split"
-
-    var literals = List[String]()
-    literals.append("apple")
-    literals.append("banana")
-    literals.append("cherry")
-
-    var searcher = MultiLiteralSearcher(literals^)
-
-    # Find first match
-    var result1 = searcher.search(text)
-    assert_equal(result1[0], 0, "Should find match at position 0")
-    assert_equal(result1[1], 0, "Should match 'apple' (index 0)")
-
-    # Find next match
-    var result2 = searcher.search(text, result1[0] + 1)
-    assert_equal(result2[0], 6, "Should find match at position 6")
-    assert_equal(result2[1], 1, "Should match 'banana' (index 1)")
-
-    # Find cherry
-    var result3 = searcher.search(text, result2[0] + 1)
-    assert_equal(result3[0], 13, "Should find match at position 13")
-    assert_equal(result3[1], 2, "Should match 'cherry' (index 2)")
-
-
 def test_literal_optimization_in_regex() raises:
     """Test literal optimization integrated with regex matching."""
     print("Testing literal optimization in regex matching...")
@@ -207,33 +143,6 @@ def test_literal_optimization_in_regex() raises:
     var matcher4 = HybridMatcher("[0-9]+")
     var matches4 = matcher4.match_all(text4)
     assert_equal(len(matches4), 3, "Should find three number matches")
-
-
-def test_pattern_analyzer_optimization_info() raises:
-    """Test PatternAnalyzer optimization analysis."""
-    print("Testing pattern optimization analysis...")
-
-    var analyzer = PatternAnalyzer()
-
-    # Test literal prefix pattern
-    var ast1 = parse("hello.*world")
-    var info1 = analyzer.analyze_optimizations(ast1)
-    assert_true(info1.has_literal_prefix, "Should detect literal prefix")
-    assert_equal(info1.literal_prefix_length, 5, "Prefix length should be 5")
-
-    # Test pattern with SIMD benefits
-    var ast2 = parse("[a-z]+@[a-z]+\\.[a-z]+")
-    var info2 = analyzer.analyze_optimizations(ast2)
-    assert_true(info2.benefits_from_simd, "Should benefit from SIMD")
-
-    # Test pattern with required literal
-    var ast3 = parse(".*@example\\.com")
-    var info3 = analyzer.analyze_optimizations(ast3)
-    assert_true(info3.has_required_literal, "Should have required literal")
-    assert_true(
-        info3.required_literal_length > 0,
-        "Required literal should have length > 0",
-    )
 
 
 def main() raises:

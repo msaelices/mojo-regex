@@ -102,7 +102,7 @@ struct Program(Copyable, Movable, Sized):
         self.captures = captures
         self.num_slots = 0
         self.has_boundaries = False
-        self.instructions = List[Instruction](capacity=MAX_STATES)
+        self.instructions = List[Instruction]()
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
 
     def __len__(self) -> Int:
@@ -183,7 +183,7 @@ def _compile_node(node: ASTNode, mut program: Program):
         case .word_boundary:
             _ = program.emit(Opcode.word_boundary, Int(node.positive_logic))
             program.has_boundaries = True
-        case .root | .negation:
+        case .root:
             pass
 
 
@@ -340,9 +340,6 @@ def _compile_char_class_node(node: ASTNode, mut program: Program):
 # PikeVM Executor
 # ===-----------------------------------------------------------------------===#
 
-# Maximum program size for PikeVM. Uses fixed-size SIMD for state tracking.
-comptime MAX_STATES = 512
-
 comptime MAX_CACHED_STATES_BYTES = 64 * 1024 * 1024
 """Memory for the states of a lazy DFA. It starts over when they need more."""
 
@@ -416,249 +413,6 @@ struct PikeVMEngine(Copyable, Movable):
 
         # Filter is useful if it excludes at least half the byte values
         self.has_filter = matching_bytes < 128
-
-    def match_first[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Match pattern at the given position (like re.match)."""
-        return self._run(text, start)
-
-    @always_inline
-    def match_next[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Search for pattern anywhere in text (like re.search)."""
-        var text_len = text.byte_length()
-        if self.has_filter:
-            var text_ptr = text.unsafe_ptr()
-            var pos = start
-            while pos < text_len:
-                # Skip positions where first byte can't match
-                if (
-                    self.first_byte_filter[Int(text_ptr[unsafe_offset=pos])]
-                    == 0
-                ):
-                    pos += 1
-                    continue
-                var result = self._run(text, pos)
-                if result:
-                    return result
-                pos += 1
-            # Try at text_len for empty/anchor matches
-            return self._run(text, text_len)
-
-        for try_pos in range(start, text_len + 1):
-            var result = self._run(text, try_pos)
-            if result:
-                return result
-        return None
-
-    def match_all[O: ImmOrigin](self, text: StringSpan[O]) -> MatchList[O]:
-        """Find all non-overlapping matches (like re.findall)."""
-        var text_len = text.byte_length()
-        var matches = MatchList[O](
-            capacity=text_len >> 7 if text_len >= 1024 else 0
-        )
-        var pos = 0
-
-        if self.has_filter:
-            var text_ptr = text.unsafe_ptr()
-            while pos < text_len:
-                if (
-                    self.first_byte_filter[Int(text_ptr[unsafe_offset=pos])]
-                    == 0
-                ):
-                    pos += 1
-                    continue
-                var result = self._run(text, pos)
-                if case .some(m) = result:
-                    matches.append(m)
-                    if m.end_idx == m.start_idx:
-                        pos += 1
-                    else:
-                        pos = m.end_idx
-                else:
-                    pos += 1
-            return matches^
-
-        while pos <= text_len:
-            var result = self._run(text, pos)
-            if case .some(m) = result:
-                matches.append(m)
-                if m.end_idx == m.start_idx:
-                    pos += 1
-                else:
-                    pos = m.end_idx
-            else:
-                pos += 1
-
-        return matches^
-
-    def _run[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
-        """Run PikeVM with fixed-size SIMD state tracking.
-        Zero heap allocations per step."""
-        var text_ptr = text.unsafe_ptr()
-        var text_len = text.byte_length()
-        var prog_len = len(self.program)
-
-        if prog_len > MAX_STATES:
-            return None
-
-        # Fixed-size state arrays on stack - zero allocation per step
-        var cur_pcs = Array[Int, MAX_STATES](fill=0)
-        var nxt_pcs = Array[Int, MAX_STATES](fill=0)
-        var cur_count = 0
-        var nxt_count = 0
-
-        # SIMD dedup vectors: byte per state, 0=unseen, 1=seen
-        var cur_seen = SIMD[DType.uint8, MAX_STATES](0)
-        var nxt_seen = SIMD[DType.uint8, MAX_STATES](0)
-
-        var match_end = -1
-
-        # Seed with epsilon closure of start state
-        self._add_state(
-            cur_pcs, cur_count, cur_seen, 0, text_ptr, start, text_len
-        )
-
-        var pos = start
-        while pos <= text_len:
-            if cur_count == 0:
-                break
-
-            # Threads are in priority order, so an accepting one discards
-            # every thread after it
-            for i in range(cur_count):
-                if self.program.instructions[cur_pcs[i]].opcode == .accept:
-                    match_end = pos
-                    cur_count = i
-                    break
-
-            if pos == text_len:
-                break
-
-            var ch = Int(text_ptr[unsafe_offset=pos])
-
-            # Process all current states
-            for i in range(cur_count):
-                var pc = cur_pcs[i]
-                ref inst = self.program.instructions[pc]
-
-                match inst.opcode:
-                    case .byte:
-                        if ch == inst.arg0:
-                            self._add_state(
-                                nxt_pcs,
-                                nxt_count,
-                                nxt_seen,
-                                pc + 1,
-                                text_ptr,
-                                pos + 1,
-                                text_len,
-                            )
-                    case .char_class:
-                        if self.program.class_tables[inst.arg0][ch] != 0:
-                            self._add_state(
-                                nxt_pcs,
-                                nxt_count,
-                                nxt_seen,
-                                pc + 1,
-                                text_ptr,
-                                pos + 1,
-                                text_len,
-                            )
-                    case .any_char:
-                        if ch != char["\n"]:
-                            self._add_state(
-                                nxt_pcs,
-                                nxt_count,
-                                nxt_seen,
-                                pc + 1,
-                                text_ptr,
-                                pos + 1,
-                                text_len,
-                            )
-                    case .range:
-                        if ch >= inst.arg0 and ch <= inst.arg1:
-                            self._add_state(
-                                nxt_pcs,
-                                nxt_count,
-                                nxt_seen,
-                                pc + 1,
-                                text_ptr,
-                                pos + 1,
-                                text_len,
-                            )
-                    case _:
-                        pass
-
-            # Swap: copy next -> current, zero next
-            for i in range(nxt_count):
-                cur_pcs[i] = nxt_pcs[i]
-            cur_count = nxt_count
-            nxt_count = 0
-            nxt_seen = SIMD[DType.uint8, MAX_STATES](0)
-            pos += 1
-
-        if match_end >= 0:
-            return Match(0, start, match_end, text)
-        return None
-
-    def _add_state(
-        self,
-        mut pcs: Array[Int, MAX_STATES],
-        mut count: Int,
-        mut seen: SIMD[DType.uint8, MAX_STATES],
-        pc: Int,
-        text_ptr: Pointer[UInt8, _],
-        pos: Int,
-        text_len: Int,
-    ):
-        """Add state with epsilon closure using fixed arrays and SIMD dedup."""
-        if pc >= len(self.program) or seen[pc] != 0:
-            return
-
-        ref inst = self.program.instructions[pc]
-
-        match inst.opcode:
-            case .split:
-                seen[pc] = 1
-                self._add_state(
-                    pcs, count, seen, inst.arg0, text_ptr, pos, text_len
-                )
-                self._add_state(
-                    pcs, count, seen, inst.arg1, text_ptr, pos, text_len
-                )
-            case .jump:
-                seen[pc] = 1
-                self._add_state(
-                    pcs, count, seen, inst.arg0, text_ptr, pos, text_len
-                )
-            case .start_anchor:
-                if pos == 0:
-                    seen[pc] = 1
-                    self._add_state(
-                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
-                    )
-            case .end_anchor:
-                if pos == text_len:
-                    seen[pc] = 1
-                    self._add_state(
-                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
-                    )
-            case .word_boundary:
-                var text = slice_from_ptr(text_ptr, text_len)
-                if is_word_boundary(text, pos) == Bool(inst.arg0):
-                    seen[pc] = 1
-                    self._add_state(
-                        pcs, count, seen, pc + 1, text_ptr, pos, text_len
-                    )
-            case _:
-                seen[pc] = 1
-                pcs[count] = pc
-                count += 1
 
 
 # ===-----------------------------------------------------------------------===#

@@ -1,6 +1,3 @@
-from regex.aliases import char, DIGITS
-
-
 enum TokenKind(Writable):
     """The kind of a lexer token."""
 
@@ -28,316 +25,41 @@ enum TokenKind(Writable):
     """Token of `\\b`."""
     case not_word_boundary
     """Token of `\\B`."""
-    case escape
-    """Token of the escape character."""
     case comma
     """Token of a comma."""
-    case parenthesis
-    """Token of a parenthesis."""
     case left_parenthesis
     """Left parenthesis token."""
     case right_parenthesis
     """Right parenthesis token."""
-    case curly_brace
-    """Curly brace token."""
     case left_curly_brace
     """Left curly brace token."""
     case right_curly_brace
     """Right curly brace token."""
-    case bracket
-    """Brackets token."""
     case left_bracket
     """Left bracket token."""
     case right_bracket
     """Right bracket token."""
-    case quantifier
-    """Quantifier token."""
-    case zero_or_more
-    """Quantifier 'zero or more' token."""
-    case one_or_more
-    """Quantifier 'one or more' token."""
-    case zero_or_one
-    """Quantifier 'zero or one' token."""
     case asterisk
     """Quantifier 'zero or more' token using character '*'."""
     case plus
     """Quantifier 'one or more' token using character '+'."""
     case question_mark
     """Quantifier 'zero or one' token using character '?'."""
-    case or_token
-    """Token of the or."""
     case vertical_bar
     """Token of the or using '|'."""
-    case not_token
-    """Token of the negation."""
     case circumflex
     """Token of the negation using '^'."""
     case dash
     """Token of the dash '-'."""
 
 
-struct Token(Boolable, Equatable, ImplicitlyCopyable, Movable):
-    """Token struct."""
+@fieldwise_init
+struct Token(ImplicitlyCopyable):
+    """A token of the pattern."""
 
     var type: TokenKind
-    """Type of the token (e.g., ELEMENT, WILDCARD, DIGIT, etc.)."""
+    """Type of the token."""
     var char: Int
     """The character code associated with this token."""
     var start_pos: Int
     """Position in original pattern where this token starts."""
-
-    def __init__(out self, type: TokenKind):
-        var code: Int
-        match type:
-            case .wildcard:
-                code = char["."]
-            case .word:
-                code = char["w"]
-            case .start:
-                code = char["^"]
-            case .end:
-                code = char["$"]
-            case .escape:
-                code = char["\\"]
-            case .comma:
-                code = char[","]
-            case .left_parenthesis:
-                code = char["("]
-            case .right_parenthesis:
-                code = char[")"]
-            case .left_curly_brace:
-                code = char["{"]
-            case .right_curly_brace:
-                code = char["}"]
-            case .left_bracket:
-                code = char["["]
-            case .right_bracket:
-                code = char["]"]
-            case .asterisk:
-                code = char["*"]
-            case .plus:
-                code = char["+"]
-            case .question_mark:
-                code = char["?"]
-            case .vertical_bar:
-                code = char["|"]
-            case .circumflex:
-                code = char["^"]
-            case .dash:
-                code = char["-"]
-            case .or_token:
-                code = char["|"]
-            case _:
-                code = 0  # Null codepoint
-        self.type = type
-        self.char = code
-        self.start_pos = 0  # Default to 0, will be set by lexer
-
-    def __init__(out self, type: TokenKind, char: Int):
-        """Initialize a Token with a specific type and character.
-        Args:
-            type: The type of the token.
-            char: The character associated with the token.
-        """
-        self.type = type
-        self.char = char
-        self.start_pos = 0  # Default to 0, will be set by lexer
-
-    def __init__(out self, type: TokenKind, char: Int, start_pos: Int):
-        """Initialize a Token with a specific type, character and position.
-        Args:
-            type: The type of the token.
-            char: The character associated with the token.
-            start_pos: Position in original pattern where this token starts.
-        """
-        self.type = type
-        self.char = char
-        self.start_pos = start_pos
-
-    def __eq__(self, other: Self) -> Bool:
-        """Equality operator for Token."""
-        return self.type == other.type and self.char == other.char
-
-    def __ne__(self, other: Self) -> Bool:
-        """Inequality operator for Token."""
-        return not self.__eq__(other)
-
-    def __bool__(self: Self) -> Bool:
-        """Boolean conversion for Token."""
-        return self.type != .element or self.char != Int(0)
-
-    def __as_bool__(self) -> Bool:
-        """Get the boolean representation of the value.
-
-        Returns:
-            The boolean representation of the value.
-        """
-        return self.__bool__()
-
-
-@always_inline
-def Asterisk() -> Token:
-    """Quantifier 'zero or more' token using character '*'."""
-    return Token(TokenKind.asterisk)
-
-
-@always_inline
-def Wildcard() -> Token:
-    """Token using '.' as wildcard."""
-    return Token(TokenKind.wildcard)
-
-
-@always_inline
-def NotToken(char: Int) -> Token:
-    """Token of the negation."""
-    return Token(TokenKind.not_token, char=char)
-
-
-@always_inline
-def StartToken(char: Int) -> Token:
-    """Token of match start."""
-    return Token(TokenKind.start, char=char)
-
-
-@always_inline
-def Start() -> Token:
-    """Token using '^' to match start."""
-    return Token(TokenKind.start)
-
-
-@always_inline
-def EndToken(char: Int) -> Token:
-    """Token of match end."""
-    return Token(TokenKind.end, char=char)
-
-
-@always_inline
-def End() -> Token:
-    """Token using '$' to match end."""
-    return Token(TokenKind.end)
-
-
-@always_inline
-def Escape() -> Token:
-    """Token of the escape character."""
-    return Token(TokenKind.escape)
-
-
-@always_inline
-def Comma() -> Token:
-    """Token of a comma."""
-    return Token(TokenKind.comma)
-
-
-@always_inline
-def LeftParenthesis() -> Token:
-    """Left parenthesis token."""
-    return Token(TokenKind.left_parenthesis)
-
-
-@always_inline
-def RightParenthesis() -> Token:
-    """Right parenthesis token."""
-    return Token(TokenKind.right_parenthesis)
-
-
-@always_inline
-def LeftCurlyBrace() -> Token:
-    """Left curly brace token."""
-    return Token(TokenKind.left_curly_brace)
-
-
-@always_inline
-def RightCurlyBrace() -> Token:
-    """Right curly brace token."""
-    return Token(TokenKind.right_curly_brace)
-
-
-@always_inline
-def LeftBracket() -> Token:
-    """Left bracket token."""
-    return Token(TokenKind.left_bracket)
-
-
-@always_inline
-def RightBracket() -> Token:
-    """Right bracket token."""
-    return Token(TokenKind.right_bracket)
-
-
-@always_inline
-def ZeroOrMore(char: Int) -> Token:
-    """Quantifier 'zero or more' token."""
-    return Token(type=TokenKind.zero_or_more, char=char)
-
-
-@always_inline
-def OneOrMore(char: Int) -> Token:
-    """Quantifier 'one or more' token."""
-    return Token(type=TokenKind.one_or_more, char=char)
-
-
-@always_inline
-def ZeroOrOne(char: Int) -> Token:
-    """Quantifier 'zero or one' token."""
-    return Token(type=TokenKind.zero_or_one, char=char)
-
-
-@always_inline
-def Plus() -> Token:
-    """Quantifier 'one or more' token using character '+'."""
-    return Token(TokenKind.plus)
-
-
-@always_inline
-def QuestionMark() -> Token:
-    """Quantifier 'zero or one' token using character '?'."""
-    return Token(TokenKind.question_mark)
-
-
-@always_inline
-def OrToken(char: Int) -> Token:
-    """Token of the or."""
-    return Token(type=TokenKind.or_token, char=char)
-
-
-@always_inline
-def VerticalBar() -> Token:
-    """Token of the or using '|'."""
-    return Token(TokenKind.vertical_bar)
-
-
-@always_inline
-def Circumflex() -> Token:
-    """Token of the negation using '^'."""
-    return Token(TokenKind.circumflex)
-
-
-@always_inline
-def Dash() -> Token:
-    """Token of the dash '-'."""
-    return Token(TokenKind.dash)
-
-
-@always_inline
-def ElementToken(char: Int) -> Token:
-    """Token that are not associated to special meaning."""
-    return Token(type=TokenKind.element, char=char)
-
-
-@always_inline
-def SpaceToken(char: Int) -> Token:
-    """Token of a space."""
-    return Token(type=TokenKind.space, char=char)
-
-
-@always_inline
-def DigitToken(char: Int) -> Token:
-    """Token of a digit."""
-    return Token(type=TokenKind.digit, char=char)
-
-
-@always_inline
-def WordToken(char: Int) -> Token:
-    """Token of a word character."""
-    return Token(type=TokenKind.word, char=char)

@@ -54,14 +54,12 @@ def main() raises:
         var ast = parse(pattern)
         var analyzer = PatternAnalyzer()
         var complexity = analyzer.classify(ast)
-        var opt_info = analyzer.analyze_optimizations(ast)
 
         print(
             "Complexity: ",
             complexity,
             sep="",
         )
-        print("Suggested engine:", opt_info.suggested_engine)
 
         # Benchmark performance
         var time_ms = benchmark_simple(pattern, test_text)

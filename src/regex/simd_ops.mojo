@@ -15,27 +15,14 @@ The module automatically adapts to the available SIMD width:
 - Other widths: Falls back to scalar or sub-optimal vectorized operations
 """
 
-from std.algorithm import vectorize
 from std.os import abort
 from std.sys.info import simd_width_of
 from std.ffi import _Global
 
 from regex.aliases import char, SimdMatcherKind, DIGITS, WORD_CHARS
-from regex.engine import Engine
-from regex.dfa import DFAEngine
-from regex.simd_matchers import (
-    SIMDMatcher,
-    NibbleBasedMatcher,
-    RangeBasedMatcher,
-    create_digit_matcher,
-    _create_whitespace_matcher,
-    create_alpha_matcher,
-    create_alnum_matcher,
-)
 
 # SIMD width for character operations (uint8)
 comptime SIMD_WIDTH = simd_width_of[DType.uint8]()
-comptime USE_SHUFFLE = SIMD_WIDTH == 16 or SIMD_WIDTH == 32
 
 
 @always_inline
@@ -111,13 +98,6 @@ def find_first_in_nibble_tables(
         pos += 1
 
     return -1
-
-
-# Shuffle optimization thresholds
-# Below this size, simple lookup is faster than shuffle
-comptime SHUFFLE_MIN_SIZE = 4
-# Above this size, shuffle becomes inefficient due to sparsity
-comptime SHUFFLE_MAX_SIZE = 32
 
 
 @always_inline
@@ -237,9 +217,7 @@ def _first_false_in_two(
     return SIMD_WIDTH + _first_false(r2)
 
 
-struct CharacterClassSIMD(
-    Copyable, Movable, SIMDMatcher, TrivialRegisterPassable
-):
+struct CharacterClassSIMD(TrivialRegisterPassable):
     """SIMD-optimized character class matcher."""
 
     var lookup_table: SIMD[DType.uint8, 256]
@@ -248,10 +226,6 @@ struct CharacterClassSIMD(
     """Nibble lookup: lo_nibble_table[lo] = bitmask of valid hi nibbles."""
     var hi_nibble_table: SIMD[DType.uint8, 16]
     """Nibble lookup: hi_nibble_table[hi] = bitmask of valid lo nibbles."""
-    var size_hint: Int
-    """Number of characters in the class for optimization decisions."""
-    var use_shuffle: Bool
-    """Whether to use shuffle optimization based on pattern characteristics."""
     var range_start: Int
     """Start of contiguous byte range (-1 if not a contiguous range)."""
     var range_end: Int
@@ -276,17 +250,6 @@ struct CharacterClassSIMD(
             char_class: StringSpan containing all characters in the class (e.g., "abcdefg...").
         """
         self.lookup_table = SIMD[DType.uint8, 256](0)
-        self.size_hint = char_class.byte_length()
-
-        # Use shuffle optimization for medium-sized character classes
-        # For small classes (e.g., just "a" or "ab"), the simple lookup is faster
-        # For large classes (>32 chars like alphanumeric with 62 chars), shuffle becomes inefficient
-        # Optimal range for shuffle: SHUFFLE_MIN_SIZE-SHUFFLE_MAX_SIZE characters
-        self.use_shuffle = (
-            self.size_hint >= SHUFFLE_MIN_SIZE
-            and self.size_hint <= SHUFFLE_MAX_SIZE
-            and USE_SHUFFLE
-        )
         self.range_start = -1
         self.range_end = -1
         self.num_ranges = 0
@@ -320,10 +283,6 @@ struct CharacterClassSIMD(
         var clamped_start = max(start_code, 0)
         var clamped_end = min(end_code, 255)
 
-        self.size_hint = clamped_end - clamped_start + 1
-        # Character ranges typically benefit from shuffle optimization
-        # Supports both SSE (16-byte) and AVX2 (32-byte) SIMD widths
-        self.use_shuffle = self.size_hint >= SHUFFLE_MIN_SIZE and USE_SHUFFLE
         self.range_start = clamped_start
         self.range_end = clamped_end
         self.num_ranges = 1
@@ -397,149 +356,6 @@ struct CharacterClassSIMD(
         if char_code >= 0 and char_code < 256:
             return self.lookup_table[char_code] == 1
         return False
-
-    def find_first_match(self, text: StringSpan, start: Int = 0) -> Int:
-        """Find first character in text that matches this class using SIMD.
-
-        Args:
-            text: Text to search.
-            start: Starting position.
-
-        Returns:
-            Position of first match, or -1 if not found.
-        """
-        var pos = start
-        var text_len = text.byte_length()
-
-        # Process chunks using SIMD
-        while pos + SIMD_WIDTH <= text_len:
-            var matches = self._check_chunk_simd(text.unsafe_ptr(), pos)
-            if matches.reduce_or():
-                # Found at least one match in this chunk
-                for i in range(SIMD_WIDTH):
-                    if matches[i]:
-                        return pos + i
-            pos += SIMD_WIDTH
-
-        # Handle remaining characters
-        var text_ptr = text.unsafe_ptr()
-        while pos < text_len:
-            if self.contains(Int(text_ptr[unsafe_offset=pos])):
-                return pos
-            pos += 1
-
-        return -1
-
-    def find_all_matches(self, text: String) -> List[Int]:
-        """Find all positions where characters match this class.
-
-        Args:
-            text: Text to search.
-
-        Returns:
-            List of positions where matches occur.
-        """
-        var matches = List[Int]()
-        var pos = 0
-        var text_len = text.byte_length()
-        var text_ptr = text.unsafe_ptr()
-
-        def closure[
-            width: Int
-        ](i: Int) {mut matches, imm self, imm text, imm text_ptr, imm pos}:
-            if width != 1:
-                var chunk_matches = self._check_chunk_simd(
-                    text.unsafe_ptr(), pos + i
-                )
-                for j in range(width):
-                    if chunk_matches[j]:
-                        matches.append(pos + i + j)
-            elif self.contains(Int(text_ptr[unsafe_offset=pos + i])):
-                matches.append(pos + i)
-
-        vectorize[SIMD_WIDTH](text_len - pos, closure)
-
-        return matches^
-
-    def match_chunk[
-        size: Int
-    ](self, chunk: SIMD[DType.uint8, size]) -> SIMD[DType.bool, size]:
-        """Check if characters in chunk match the character class.
-
-        Implements the SIMDMatcher trait interface.
-
-        Parameters:
-            size: Size of the SIMD chunk to process.
-
-        Args:
-            chunk: SIMD vector of characters to check.
-
-        Returns:
-            SIMD vector of booleans indicating matches.
-        """
-        # Use hybrid approach based on pattern characteristics
-        if self.use_shuffle:
-            comptime if size == 16 or size == 32:
-                # Fast path: use _dynamic_shuffle for optimal sizes
-                var result = self.lookup_table._dynamic_shuffle(chunk)
-                return result.ne(0)
-            else:
-                # Fallback for other sizes
-                var matches = SIMD[DType.bool, size](False)
-
-                # Process in 16-byte sub-chunks when possible
-                comptime for offset in range(0, size, 16):
-                    comptime if offset + 16 <= size:
-                        var sub_chunk = chunk.slice[16, offset=offset]()
-                        var sub_result = self.lookup_table._dynamic_shuffle(
-                            sub_chunk
-                        )
-                        for i in range(16):
-                            matches[offset + i] = sub_result[i] != 0
-                    else:
-                        # Handle remaining elements
-                        for i in range(offset, size):
-                            var char_code = Int(chunk[i])
-                            matches[i] = self.lookup_table[char_code] == 1
-
-                return matches
-        else:
-            # Simple lookup for small character classes
-            var matches = SIMD[DType.bool, size](fill=False)
-            comptime for i in range(size):
-                var char_code = Int(chunk[i])
-                matches[i] = self.lookup_table[char_code] == 1
-
-            return matches
-
-    def count_matches(self, text: String, start: Int = 0, end: Int = -1) -> Int:
-        """Count how many characters match this class in the given range.
-
-        Args:
-            text: Text to search.
-            start: Starting position.
-            end: Ending position (-1 for end of string).
-
-        Returns:
-            Number of matching characters.
-        """
-        var actual_end = end if end != -1 else text.byte_length()
-        var count = 0
-        var pos = start
-        var text_ptr = text.unsafe_ptr()
-
-        def closure[
-            width: Int
-        ](i: Int) {mut count, imm self, imm text, imm text_ptr, imm pos}:
-            if width != 1:
-                var matches = self._check_chunk_simd(text.unsafe_ptr(), pos + i)
-                count += Int(matches.cast[DType.uint8]().reduce_add())
-            elif self.contains(Int(text_ptr[unsafe_offset=pos + i])):
-                count += 1
-
-        vectorize[SIMD_WIDTH](actual_end - pos, closure)
-
-        return count
 
     @always_inline
     def find_first_nibble_match(
@@ -764,61 +580,6 @@ struct CharacterClassSIMD(
 
         return pos - start
 
-    def _check_chunk_simd(
-        self, text_ptr: Pointer[Byte, _], pos: Int
-    ) -> SIMD[DType.bool, SIMD_WIDTH]:
-        """Check a chunk of characters using SIMD operations.
-
-        Args:
-            text_ptr: Pointer to text bytes.
-            pos: Starting position of chunk.
-
-        Returns:
-            SIMD vector of booleans indicating matches
-        """
-        # Load chunk of characters
-        var chunk = text_ptr.unsafe_load[width=SIMD_WIDTH](pos)
-
-        # Use hybrid approach based on pattern characteristics
-        if self.use_shuffle:
-            comptime if SIMD_WIDTH == 16 or SIMD_WIDTH == 32:
-                # Fast path: use _dynamic_shuffle for 16-byte (SSE) or 32-byte (AVX2) chunks
-                # The lookup table acts as our shuffle table
-                # Hardware support: SSE3/SSSE3 for 16-byte, AVX2 for 32-byte
-                var result = self.lookup_table._dynamic_shuffle(chunk)
-                return result.ne(0)
-            else:
-                # Fallback for other sizes - still avoid the loop by using vectorized operations
-                var matches = SIMD[DType.bool, SIMD_WIDTH](fill=False)
-
-                # Process in 16-byte sub-chunks when possible
-                comptime for offset in range(0, SIMD_WIDTH, 16):
-                    comptime if offset + 16 <= SIMD_WIDTH:
-                        var sub_chunk = chunk.slice[16, offset=offset]()
-                        var sub_result = self.lookup_table._dynamic_shuffle(
-                            sub_chunk
-                        )
-                        for i in range(16):
-                            matches[offset + i] = sub_result[i] != 0
-                    else:
-                        # Handle remaining elements
-                        for i in range(offset, SIMD_WIDTH):
-                            var char_code = Int(chunk[i])
-                            matches[i] = self.lookup_table[char_code] == 1
-
-                return matches
-        else:
-            # Simple lookup for small character classes - often faster for simple patterns
-            var matches = SIMD[DType.bool, SIMD_WIDTH](fill=False)
-
-            # Unroll for better performance
-            comptime for i in range(SIMD_WIDTH):
-                var char_code = Int(chunk[i])
-                if char_code < 256:
-                    matches[i] = self.lookup_table[char_code] == 1
-
-            return matches
-
 
 @always_inline
 def _create_ascii_lowercase() -> CharacterClassSIMD:
@@ -870,36 +631,6 @@ def _create_ascii_alpha() -> CharacterClassSIMD:
     for i in range(char["a"], char["z"] + 1):
         result.lookup_table[i] = 1
     for i in range(char["A"], char["Z"] + 1):
-        result.lookup_table[i] = 1
-
-    result._detect_ranges()
-    result._build_nibble_tables()
-    return result
-
-
-@always_inline
-def _create_ascii_alnum_lower() -> CharacterClassSIMD:
-    """Create SIMD matcher for lowercase alphanumeric [a-z0-9]."""
-    var result = CharacterClassSIMD("")
-
-    for i in range(char["a"], char["z"] + 1):
-        result.lookup_table[i] = 1
-    for i in range(char["0"], char["9"] + 1):
-        result.lookup_table[i] = 1
-
-    result._detect_ranges()
-    result._build_nibble_tables()
-    return result
-
-
-@always_inline
-def _create_ascii_alnum_upper() -> CharacterClassSIMD:
-    """Create SIMD matcher for uppercase alphanumeric [A-Z0-9]."""
-    var result = CharacterClassSIMD("")
-
-    for i in range(char["A"], char["Z"] + 1):
-        result.lookup_table[i] = 1
-    for i in range(char["0"], char["9"] + 1):
         result.lookup_table[i] = 1
 
     result._detect_ranges()
@@ -1003,95 +734,6 @@ def simd_search[
     return -1
 
 
-def simd_memcmp(
-    s1: String, s1_offset: Int, s2: String, s2_offset: Int, length: Int
-) -> Bool:
-    """SIMD-accelerated memory comparison for string matching.
-
-    Args:
-        s1: First string.
-        s1_offset: Offset in first string.
-        s2: Second string.
-        s2_offset: Offset in second string.
-        length: Number of characters to compare.
-
-    Returns:
-        True if the specified regions are equal.
-    """
-    if length == 0:
-        return True
-
-    if (s1_offset + length > s1.byte_length()) or (
-        s2_offset + length > s2.byte_length()
-    ):
-        return False
-
-    var pos = 0
-
-    # Compare chunks using SIMD
-    while pos + SIMD_WIDTH <= length:
-        var chunk1 = s1.unsafe_ptr().unsafe_load[width=SIMD_WIDTH](
-            s1_offset + pos
-        )
-        var chunk2 = s2.unsafe_ptr().unsafe_load[width=SIMD_WIDTH](
-            s2_offset + pos
-        )
-
-        if chunk1 != chunk2:
-            return False
-
-        pos += SIMD_WIDTH
-
-    # Compare remaining characters
-    var s1_ptr = s1.unsafe_ptr()
-    var s2_ptr = s2.unsafe_ptr()
-    while pos < length:
-        if (
-            s1_ptr[unsafe_offset=s1_offset + pos]
-            != s2_ptr[unsafe_offset=s2_offset + pos]
-        ):
-            return False
-        pos += 1
-
-    return True
-
-
-def simd_count_char(text: String, target_char: StringSpan) -> Int:
-    """Count occurrences of a character using SIMD.
-
-    Args:
-        text: Text to search.
-        target_char: Character to count.
-
-    Returns:
-        Number of occurrences.
-    """
-    if target_char.byte_length() != 1:
-        return 0
-
-    var target_code = Int(target_char.as_bytes()[0])
-    var target_simd = SIMD[DType.uint8, SIMD_WIDTH](target_code)
-    var count = 0
-    var pos = 0
-    var text_len = text.byte_length()
-
-    # Process chunks using SIMD
-    while pos + SIMD_WIDTH <= text_len:
-        var chunk = text.unsafe_ptr().unsafe_load[width=SIMD_WIDTH](pos)
-        var matches = chunk.eq(target_simd)
-        count += Int(matches.cast[DType.uint8]().reduce_add())
-        pos += SIMD_WIDTH
-
-    # Handle remaining characters
-    var text_ptr = text.unsafe_ptr()
-    while pos < text_len:
-        if Int(text_ptr[unsafe_offset=pos]) == target_code:
-            count += 1
-        pos += 1
-
-    return count
-
-
 # Global SIMD matchers dictionary type
 comptime SIMDMatchers = Dict[SimdMatcherKind, CharacterClassSIMD]
 
@@ -1141,15 +783,8 @@ def get_simd_matcher(matcher_type: SimdMatcherKind) -> CharacterClassSIMD:
                 matcher = _create_ascii_alpha()
             case .alnum:
                 matcher = _create_ascii_alphanumeric()
-            case .alnum_lower:
-                matcher = _create_ascii_alnum_lower()
-            case .alnum_upper:
-                matcher = _create_ascii_alnum_upper()
             case .word_chars:
                 matcher = _create_word_chars()
-            case _:
-                # Custom matcher, create empty one
-                matcher = CharacterClassSIMD("")
         matchers_ptr[][matcher_type] = matcher
         return matcher
 
@@ -1241,348 +876,3 @@ def create_character_class_matcher(
         return _create_ascii_alphanumeric()
     else:
         return CharacterClassSIMD(char_class)
-
-
-def process_text_with_matcher[
-    T: SIMDMatcher
-](matcher: T, text: String, start: Int = 0) -> List[Int]:
-    """Process text with any SIMD matcher implementation.
-
-    This is a generic function that works with any type implementing SIMDMatcher.
-
-    Parameters:
-        T: The concrete type implementing SIMDMatcher.
-
-    Args:
-        matcher: The SIMD matcher instance.
-        text: Text to process.
-        start: Starting position.
-
-    Returns:
-        List of positions where matches were found.
-    """
-    var matches = List[Int]()
-    var pos = start
-    var text_len = text.byte_length()
-
-    while pos + 16 <= text_len:
-        var chunk = text.unsafe_ptr().unsafe_load[width=16](pos)
-        var chunk_matches = matcher.match_chunk[16](chunk)
-
-        for i in range(16):
-            if chunk_matches[i]:
-                matches.append(pos + i)
-
-        pos += 16
-
-    # Handle remaining characters
-    var text_ptr = text.unsafe_ptr()
-    while pos < text_len:
-        if matcher.contains(Int(text_ptr[unsafe_offset=pos])):
-            matches.append(pos)
-        pos += 1
-
-    return matches^
-
-
-def apply_quantifier_simd_generic[
-    T: SIMDMatcher, O: ImmOrigin
-](
-    matcher: T,
-    text: StringSpan[O],
-    start_pos: Int,
-    min_matches: Int,
-    max_matches: Int,
-) -> Tuple[Bool, Int]:
-    """Apply quantifier using SIMD for faster bulk matching.
-
-    This is a generic version that works with any SIMDMatcher implementation.
-
-    Parameters:
-        T: The concrete type implementing SIMDMatcher.
-
-    Args:
-        matcher: The SIMD matcher instance.
-        text: Input string.
-        start_pos: Current position.
-        min_matches: Minimum required matches.
-        max_matches: Maximum allowed matches (-1 for unlimited).
-
-    Returns:
-        Tuple of (success, final_position).
-    """
-    var pos = start_pos
-    var match_count = 0
-    var text_len = text.byte_length()
-    var actual_max = max_matches
-    if actual_max == -1:
-        actual_max = text_len - start_pos
-
-    # Count consecutive matching characters
-    var text_ptr = text.unsafe_ptr()
-    while pos < text_len and match_count < actual_max:
-        if matcher.contains(Int(text_ptr[unsafe_offset=pos])):
-            match_count += 1
-            pos += 1
-        else:
-            break
-
-    # Check if we satisfied the quantifier
-    if match_count >= min_matches:
-        return (True, pos)
-    else:
-        return (False, start_pos)
-
-
-def find_in_text_simd[
-    T: SIMDMatcher
-](matcher: T, text: String, start: Int = 0, end: Int = -1,) -> Int:
-    """Find first occurrence of a character matching the given matcher.
-
-    Parameters:
-        T: The concrete type implementing SIMDMatcher.
-
-    Args:
-        matcher: The SIMD matcher instance.
-        text: Text to search.
-        start: Starting position.
-        end: Ending position (-1 for end of string).
-
-    Returns:
-        Position of first match, or -1 if not found.
-    """
-    var actual_end = end if end != -1 else text.byte_length()
-    var pos = start
-    var text_ptr = text.unsafe_ptr()
-
-    # Process in SIMD chunks for speed
-    while pos + 16 <= actual_end:
-        var chunk = text_ptr.unsafe_load[width=16](pos)
-        var matches = matcher.match_chunk[16](chunk)
-
-        # Check if any match in chunk
-        if matches.reduce_or():
-            # Find first match position
-            for i in range(16):
-                if matches[i]:
-                    return pos + i
-
-        pos += 16
-
-    # Handle remaining characters
-    while pos < actual_end:
-        if matcher.contains(Int(text_ptr[unsafe_offset=pos])):
-            return pos
-        pos += 1
-
-    return -1
-
-
-def twoway_search[
-    O: ImmOrigin
-](pattern: Span[Byte, _], text: StringSpan[O], start: Int = 0,) -> Int:
-    """Search for pattern in text using Two-Way algorithm with SIMD.
-
-    This is a standalone version of TwoWaySearcher.search() that doesn't require
-    an engine instance, avoiding circular dependencies.
-
-    Args:
-        pattern: Pattern span of bytes.
-        text: Text to search in.
-        start: Starting position.
-
-    Returns:
-        Position of first match, or -1 if not found.
-    """
-    var n = len(pattern)
-    var m = text.byte_length()
-
-    if n == 0:
-        return start
-    if n > m - start:
-        return -1
-
-    # For very short patterns, use simple search
-    var text_ptr = text.unsafe_ptr()
-
-    if n <= 4:
-        if n == 1:
-            # Single character search
-            return simd_search(pattern, text, start)
-
-        # For 2-4 byte patterns, use rolling comparison
-        var pattern_ptr = pattern.unsafe_ptr()
-        var pos = start
-        while pos <= m - n:
-            var matched = True
-            for i in range(n):
-                if (
-                    text_ptr[unsafe_offset=pos + i]
-                    != pattern_ptr[unsafe_offset=i]
-                ):
-                    matched = False
-                    break
-            if matched:
-                return pos
-            pos += 1
-        return -1
-
-    # For patterns where Two-Way's complexity isn't needed, use SIMD search
-    # This ensures correctness while maintaining good performance
-    if n <= 32:
-        return simd_search(pattern, text, start)
-
-    # For longer patterns, use simplified Two-Way algorithm
-    # Use conservative approach to ensure correctness
-    var pos = start
-    var period = 1
-
-    # Compute actual period of the pattern
-    var pattern_ptr = pattern.unsafe_ptr()
-    for i in range(1, n):
-        var is_period = True
-        for j in range(n - i):
-            if pattern_ptr[unsafe_offset=j] != pattern_ptr[unsafe_offset=j + i]:
-                is_period = False
-                break
-        if is_period:
-            period = i
-            break
-
-    while pos <= m - n:
-        # Simple forward comparison
-        var matched = True
-        for i in range(n):
-            if text_ptr[unsafe_offset=pos + i] != pattern_ptr[unsafe_offset=i]:
-                matched = False
-                break
-
-        if matched:
-            return pos
-
-        # Move by period to avoid redundant comparisons
-        pos += period
-
-    return -1
-
-
-struct MultiLiteralSearcher(Copyable, Movable):
-    """SIMD-optimized multi-literal string searcher (Teddy-like algorithm).
-
-    Can search for multiple short literals simultaneously using SIMD.
-    """
-
-    var literals: List[String]
-    """The literals to search for."""
-    var max_len: Int
-    """Maximum length among all literals."""
-    var min_len: Int
-    """Minimum length among all literals."""
-    var first_bytes: SIMD[DType.uint8, 16]
-    """First byte of each literal (up to 16)."""
-    var literal_count: Int
-    """Number of literals (max 16 for SIMD efficiency)."""
-
-    def __init__(out self, var literals: List[String]):
-        """Initialize multi-literal searcher.
-
-        Args:
-            literals: List of literal strings to search for.
-        """
-        self.literal_count = min(len(literals), 16)
-        self.max_len = 0
-        self.min_len = 999999
-        self.first_bytes = SIMD[DType.uint8, 16](0)
-
-        # Initialize first bytes and find min/max lengths
-        for i in range(self.literal_count):
-            var lit = literals[i]
-            if lit.byte_length() > 0:
-                self.first_bytes[i] = lit.unsafe_ptr()[unsafe_offset=0]
-                self.max_len = max(self.max_len, lit.byte_length())
-                self.min_len = min(self.min_len, lit.byte_length())
-        self.literals = literals^
-
-    def search(self, text: String, start: Int = 0) -> Tuple[Int, Int]:
-        """Search for any literal in text.
-
-        Args:
-            text: Text to search in.
-            start: Starting position.
-
-        Returns:
-            Tuple of (position, literal_index) for first match, or (-1, -1) if not found.
-        """
-        if self.literal_count == 0 or self.min_len == 0:
-            return (-1, -1)
-
-        var text_len = text.byte_length()
-        var pos = start
-        var text_ptr = text.unsafe_ptr()
-
-        # Process text in SIMD chunks
-        while pos + SIMD_WIDTH <= text_len - self.min_len + 1:
-            var chunk = text_ptr.unsafe_load[width=SIMD_WIDTH](pos)
-
-            # Check if any first bytes match
-            var any_match = SIMD[DType.bool, SIMD_WIDTH](fill=False)
-            for i in range(self.literal_count):
-                var matches = chunk.eq(
-                    SIMD[DType.uint8, SIMD_WIDTH](self.first_bytes[i])
-                )
-                any_match = any_match | matches
-
-            if any_match.reduce_or():
-                # Found potential matches, verify each
-                for offset in range(SIMD_WIDTH):
-                    if any_match[offset]:
-                        var text_pos = pos + offset
-
-                        # Check each literal
-                        for lit_idx in range(self.literal_count):
-                            var lit = self.literals[lit_idx]
-                            if lit.byte_length() > 0 and Int(
-                                text_ptr[unsafe_offset=text_pos]
-                            ) == Int(self.first_bytes[lit_idx]):
-                                # Verify full literal
-                                if self._verify_literal(text, text_pos, lit):
-                                    return (text_pos, lit_idx)
-
-            pos += SIMD_WIDTH
-
-        # Handle remaining positions
-        while pos <= text_len - self.min_len:
-            for lit_idx in range(self.literal_count):
-                var lit = self.literals[lit_idx]
-                if self._verify_literal(text, pos, lit):
-                    return (pos, lit_idx)
-            pos += 1
-
-        return (-1, -1)
-
-    def _verify_literal(self, text: String, pos: Int, literal: String) -> Bool:
-        """Verify that literal matches at given position.
-
-        Args:
-            text: Text to check.
-            pos: Position to check at.
-            literal: Literal to verify.
-
-        Returns:
-            True if literal matches at position.
-        """
-        var lit_len = literal.byte_length()
-        if pos + lit_len > text.byte_length():
-            return False
-
-        # Use SIMD comparison for longer literals
-        if lit_len >= SIMD_WIDTH:
-            return simd_memcmp(text, pos, literal, 0, lit_len)
-
-        # Simple comparison for short literals
-        var text_ptr = text.unsafe_ptr()
-        var lit_ptr = literal.unsafe_ptr()
-        for i in range(lit_len):
-            if text_ptr[unsafe_offset=pos + i] != lit_ptr[unsafe_offset=i]:
-                return False
-        return True

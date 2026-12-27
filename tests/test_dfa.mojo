@@ -2,7 +2,6 @@ from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
 from regex.dfa import (
     DFAEngine,
-    BoyerMoore,
     compile_dfa_pattern,
 )
 from regex.parser import parse
@@ -82,33 +81,6 @@ def test_dfa_match_all() raises:
     assert_equal(matches[2].end_idx, 6)
 
 
-def test_boyer_moore_search() raises:
-    """Test Boyer-Moore string search algorithm."""
-    var bm = BoyerMoore("hello")
-
-    # Test successful search
-    assert_equal(bm.search("hello world"), 0)
-    assert_equal(bm.search("say hello there"), 4)
-
-    # Test unsuccessful search
-    assert_equal(bm.search("goodbye world"), -1)
-
-    # Test search with start position
-    assert_equal(bm.search("hello hello hello", 1), 6)
-    assert_equal(bm.search("hello hello hello", 7), 12)
-
-
-def test_boyer_moore_search_all() raises:
-    """Test Boyer-Moore finding all occurrences."""
-    var bm = BoyerMoore("ll")
-
-    var positions = bm.search_all("hello world, all well")
-    assert_equal(len(positions), 3)
-    assert_equal(positions[0], 2)  # "hello"
-    assert_equal(positions[1], 14)  # "all"
-    assert_equal(positions[2], 19)  # "well"
-
-
 def test_compile_dfa_pattern() raises:
     """Test high-level simple pattern compilation."""
     # Test literal pattern
@@ -151,22 +123,6 @@ def test_dfa_case_sensitive() raises:
 
     var result3 = dfa.match_first("HELLO WORLD", 0)
     assert_false(result3.__bool__())
-
-
-def test_boyer_moore_edge_cases() raises:
-    """Test Boyer-Moore with edge cases."""
-    # Empty pattern
-    var bm_empty = BoyerMoore("")
-    assert_equal(bm_empty.search("hello"), 0)  # Empty pattern matches at start
-
-    # Single character pattern
-    var bm_single = BoyerMoore("a")
-    assert_equal(bm_single.search("banana"), 1)
-    assert_equal(bm_single.search("hello"), -1)
-
-    # Pattern longer than text
-    var bm_long = BoyerMoore("verylongpattern")
-    assert_equal(bm_long.search("short"), -1)
 
 
 def test_dfa_state_transitions() raises:

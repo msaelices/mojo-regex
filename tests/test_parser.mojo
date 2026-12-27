@@ -5,6 +5,7 @@ from std.testing import (
     assert_raises,
     TestSuite,
 )
+from regex import match_first
 from regex.ast import (
     NodeKind,
     ASTNode,
@@ -81,8 +82,8 @@ def test_range_positive() raises:
     assert_equal(element.type, NodeKind.range)
     assert_equal(element.min, 1)  # Positive logic
     assert_true(element.positive_logic)  # Check positive logic flag
-    assert_true(element.is_match("a"))
-    assert_false(element.is_match("x"))
+    assert_true(match_first("[abc]", "a"))
+    assert_false(match_first("[abc]", "x"))
 
 
 def test_range_negative() raises:
@@ -94,8 +95,8 @@ def test_range_negative() raises:
         element.min, 1
     )  # Both positive and negative logic should match 1 character
     assert_false(element.positive_logic)  # Check negative logic flag
-    assert_false(element.is_match("a"))
-    assert_true(element.is_match("x"))
+    assert_false(match_first("[^abc]", "a"))
+    assert_true(match_first("[^abc]", "x"))
 
 
 def test_empty_alternation_branches() raises:
@@ -219,7 +220,7 @@ def test_range_1() raises:
     assert_equal(
         element.min, 1
     )  # Both positive and negative logic should match 1 character
-    assert_false(element.is_match("a"))
+    assert_false(match_first("[^a-z]", "a"))
 
 
 def test_range_2() raises:
@@ -227,8 +228,8 @@ def test_range_2() raises:
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
     assert_equal(element.type, NodeKind.range)
-    assert_false(element.is_match("a"))
-    assert_false(element.is_match("-"))
+    assert_false(match_first("[^a-z-\\s-]", "a"))
+    assert_false(match_first("[^a-z-\\s-]", "-"))
     # Note: Space matching would need to be tested differently due to escaping
 
 
@@ -237,8 +238,8 @@ def test_range_3() raises:
     ref top_group = ast.get_child(0)
     ref element = top_group.get_child(0)
     assert_equal(element.type, NodeKind.range)
-    assert_true(element.is_match("a"))
-    assert_true(element.is_match("-"))
+    assert_true(match_first("[a-z-\\s-]", "a"))
+    assert_true(match_first("[a-z-\\s-]", "-"))
     # Note: Space matching would need to be tested differently due to escaping
 
 

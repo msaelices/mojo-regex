@@ -379,7 +379,7 @@ def _parse_bracket(
                     count += 1
                     last = c
             if count == 1:
-                return _literal(Token(.element, last))
+                return _literal(Token(.element, last, 0))
         text = _class_text(members, positive_logic)
     return RangeElement(text^, is_positive_logic=positive_logic)
 
