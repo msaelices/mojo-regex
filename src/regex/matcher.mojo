@@ -5,7 +5,7 @@ This module provides the unified interface for different regex matching engines
 and implements the hybrid routing system that selects the optimal engine based
 on pattern complexity.
 """
-from std.memory import Pointer
+from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.ffi import _Global
@@ -249,11 +249,9 @@ trait RegexMatcher:
 struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
     """High-performance DFA-based matcher for simple patterns."""
 
-    var engine_ptr: Optional[Pointer[DFAEngine, MutUntrackedOrigin]]
-    """The underlying DFA engine for pattern matching. None when the
-    matcher was default-constructed and no AST has been compiled into
-    it (1.0.0b1 forbids null Pointer, so absence goes through
-    Optional's None niche)."""
+    var engine_ptr: Optional[ArcPointer[DFAEngine]]
+    """The DFA, shared between copies because it never changes. None if the
+    pattern has not been compiled into one."""
 
     def __init__(out self):
         """Default constructor for empty DFA matcher."""
@@ -266,14 +264,7 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
             ast: AST representing the regex pattern.
             pattern: The original regex pattern string.
         """
-        var engine = compile_dfa_pattern(ast)
-        var ptr = unsafe_alloc[DFAEngine](1)
-        ptr.unsafe_write(engine^)
-        self.engine_ptr = ptr
-
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.engine_ptr = copy.engine_ptr
+        self.engine_ptr = ArcPointer(compile_dfa_pattern(ast))
 
     def __bool__(self) -> Bool:
         """Check if DFA matcher is valid (compiled)."""
