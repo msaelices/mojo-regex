@@ -108,6 +108,8 @@ def _leading_literal(ast: ASTNode) -> String:
     if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
         return literal^
     for ref child in ast.get_child(0).children:
+        if child.type == .word_boundary:
+            continue  # It has no width, so the match starts there too
         if child.type != .element or child.min != 1 or child.max != 1:
             break
         literal += child.value
@@ -197,7 +199,7 @@ def _match_width(node: ASTNode) -> Tuple[Int, Int]:
             hi = -1 if left[1] == -1 or right[1] == -1 else max(
                 left[1], right[1]
             )
-        case .start | .end:
+        case .start | .end | .word_boundary:
             return (0, 0)
         case _:
             lo = 1
@@ -762,10 +764,12 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if (
             not self._use_dfa
             and not self.nfa_matcher._lazy_dfa_ptr
-            and ast.has_lazy_quantifier()
+            and ast.needs_lazy_dfa()
         ):
-            # The backtracking engine would treat it as greedy
-            raise Error("Pattern too big to use non-greedy quantifiers")
+            raise Error(
+                "Pattern too big to use non-greedy quantifiers or word"
+                " boundaries"
+            )
 
         # Enable the single-byte required prefilter when:
         # - pattern is DFA-routed with no anchors

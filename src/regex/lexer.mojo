@@ -72,6 +72,10 @@ def _escaped_token(c: Int, pos: Int) raises -> Token:
             return Token(.not_digit, c, pos - 1)
         case == char["W"]:
             return Token(.not_word, c, pos - 1)
+        case == char["b"]:
+            return Token(.word_boundary, c, pos - 1)
+        case == char["B"]:
+            return Token(.not_word_boundary, c, pos - 1)
         case _:
             pass
     # Punctuation is escaped to be literal, but a letter or a digit asks for

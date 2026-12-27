@@ -17,6 +17,28 @@ def _char[text: StaticString]() -> Int:
     return Int(text.as_bytes()[0])
 
 
+@always_inline
+def is_word_byte(c: Int) -> Bool:
+    """Check if `\\w` matches a byte."""
+    return (
+        char["a"] <= c <= char["z"]
+        or char["A"] <= c <= char["Z"]
+        or char["0"] <= c <= char["9"]
+        or c == char["_"]
+    )
+
+
+@always_inline
+def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
+    """Check if `\\b` matches at a position of the text."""
+    var bytes = text.unsafe_ptr()
+    var after_word = pos > 0 and is_word_byte(Int(bytes[unsafe_offset=pos - 1]))
+    var before_word = pos < text.byte_length() and is_word_byte(
+        Int(bytes[unsafe_offset=pos])
+    )
+    return after_word != before_word
+
+
 comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
 
 

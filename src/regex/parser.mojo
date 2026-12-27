@@ -12,6 +12,7 @@ from regex.ast import (
     RangeElement,
     StartElement,
     EndElement,
+    WordBoundaryElement,
     OrNode,
     GroupNode,
     add_class_members,
@@ -216,15 +217,27 @@ def parse_token_list(
                 elem = _negated_class(DIGIT_CLASS)
             case .not_word:
                 elem = _negated_class(WORD_CLASS)
-            case .start | .circumflex | .end:
+            case (
+                .start
+                | .circumflex
+                | .end
+                | .word_boundary
+                | .not_word_boundary
+            ):
                 # Anchors take no quantifier
                 if i + 1 < len(tokens) and _is_quantifier(tokens[i + 1]):
                     raise Error(
                         "Nothing to repeat at index ", tokens[i + 1].start_pos
                     )
-                elements.append(
-                    EndElement() if token.type == .end else StartElement()
-                )
+                match token.type:
+                    case .end:
+                        elements.append(EndElement())
+                    case .word_boundary:
+                        elements.append(WordBoundaryElement())
+                    case .not_word_boundary:
+                        elements.append(WordBoundaryElement(False))
+                    case _:
+                        elements.append(StartElement())
                 i += 1
                 continue
             case .left_bracket:
