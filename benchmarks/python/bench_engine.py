@@ -8,6 +8,7 @@ import time
 import json
 import os
 import statistics
+import sys
 from datetime import datetime
 
 
@@ -275,6 +276,41 @@ def _store_benchmark_result(name: str, time_ms: float, total_iterations: int):
     """Store benchmark result for JSON export."""
     _benchmark_results[name] = time_ms * 1_000_000  # Convert to nanoseconds
     _benchmark_iterations[name] = total_iterations
+
+
+def dump_cases(filename: str):
+    """Write every benchmark case to a JSON file, for the Rust benchmarks."""
+    cases = []
+
+    def recorder(op, run):
+        def record(name, pattern, *args):
+            *repl, text, _ = args
+            cases.append(
+                {
+                    "name": name,
+                    "op": op,
+                    "pattern": pattern,
+                    # Rust writes group references as `${1}`
+                    "repl": re.sub(r"\\(\d)", r"${\1}", "".join(repl)),
+                    "text": text,
+                    "expected": run(re.compile(pattern), *repl, text),
+                }
+            )
+
+        return record
+
+    operations = {
+        "match_first": lambda regex, text: int(bool(regex.match(text))),
+        "is_match": lambda regex, text: int(bool(regex.match(text))),
+        "search": lambda regex, text: int(bool(regex.search(text))),
+        "findall": lambda regex, text: len(regex.findall(text)),
+        "sub": lambda regex, repl, text: len(regex.sub(repl, text)),
+    }
+    for op, run in operations.items():
+        globals()[f"benchmark_{op}"] = recorder(op, run)
+    main()
+    with open(filename, "w") as f:
+        json.dump(cases, f)
 
 
 def export_json_results(
@@ -825,9 +861,10 @@ def main():
     benchmark_search("nanpa_search", NANPA_PATTERN, nanpa_text, 50)
     benchmark_match_first("nanpa_match_first", NANPA_PATTERN, "6502530000", 500)
 
-    print()
-    export_json_results()
-
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--dump-cases="):
+        dump_cases(sys.argv[1].removeprefix("--dump-cases="))
+    else:
+        main()
+        export_json_results()

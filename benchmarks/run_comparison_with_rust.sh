@@ -53,6 +53,8 @@ fi
 # Run Rust benchmarks
 echo "Step 1: Running Rust regex benchmarks..."
 echo "-----------------------------------------"
+CASES="$(mktemp)"
+python3 benchmarks/python/bench_engine.py --dump-cases="$CASES" >/dev/null
 cd benchmarks/rust
 
 # Build in release mode with optimizations
@@ -62,7 +64,8 @@ cargo build --release --bin bench_engine
 
 # Run the benchmark
 echo "Executing Rust benchmarks..."
-cargo run --release --bin bench_engine
+cargo run --release --bin bench_engine -- "$CASES" ../results/rust_results.json
+rm -f "$CASES"
 
 # Return to project root
 cd ../..

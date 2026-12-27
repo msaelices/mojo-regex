@@ -172,10 +172,10 @@ def create_comparison_report(
                 f"{baseline_name.lower()}_time_ms": baseline_time,
                 f"{test_name.lower()}_time_ms": test_time,
                 "speedup": speedup,
-                f"{baseline_name.lower()}_iterations": baseline_result[
+                f"{baseline_name.lower()}_iterations": baseline_result.get(
                     "iterations"
-                ],
-                f"{test_name.lower()}_iterations": test_result["iterations"],
+                ),
+                f"{test_name.lower()}_iterations": test_result.get("iterations"),
                 "engine": test_result.get("engine", "N/A"),
             }
 

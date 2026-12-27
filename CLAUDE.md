@@ -34,6 +34,7 @@ prefilters is in `src/regex/literal_optimizer.mojo`. SIMD primitives
 | Full bench (stable, ~4 min) | `mojo run -I src benchmarks/bench_engine.mojo` |
 | Fast dev bench (~8 s, noisier) | `mojo run -I src benchmarks/bench_engine.mojo -- --dev` |
 | Filtered bench | `mojo run -I src benchmarks/bench_engine.mojo -- --filter=<substr>` |
+| Compare with Python and Rust (~7 min, needs `cargo`) | `python3 benchmarks/compare_all.py` |
 
 Benchmarks compose the flags: `-- --dev --filter=sub_` runs the `sub_*`
 subset in dev mode for rapid iteration. See
