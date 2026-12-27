@@ -1,1 +1,4 @@
 benchmarks/*/results/
+
+# Python bytecode
+__pycache__/
