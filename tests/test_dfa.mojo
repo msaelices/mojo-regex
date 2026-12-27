@@ -1,5 +1,6 @@
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
+from regex import search
 from regex.dfa import (
     DFAEngine,
     compile_dfa_pattern,
@@ -375,6 +376,12 @@ def test_dfa_optional_element_state_logic() raises:
 
     # This test documents the current behavior and will catch regressions
     # When the optional element logic is fixed, uncomment the assertions above
+
+
+def test_search_absent_literal_is_linear() raises:
+    """It used to search the rest of the text again from every position."""
+    var text = "x" * 2_000_000
+    assert_false(Bool(search("hello", text)))
 
 
 def main() raises:

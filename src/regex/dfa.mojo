@@ -372,6 +372,10 @@ struct DFAEngine(Movable):
         if self.mid_start_state == -1:
             return self._try_match_at_position(text, 0) if start == 0 else None
 
+        if self.is_pure_literal:
+            # It searches the rest of the text, so there is no need to retry
+            return self._try_match_at_position(text, start)
+
         # Optimization: Use SIMD to quickly find candidate positions for character class patterns
         if self._has_simd_matcher:
             return self._optimized_simd_search(text, start)
@@ -406,8 +410,6 @@ struct DFAEngine(Movable):
             return None
 
         # Fast path for pure literal patterns using SIMD.
-        # Access literal_pattern directly to avoid the String copy that
-        # get_pattern() would produce on every match attempt.
         if self.is_pure_literal:
             var pattern_bytes = self.literal_pattern.as_bytes()
             var pattern_len = self.literal_pattern.byte_length()
