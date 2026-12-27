@@ -30,7 +30,7 @@ without changing the result of any pattern that works today.
 These have to be settled before the freeze.
 
 **1. Capture groups.** A user can match `(\d{3})-(\d{4})` but cannot read group
-1. Only `sub()` uses the groups, through `match_groups()` in `pikevm.mojo`,
+1. Only `sub()` uses the groups, through `match_groups()` in `program.mojo`,
 which finds them inside a match that the DFA has already located.
 
 The open question is where to keep them. `Match` is a trivial 32-byte struct,
@@ -48,7 +48,7 @@ accepted too, as Rust does. Design the accessor together with item 1.
 - A `flags` argument touches every function, and becomes a parameter in the
   compile-time API: `search[pattern, flags]`.
 - Case-insensitive matching can expand the byte sets when the pattern is
-  parsed, so the engines need no change. Literal prefilters do need care.
+  parsed, so the engines need no change. The literals searched to skip to a match do need care.
 - Multiline and dot-all use the same mechanism.
 
 **4. Bytes or characters.** Matching works on bytes, so `.` and negated classes

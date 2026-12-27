@@ -5,16 +5,6 @@ from regex.simd_ops import (
     _create_ascii_digits,
     _create_whitespace,
 )
-from regex.simd_matchers import RangeBasedMatcher
-
-
-def create_hex_digit_matcher() -> RangeBasedMatcher:
-    """Create a matcher for hex digits [0-9A-Fa-f]."""
-    var matcher = RangeBasedMatcher()
-    matcher.add_range(UInt8(ord("0")), UInt8(ord("9")))
-    matcher.add_range(UInt8(ord("A")), UInt8(ord("F")))
-    matcher.add_range(UInt8(ord("a")), UInt8(ord("f")))
-    return matcher
 
 
 def test_simd_operations() raises:
@@ -57,53 +47,6 @@ def test_simd_operations() raises:
                 )
             )
             print("    ✓", char_name, "is whitespace")
-
-    # Test hex digit matcher
-    print("\n3. Testing hex digit matcher:")
-    var hex_matcher = create_hex_digit_matcher()
-    var test_hex = "0123456789ABCDEFabcdef"
-    var test_non_hex = "GHIJghij"
-
-    print("  Checking hex digits:")
-    for i in range(test_hex.byte_length()):
-        var ch = ord(test_hex[byte=i])
-        if hex_matcher.contains(ch):
-            print("    ✓", test_hex[byte=i], "is a hex digit")
-
-    print("  Checking non-hex characters:")
-    for i in range(test_non_hex.byte_length()):
-        var ch = ord(test_non_hex[byte=i])
-        if not hex_matcher.contains(ch):
-            print("    ✓", test_non_hex[byte=i], "is not a hex digit")
-
-    # Test custom range matcher
-    print("\n4. Testing custom range matcher (vowels):")
-    var vowel_matcher = RangeBasedMatcher()
-    vowel_matcher.add_range(UInt8(ord("a")), UInt8(ord("a")))
-    vowel_matcher.add_range(UInt8(ord("e")), UInt8(ord("e")))
-    vowel_matcher.add_range(UInt8(ord("i")), UInt8(ord("i")))
-    vowel_matcher.add_range(UInt8(ord("o")), UInt8(ord("o")))
-    vowel_matcher.add_range(UInt8(ord("u")), UInt8(ord("u")))
-    vowel_matcher.add_range(UInt8(ord("A")), UInt8(ord("A")))
-    vowel_matcher.add_range(UInt8(ord("E")), UInt8(ord("E")))
-    vowel_matcher.add_range(UInt8(ord("I")), UInt8(ord("I")))
-    vowel_matcher.add_range(UInt8(ord("O")), UInt8(ord("O")))
-    vowel_matcher.add_range(UInt8(ord("U")), UInt8(ord("U")))
-
-    var test_vowels = "aeiouAEIOU"
-    var test_consonants = "bcdfg"
-
-    print("  Checking vowels:")
-    for i in range(test_vowels.byte_length()):
-        var ch = ord(test_vowels[byte=i])
-        if vowel_matcher.contains(ch):
-            print("    ✓", test_vowels[byte=i], "is a vowel")
-
-    print("  Checking consonants:")
-    for i in range(test_consonants.byte_length()):
-        var ch = ord(test_consonants[byte=i])
-        if not vowel_matcher.contains(ch):
-            print("    ✓", test_consonants[byte=i], "is not a vowel")
 
 
 def test_performance():

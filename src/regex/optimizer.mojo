@@ -13,16 +13,11 @@ from regex.ast import (
     NodeKind,
     ASTNode,
 )
-from regex.literal_optimizer import (
-    extract_literals,
-    has_literal_prefix,
-    extract_literal_prefix,
-)
 
 
 comptime MAX_LITERAL_QUANT_REPETITIONS = 10
 """Cap on `c{N}` repetitions still treated as a flat literal for DFA
-routing. Patterns above this cap keep the MEDIUM/NFA classification."""
+routing. Patterns above this cap keep the MEDIUM classification."""
 
 
 enum PatternComplexity(Writable):
@@ -34,33 +29,7 @@ enum PatternComplexity(Writable):
     case medium
     """Such as "(a|b)+", simple groups, basic quantifiers: hybrid approach."""
     case complex
-    """Nested groups and alternations: requires the NFA."""
-
-
-struct OptimizationInfo(Movable):
-    """Information about optimization opportunities for a regex pattern."""
-
-    var has_literal_prefix: Bool
-    """Whether the pattern has a literal prefix that can be optimized."""
-    var literal_prefix_length: Int
-    """Length of the literal prefix (0 if none)."""
-    var has_required_literal: Bool
-    """Whether the pattern has a required literal anywhere."""
-    var required_literal_length: Int
-    """Length of the longest required literal."""
-    var benefits_from_simd: Bool
-    """Whether the pattern would benefit from SIMD character class optimization."""
-    var suggested_engine: String
-    """Suggested engine based on optimization analysis (DFA, NFA, or Hybrid)."""
-
-    def __init__(out self):
-        """Initialize with no optimizations."""
-        self.has_literal_prefix = False
-        self.literal_prefix_length = 0
-        self.has_required_literal = False
-        self.required_literal_length = 0
-        self.benefits_from_simd = False
-        self.suggested_engine = "NFA"
+    """Nested groups and alternations: requires the lazy DFA."""
 
 
 struct PatternAnalyzer:
@@ -80,153 +49,6 @@ struct PatternAnalyzer:
             PatternComplexity indicating the optimal execution strategy.
         """
         return self._analyze_node(ast, depth=0)
-
-    def analyze_optimizations(self, ast: ASTNode) -> OptimizationInfo:
-        """Analyze pattern for optimization opportunities.
-
-        Args:
-            ast: The root AST node of the parsed regex.
-
-        Returns:
-            OptimizationInfo with details about available optimizations.
-        """
-        var info = OptimizationInfo()
-
-        # Extract literals
-        var literal_set = extract_literals(ast)
-
-        # Check for literal prefix
-        if has_literal_prefix(ast):
-            info.has_literal_prefix = True
-            var prefix = extract_literal_prefix(ast)
-            info.literal_prefix_length = prefix.byte_length()
-
-        # Check for required literals
-        if literal_set.get_best_literal():
-            ref best = literal_set.get_best_literal().value()
-            if best.is_required:
-                info.has_required_literal = True
-                info.required_literal_length = best.literal.byte_length()
-
-        # Check for SIMD optimization opportunities - be more selective
-        info.benefits_from_simd = self._check_simd_benefits(ast)
-
-        # Determine suggested engine
-        var complexity = self.classify(ast)
-        if complexity == .simple:
-            # For SIMPLE patterns, prefer pure DFA without SIMD overhead
-            if info.has_literal_prefix and info.literal_prefix_length > 3:
-                info.suggested_engine = "DFA with literal prefilter"
-            else:
-                info.suggested_engine = "DFA"
-        elif complexity == .medium:
-            if info.has_required_literal and info.required_literal_length > 2:
-                info.suggested_engine = "NFA with literal prefilter"
-            else:
-                info.suggested_engine = "Hybrid"
-        else:
-            if info.has_required_literal:
-                info.suggested_engine = "NFA with literal prefilter"
-            else:
-                info.suggested_engine = "NFA"
-
-        return info^
-
-    def should_use_pure_dfa(self, ast: ASTNode) -> Bool:
-        """Determine if pattern should use pure DFA without SIMD integration.
-
-        Pure DFA is best for simple patterns where SIMD overhead exceeds benefits.
-
-        Args:
-            ast: The root AST node.
-
-        Returns:
-            True if pattern should use pure DFA without SIMD processing.
-        """
-        var complexity = self.classify(ast)
-        if complexity != .simple:
-            return False
-
-        # Simple patterns with minimal character class usage should use pure DFA
-        var simd_node_count = self._count_simd_nodes(ast)
-
-        # If pattern has very few SIMD-benefiting nodes, use pure DFA
-        if simd_node_count <= 1:
-            return True
-
-        # Single quantified character classes like [0-9]+ should still use DFA
-        # when the pattern is otherwise simple
-        if simd_node_count == 1:
-            return self._is_single_quantified_char_class(ast)
-
-        return False
-
-    def _is_single_quantified_char_class(self, ast: ASTNode) -> Bool:
-        """Check if pattern is a single quantified character class."""
-
-        if ast.type != .root:
-            return False
-
-        if ast.get_children_len() != 1:
-            return False
-
-        ref child = ast.get_child(0)
-        if child.type in (
-            NodeKind.range,
-            NodeKind.digit,
-            NodeKind.word,
-            NodeKind.space,
-        ):
-            # Check if it has a quantifier
-            return child.min != 1 or child.max != 1
-
-        return False
-
-    def _check_simd_benefits(self, ast: ASTNode) -> Bool:
-        """Check if pattern would benefit from SIMD optimizations.
-
-        Args:
-            ast: AST node to check.
-
-        Returns:
-            True if SIMD would provide significant benefits.
-        """
-        var simd_nodes = self._count_simd_nodes(ast)
-
-        # Only benefit from SIMD if there are multiple character class operations
-        # or complex quantified patterns. Simple single character classes should use DFA.
-        return simd_nodes > 2
-
-    def _count_simd_nodes(self, ast: ASTNode) -> Int:
-        """Count nodes that benefit from SIMD optimization."""
-        var count = 0
-
-        match ast.type:
-            case .range | .digit | .word | .space:
-                # Character classes benefit from SIMD
-                if ast.min > 1 or ast.max == -1:  # Repeated character classes
-                    count += 2  # Extra benefit for repetition
-                else:
-                    count += 1
-            case .group | .root:
-                # Recursively count in children
-                for i in range(ast.get_children_len()):
-                    count += self._count_simd_nodes(ast.get_child(i))
-            case .alternation:
-                # Count in all branches
-                for i in range(ast.get_children_len()):
-                    count += self._count_simd_nodes(ast.get_child(i))
-            case (
-                .element
-                | .wildcard
-                | .start
-                | .end
-                | .word_boundary
-                | .negation
-            ):
-                pass
-
-        return count
 
     def _analyze_node(self, ast: ASTNode, depth: Int) -> PatternComplexity:
         """Recursively analyze AST nodes to determine complexity.
@@ -405,7 +227,7 @@ struct PatternAnalyzer:
                 # Quantified alternation groups like (a|b)* can use DFA
                 return PatternComplexity.simple
             else:
-                # Complex quantified groups still need NFA
+                # Complex quantified groups still need the lazy DFA
                 return PatternComplexity.medium
 
         # Fast path: group containing a single OR of literal branches

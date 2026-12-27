@@ -1,8 +1,3 @@
-def _all_except_newline() -> String:
-    """Return a string containing all characters except newline."""
-    return String("").join([chr(i) for i in range(32, 127) if i != ord("\n")])
-
-
 comptime DIGITS: String = "0123456789"
 comptime WORD_CHARS: String = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -39,20 +34,6 @@ def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
     return after_word != before_word
 
 
-comptime ALL_EXCEPT_NEWLINE = _all_except_newline()
-
-
-@always_inline
-def byte_in_string(ch_code: Int, s: StringSpan) -> Bool:
-    """Check if a byte value exists in a string slice without allocating."""
-    var ptr = s.unsafe_ptr()
-    var target = UInt8(ch_code)
-    for i in range(s.byte_length()):
-        if ptr[unsafe_offset=i] == target:
-            return True
-    return False
-
-
 comptime EMPTY_STRING = String("")
 
 
@@ -69,8 +50,6 @@ def slice_from_ptr[
 enum SimdMatcherKind(Writable):
     """Predefined character classes with a cached SIMD matcher."""
 
-    case none
-    """No matcher."""
     case whitespace
     """`\\s`"""
     case digits
@@ -83,19 +62,5 @@ enum SimdMatcherKind(Writable):
     """`[a-zA-Z]`."""
     case alnum
     """`[a-zA-Z0-9]`."""
-    case alnum_lower
-    """`[a-z0-9]`."""
-    case alnum_upper
-    """`[A-Z0-9]`."""
-    case custom
-    """Any other class."""
-    case hex_digits
-    """`[0-9A-Fa-f]`."""
     case word_chars
     """`\\w`"""
-    case non_word_chars
-    """`\\W`"""
-    case punct
-    """Punctuation."""
-    case control
-    """Control characters."""

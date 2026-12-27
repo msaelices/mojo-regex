@@ -36,26 +36,6 @@ def main() raises:
     print("Classification: ", complexity_name, sep="")
     print()
 
-    # Test the optimization analysis
-    var opt_info = analyzer.analyze_optimizations(ast)
-    print("=== OPTIMIZATION ANALYSIS ===")
-    print("Suggested engine:", opt_info.suggested_engine)
-    print(
-        "Has literal prefix:",
-        "True" if opt_info.has_literal_prefix else "False",
-    )
-    print("Literal prefix length:", String(opt_info.literal_prefix_length))
-    print(
-        "Has required literal:",
-        "True" if opt_info.has_required_literal else "False",
-    )
-    print("Required literal length:", String(opt_info.required_literal_length))
-    print(
-        "Benefits from SIMD:",
-        "True" if opt_info.benefits_from_simd else "False",
-    )
-    print()
-
     # Test the actual matcher to see which engine it uses
     print("=== MATCHER ANALYSIS ===")
     var regex = compile_regex(phone_pattern)

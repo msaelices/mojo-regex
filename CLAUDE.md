@@ -10,17 +10,17 @@ A pure-Mojo regex library with three dispatch paths:
 
 - **DFA** (`src/regex/dfa.mojo`) — fastest, used for simple patterns
   that compile to a deterministic automaton. All of them are built by
-  subset construction from the PikeVM program (`compile_program`), so
+  subset construction from the program (`compile_program`), so
   don't add compilers for specific pattern shapes.
-- **LazyDFA** (`src/regex/pikevm.mojo`) — runs everything else, of any
+- **LazyDFA** (`src/regex/lazy_dfa.mojo`) — runs everything else, of any
   size. It builds the states as the text needs them, and starts over
-  when they take more than `MAX_CACHED_STATES_BYTES`. `match_groups`
-  finds the capture groups of a match for `sub()`.
+  when they take more than `MAX_CACHED_STATES_BYTES`.
 - **HybridMatcher** (`src/regex/matcher.mojo`) — `CompiledRegex` entry
   point. Dispatches to the right engine based on pattern complexity.
 
-Routing happens in `src/regex/optimizer.mojo`. Literal extraction for
-prefilters is in `src/regex/literal_optimizer.mojo`. SIMD primitives
+`src/regex/program.mojo` compiles the AST to the program that both DFAs are
+built from, and has `match_groups`, which finds the capture groups of a match
+for `sub()`. Routing happens in `src/regex/optimizer.mojo`. SIMD primitives
 (nibble scans, character class matchers) live in `src/regex/simd_ops.mojo`.
 
 ## Commands

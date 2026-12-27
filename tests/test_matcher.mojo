@@ -31,13 +31,14 @@ def test_hybrid_matcher_simple_pattern() raises:
 
 
 def test_hybrid_matcher_complex_pattern() raises:
-    """Test hybrid matcher with complex patterns that should use NFA."""
+    """Test hybrid matcher with complex patterns that should use the lazy DFA.
+    """
     var matcher = HybridMatcher("a*")
 
-    # Should use NFA for quantified patterns (current implementation)
+    # Should use the lazy DFA for quantified patterns (current implementation)
     var engine_type = matcher.get_engine_type()
-    # Could be either DFA or NFA depending on implementation
-    assert_true(engine_type == "DFA" or engine_type == "NFA")
+    # Could be either DFA or the lazy DFA depending on implementation
+    assert_true(engine_type == "DFA" or engine_type == "LazyDFA")
 
 
 def test_hybrid_matcher_match_all() raises:
@@ -156,7 +157,7 @@ def test_hybrid_matcher_fallback() raises:
         var result = matcher.match_first("hello world")
         assert_true(result.__bool__())
     except:
-        # If DFA compilation fails, should still work with NFA
+        # If DFA compilation fails, should still work with the lazy DFA
         assert_true(True)  # Test passes if we get here
 
 
@@ -239,14 +240,14 @@ def test_performance_simple_vs_complex() raises:
     # Compare with the below code which is working because
     # of I changed the order in which patterns are compiled
     var simple_pattern = CompiledRegex("hello")
-    var complex_pattern = CompiledRegex("a*")  # Might use NFA
+    var complex_pattern = CompiledRegex("a*")  # Might use the lazy DFA
     # Both should work correctly
     assert_true(complex_pattern.test("aaaa"))
     assert_true(simple_pattern.test("hello world"))
 
     # Simple pattern should use DFA
     var _ = simple_pattern.get_stats()
-    # Could be DFA or NFA depending on implementation details
+    # Could be DFA or the lazy DFA depending on implementation details
 
 
 def test_anchor_start() raises:
@@ -944,7 +945,7 @@ def test_dfa_negated_character_class_quantifiers() raises:
 
 def test_dfa_negated_character_class_anchors() raises:
     """Test negated character classes with anchors."""
-    # Note: Currently anchored negated patterns fall back to NFA
+    # Note: Currently anchored negated patterns fall back to the lazy DFA
     # Testing basic negated character class functionality instead
 
     # Test [^0-9] pattern (non-digits)
@@ -1174,7 +1175,7 @@ def test_us_toll_free_numbers_engine_optimization() raises:
         "Hybrid" in complex_stats
         or "MEDIUM" in complex_stats
         or "DFA" in complex_stats
-        or "NFA" in complex_stats
+        or "LazyDFA" in complex_stats
         or "SIMPLE" in complex_stats
     )
 
@@ -1219,7 +1220,7 @@ def test_regex_corruption_issue_39() raises:
     patterns to fail matching even when they should succeed.
 
     Bug details:
-    - Sequence: DFA('hello') → NFA('.*') → DFA('a*') → DFA('[0-9]+')
+    - Sequence: DFA('hello') → the lazy DFA('.*') → DFA('a*') → DFA('[0-9]+')
     - Result: All subsequent 'hello' patterns fail to match "hello world"
     - Impact: 1000x performance degradation due to engine corruption
     - Root cause: Global state corruption affecting all regex instances
@@ -1260,7 +1261,7 @@ def test_regex_corruption_issue_39() raises:
     var hello_pattern = compile_regex("hello")
     _ = hello_pattern.match_first(text_10000)
 
-    # 3b. NFA pattern: '.*' (wildcard)
+    # 3b. the lazy DFA pattern: '.*' (wildcard)
     var wildcard_pattern = compile_regex(".*")
     _ = wildcard_pattern.match_first(text_10000)
 

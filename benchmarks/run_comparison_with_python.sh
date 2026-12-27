@@ -56,7 +56,7 @@ if grep -q "\[ENGINE\]" "$MOJO_OUTPUT" 2>/dev/null; then
     echo "Mojo Engine Usage Summary:"
     echo "=========================="
     echo "DFA Engine: $(grep -c "Engine: DFA" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
-    echo "NFA Engine: $(grep -c "Engine: NFA" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
+    echo "Lazy DFA Engine: $(grep -c "Engine: LazyDFA" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
     echo "SIMPLE Complexity: $(grep -c "Complexity: SIMPLE" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
     echo "MEDIUM Complexity: $(grep -c "Complexity: MEDIUM" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
     echo "COMPLEX Complexity: $(grep -c "Complexity: COMPLEX" "$MOJO_OUTPUT" 2>/dev/null || echo 0) patterns"
@@ -75,12 +75,12 @@ if grep -q "\[ENGINE\]" "$MOJO_OUTPUT" 2>/dev/null; then
     echo "================================"
     echo "Python uses a single regex engine, while Mojo uses a hybrid approach:"
     echo "  - DFA Engine: High-performance deterministic automaton for simple patterns"
-    echo "  - NFA Engine: Flexible nondeterministic automaton for complex patterns"
+    echo "  - Lazy DFA Engine: Builds its states as it needs them, for complex patterns"
     echo "  - Hybrid Matcher: Intelligently routes patterns to optimal engine"
     echo ""
     echo "This hybrid approach allows Mojo to achieve optimal performance across"
     echo "different pattern types, leveraging DFA speed for simple patterns and"
-    echo "NFA flexibility for complex ones."
+    echo "the lazy DFA for complex ones."
 fi
 echo ""
 

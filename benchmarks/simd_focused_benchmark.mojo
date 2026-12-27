@@ -6,7 +6,7 @@ from regex.ast import ASTNode
 from regex.parser import parse
 
 # ===-----------------------------------------------------------------------===#
-# SIMD-Focused Benchmark for Direct NFA Engine Testing
+# SIMD-Focused Benchmark for Direct Lazy DFA Testing
 # ===-----------------------------------------------------------------------===#
 
 
@@ -100,10 +100,10 @@ def make_range_heavy_text[length: Int]() -> String:
 
 
 # ===-----------------------------------------------------------------------===#
-# Direct NFA Engine SIMD Benchmarks
+# Direct Lazy DFA SIMD Benchmarks
 # ===-----------------------------------------------------------------------===#
 def bench_nfa_simd_digits[text_length: Int](mut b: Bencher) raises:
-    """Benchmark NFA engine with SIMD-optimized digit matching."""
+    """Benchmark lazy DFA with SIMD-optimized digit matching."""
     var test_text = make_digit_heavy_text[text_length]()
     var engine = CompiledRegex("\\d+")
 
@@ -119,7 +119,7 @@ def bench_nfa_simd_digits[text_length: Int](mut b: Bencher) raises:
 
 
 def bench_nfa_simd_whitespace[text_length: Int](mut b: Bencher) raises:
-    """Benchmark NFA engine with SIMD-optimized whitespace matching."""
+    """Benchmark lazy DFA with SIMD-optimized whitespace matching."""
     var test_text = make_space_heavy_text[text_length]()
     var engine = CompiledRegex("\\s+")
 
@@ -135,7 +135,7 @@ def bench_nfa_simd_whitespace[text_length: Int](mut b: Bencher) raises:
 
 
 def bench_nfa_simd_range[text_length: Int](mut b: Bencher) raises:
-    """Benchmark NFA engine with SIMD-optimized character range matching."""
+    """Benchmark lazy DFA with SIMD-optimized character range matching."""
     var test_text = make_range_heavy_text[text_length]()
     var engine = CompiledRegex("[a-zA-Z0-9]+")
 
@@ -151,7 +151,7 @@ def bench_nfa_simd_range[text_length: Int](mut b: Bencher) raises:
 
 
 def bench_nfa_simd_negated_range[text_length: Int](mut b: Bencher) raises:
-    """Benchmark NFA engine with SIMD-optimized negated character range matching.
+    """Benchmark lazy DFA with SIMD-optimized negated character range matching.
     """
     var test_text = make_range_heavy_text[text_length]()
     var engine = CompiledRegex("[^a-zA-Z0-9]+")
@@ -168,7 +168,7 @@ def bench_nfa_simd_negated_range[text_length: Int](mut b: Bencher) raises:
 
 
 def bench_nfa_simd_quantified_range[text_length: Int](mut b: Bencher) raises:
-    """Benchmark NFA engine with SIMD-optimized quantified character range matching.
+    """Benchmark lazy DFA with SIMD-optimized quantified character range matching.
     """
     var test_text = make_range_heavy_text[text_length]()
     var engine = CompiledRegex("[a-z]{3,10}")
@@ -187,9 +187,9 @@ def bench_nfa_simd_quantified_range[text_length: Int](mut b: Bencher) raises:
 def main() raises:
     var m = Bench(BenchConfig(num_repetitions=1))
 
-    print("=== SIMD-Focused NFA Engine Benchmarks ===")
+    print("=== SIMD-Focused Lazy DFA Benchmarks ===")
     print(
-        "These benchmarks directly test the NFA engine with patterns that"
+        "These benchmarks directly test the lazy DFA with patterns that"
         " benefit from SIMD optimizations."
     )
     print("")

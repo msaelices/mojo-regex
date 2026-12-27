@@ -2,19 +2,18 @@
 DFA (Deterministic Finite Automaton) implementation for high-performance regex matching.
 
 This module provides O(n) time complexity regex matching for simple patterns that can be
-compiled to DFA, as opposed to the exponential worst-case of NFA backtracking.
+compiled to DFA, as opposed to the exponential worst case of backtracking.
 """
 
 from regex.aliases import WORD_CHARS
 from regex.ast import ASTNode
-from regex.engine import Engine
 from regex.matching import Match, MatchList
 from regex.optimizer import (
     get_literal_string,
     is_literal_pattern,
     pattern_has_anchors,
 )
-from regex.pikevm import (
+from regex.program import (
     SeenSet,
     Program,
     accepts,
@@ -85,7 +84,7 @@ struct DFAState(ImplicitlyCopyable, Movable, RegisterPassable):
         return Int(self.transitions[char_code])
 
 
-struct DFAEngine(Engine):
+struct DFAEngine(Movable):
     """DFA-based regex engine for O(n) pattern matching."""
 
     var states: List[DFAState]
@@ -300,15 +299,6 @@ struct DFAEngine(Engine):
             self._simd_scan_eligible = only_loops
 
     @always_inline
-    def get_pattern(self) -> String:
-        """Returns the pattern string (Engine trait requirement).
-
-        Returns:
-            The pattern string.
-        """
-        return self.literal_pattern
-
-    @always_inline
     def is_match[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Bool:
@@ -382,6 +372,10 @@ struct DFAEngine(Engine):
         if self.mid_start_state == -1:
             return self._try_match_at_position(text, 0) if start == 0 else None
 
+        if self.is_pure_literal:
+            # It searches the rest of the text, so there is no need to retry
+            return self._try_match_at_position(text, start)
+
         # Optimization: Use SIMD to quickly find candidate positions for character class patterns
         if self._has_simd_matcher:
             return self._optimized_simd_search(text, start)
@@ -416,8 +410,6 @@ struct DFAEngine(Engine):
             return None
 
         # Fast path for pure literal patterns using SIMD.
-        # Access literal_pattern directly to avoid the String copy that
-        # get_pattern() would produce on every match attempt.
         if self.is_pure_literal:
             var pattern_bytes = self.literal_pattern.as_bytes()
             var pattern_len = self.literal_pattern.byte_length()
@@ -648,94 +640,6 @@ struct DFAEngine(Engine):
             pos = found_pos + 1
 
         return None
-
-
-struct BoyerMoore:
-    """Boyer-Moore string search algorithm for fast literal string matching."""
-
-    var pattern: String
-    """The literal string pattern to search for."""
-    var bad_char_table: List[Int]
-    """Bad character heuristic table for Boyer-Moore algorithm."""
-
-    def __init__(out self, pattern: String):
-        """Initialize Boyer-Moore with a pattern.
-
-        Args:
-            pattern: Literal string pattern to search for.
-        """
-        self.pattern = pattern
-        self.bad_char_table = List[Int](capacity=256)
-        self._build_bad_char_table()
-
-    def _build_bad_char_table(mut self):
-        """Build the bad character heuristic table."""
-        # Initialize all characters to -1 (not in pattern)
-        for _ in range(256):
-            self.bad_char_table.append(-1)
-
-        # Set the last occurrence of each character in pattern
-        var pattern_ptr = self.pattern.unsafe_ptr()
-        for i in range(self.pattern.byte_length()):
-            var char_code = Int(pattern_ptr[unsafe_offset=i])
-            self.bad_char_table[char_code] = i
-
-    def search(self, text: String, start: Int = 0) -> Int:
-        """Search for pattern in text using Boyer-Moore algorithm.
-
-        Args:
-            text: Text to search in.
-            start: Starting position in text.
-
-        Returns:
-            Position of first match, or -1 if not found.
-        """
-        var m = self.pattern.byte_length()
-        var n = text.byte_length()
-        var s = start  # shift of the pattern
-        var text_ptr = text.unsafe_ptr()
-        var pattern_ptr = self.pattern.unsafe_ptr()
-
-        while s <= n - m:
-            var j = m - 1
-
-            # Compare pattern from right to left
-            while j >= 0 and Int(pattern_ptr[unsafe_offset=j]) == Int(
-                text_ptr[unsafe_offset=s + j]
-            ):
-                j -= 1
-
-            if j < 0:
-                # Pattern found at position s
-                return s
-            else:
-                # Mismatch occurred, use bad character heuristic
-                var bad_char = Int(text_ptr[unsafe_offset=s + j])
-                var shift = j - self.bad_char_table[bad_char]
-                s += max(1, shift)
-
-        return -1  # Pattern not found
-
-    def search_all(self, text: String) -> List[Int]:
-        """Find all occurrences of pattern in text.
-
-        Args:
-            text: Text to search in.
-
-        Returns:
-            List of starting positions of all matches.
-        """
-        var positions = List[Int]()
-        var start = 0
-
-        while True:
-            var pos = self.search(text, start)
-            if pos == -1:
-                break
-            positions.append(pos)
-            start = pos + 1  # Look for next occurrence
-
-        return positions^
 
 
 def compile_dfa_pattern[

@@ -2,29 +2,7 @@ from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 from testutils import assert_char_equal
 
 from regex.lexer import scan
-
-
-from regex.tokens import (
-    TokenKind,
-    Token,
-    ElementToken,
-    Comma,
-    Start,
-    End,
-    SpaceToken,
-    Dash,
-    Wildcard,
-    LeftParenthesis,
-    RightParenthesis,
-    LeftBracket,
-    RightBracket,
-    LeftCurlyBrace,
-    RightCurlyBrace,
-    Asterisk,
-    Plus,
-    QuestionMark,
-    VerticalBar,
-)
+from regex.tokens import TokenKind
 
 
 def test_simple_re_lexing() raises:

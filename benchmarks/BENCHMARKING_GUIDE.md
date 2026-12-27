@@ -12,7 +12,7 @@ The benchmarking system consists of:
    - Performance comparison across various pattern types
 
 2. **simd_focused_benchmark.mojo** & **python/simd_focused_benchmark.py** - SIMD optimization benchmarks
-   - Direct NFA engine testing
+   - Lazy DFA testing
    - Focus on character class operations that benefit from SIMD
 
 ### Supporting Scripts

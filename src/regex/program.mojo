@@ -1,0 +1,617 @@
+"""
+Patterns compiled to a program, and how to step through it.
+
+A program is an NFA: every thread is a position in it, and following all of
+them at once reads each byte of the text a single time, without backtracking.
+Threads are kept in priority order, to match what Python does.
+
+Both DFAs (`dfa.mojo` and `lazy_dfa.mojo`) get their states from here, and
+`match_groups()` finds the capture groups of a match.
+"""
+
+from regex.aliases import char, is_word_boundary
+from regex.ast import ASTNode, add_class_members
+from regex.matching import Match
+
+
+# ===-----------------------------------------------------------------------===#
+# Bytecode Instructions
+# ===-----------------------------------------------------------------------===#
+
+
+enum Opcode(Writable):
+    """Operation of an instruction."""
+
+    case byte
+    """Match a specific byte."""
+    case range
+    """Match byte in range [lo, hi]."""
+    case char_class
+    """Match byte using a 256-bit lookup table (index into class_tables)."""
+    case any_char
+    """Match any byte except newline."""
+    case split
+    """Fork: add both targets to active states."""
+    case jump
+    """Unconditional jump."""
+    case accept
+    """Accepting state."""
+    case start_anchor
+    """Match only at start of text."""
+    case end_anchor
+    """Match only at end of text."""
+    case word_boundary
+    """`\\b`, or `\\B` if arg0 is 0."""
+    case save
+    """Record the position in capture slot arg0. Only in capture programs."""
+
+
+struct Instruction(Copyable, Movable, TrivialRegisterPassable):
+    """A single instruction."""
+
+    var opcode: Opcode
+    """What the instruction does."""
+    var arg0: Int
+    """First argument (byte value, jump target, range lo, class index)."""
+    var arg1: Int
+    """Second argument (split second target, range hi)."""
+
+    def __init__(out self, opcode: Opcode, arg0: Int = 0, arg1: Int = 0):
+        self.opcode = opcode
+        self.arg0 = arg0
+        self.arg1 = arg1
+
+
+# ===-----------------------------------------------------------------------===#
+# Program (compiled bytecode)
+# ===-----------------------------------------------------------------------===#
+
+
+struct Program(Copyable, Movable, Sized):
+    """Compiled NFA bytecode program."""
+
+    var instructions: List[Instruction]
+    """Flat instruction array, pre-allocated to avoid reallocs during compilation."""
+    var class_tables: List[SIMD[DType.uint8, 256]]
+    """Lookup tables for Opcode.char_class instructions."""
+    var captures: Bool
+    """Whether groups emit Opcode.save. The DFAs need programs without them."""
+    var num_slots: Int
+    """Number of capture slots: a start and an end per group, from slot 2."""
+    var has_boundaries: Bool
+    """Whether there is any Opcode.word_boundary."""
+
+    def __init__(out self, captures: Bool = False):
+        self.captures = captures
+        self.num_slots = 0
+        self.has_boundaries = False
+        self.instructions = List[Instruction]()
+        self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
+
+    def __len__(self) -> Int:
+        return len(self.instructions)
+
+    def emit(mut self, opcode: Opcode, arg0: Int = 0, arg1: Int = 0) -> Int:
+        """Emit an instruction and return its index."""
+        var idx = len(self.instructions)
+        self.instructions.append(Instruction(opcode, arg0, arg1))
+        return idx
+
+    def add_class_table(mut self, table: SIMD[DType.uint8, 256]) -> Int:
+        """Add a character class lookup table, deduplicating identical tables.
+        """
+        for i in range(len(self.class_tables)):
+            if self.class_tables[i].eq(table).reduce_and():
+                return i
+        var idx = len(self.class_tables)
+        self.class_tables.append(table)
+        return idx
+
+    def patch(mut self, idx: Int, arg0: Int = -1, arg1: Int = -1):
+        """Patch an instruction's arguments (for forward references)."""
+        if arg0 >= 0:
+            self.instructions[idx].arg0 = arg0
+        if arg1 >= 0:
+            self.instructions[idx].arg1 = arg1
+
+
+# ===-----------------------------------------------------------------------===#
+# AST to Bytecode Compiler
+# ===-----------------------------------------------------------------------===#
+
+
+def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
+    """Compile an AST into a program.
+
+    Args:
+        ast: Root AST node (RE type).
+        captures: Whether to record the capture groups, for `match_groups`.
+
+    Returns:
+        Compiled Program ready for execution.
+    """
+    var program = Program(captures)
+
+    if ast.type == .root and ast.get_children_len() > 0:
+        _compile_node(ast.get_child(0), program)
+
+    _ = program.emit(Opcode.accept)
+    return program^
+
+
+def _compile_node(node: ASTNode, mut program: Program):
+    """Compile a single AST node into bytecode."""
+
+    match node.type:
+        case .group:
+            _compile_group(node, program)
+        case .alternation:
+            _compile_or(node, program)
+        case .element:
+            _compile_element(node, program)
+        case .digit:
+            _compile_char_class_node(node, program)
+        case .word:
+            _compile_char_class_node(node, program)
+        case .space:
+            _compile_char_class_node(node, program)
+        case .range:
+            _compile_char_class_node(node, program)
+        case .wildcard:
+            _compile_wildcard(node, program)
+        case .start:
+            _ = program.emit(Opcode.start_anchor)
+        case .end:
+            _ = program.emit(Opcode.end_anchor)
+        case .word_boundary:
+            _ = program.emit(Opcode.word_boundary, Int(node.positive_logic))
+            program.has_boundaries = True
+        case .root:
+            pass
+
+
+def _compile_group(node: ASTNode, mut program: Program):
+    """Compile a GROUP node (sequence of children)."""
+    var saves = program.captures and node.group_id > 0
+    if saves:
+        program.num_slots = max(program.num_slots, 2 * node.group_id + 2)
+        _ = program.emit(Opcode.save, 2 * node.group_id)
+    for i in range(node.get_children_len()):
+        ref child = node.get_child(i)
+        _compile_quantified(child, program)
+    if saves:
+        _ = program.emit(Opcode.save, 2 * node.group_id + 1)
+
+
+def _patch_repeat(mut program: Program, split: Int, after: Int, lazy: Bool):
+    """Point a split to the body that follows it and to what comes `after`.
+
+    The first branch has priority: the body if greedy, leaving it if lazy.
+    """
+    if lazy:
+        program.patch(split, arg0=after, arg1=split + 1)
+    else:
+        program.patch(split, arg0=split + 1, arg1=after)
+
+
+def _compile_quantified(node: ASTNode, mut program: Program):
+    """Compile a node with quantifier (min/max repetition)."""
+    var min_rep = node.min
+    var max_rep = node.max
+
+    # No quantifier: single match
+    if min_rep == 1 and max_rep == 1:
+        _compile_node(node, program)
+        return
+
+    # {0,1} = ? (optional)
+    if min_rep == 0 and max_rep == 1:
+        var split_pc = program.emit(Opcode.split, 0, 0)
+        _compile_node(node, program)
+        _patch_repeat(program, split_pc, len(program), node.lazy)
+        return
+
+    # {n} = exact repetition
+    if min_rep == max_rep and min_rep > 1:
+        for _ in range(min_rep):
+            _compile_node(node, program)
+        return
+
+    # {n,m} = bounded repetition
+    if max_rep > 0:
+        # Emit min required copies
+        for _ in range(min_rep):
+            _compile_node(node, program)
+        # Emit (max - min) optional copies
+        var splits = List[Int](capacity=max_rep - min_rep)
+        for _ in range(max_rep - min_rep):
+            var split_pc = program.emit(Opcode.split, 0, 0)
+            splits.append(split_pc)
+            _compile_node(node, program)
+        # Patch all splits to jump past the optional parts
+        var after = len(program)
+        for split in splits:
+            _patch_repeat(program, split, after, node.lazy)
+        return
+
+    # {n,} = unbounded repetition (min then loop)
+    if max_rep == -1:
+        # Emit min required copies
+        for _ in range(min_rep):
+            _compile_node(node, program)
+        # Loop: SPLIT(body, after); body; JUMP(split)
+        var split_pc = program.emit(Opcode.split, 0, 0)
+        _compile_node(node, program)
+        _ = program.emit(Opcode.jump, split_pc)
+        _patch_repeat(program, split_pc, len(program), node.lazy)
+        return
+
+
+def _compile_or(node: ASTNode, mut program: Program):
+    """Compile an OR node (alternation)."""
+    if node.get_children_len() == 0:
+        return
+
+    if node.get_children_len() == 1:
+        _compile_node(node.get_child(0), program)
+        return
+
+    # Two branches: SPLIT(left, right); left; JUMP(after); right;
+    ref left = node.get_child(0)
+    ref right = node.get_child(1)
+
+    var split_pc = program.emit(Opcode.split, 0, 0)
+    var left_start = len(program)
+    _compile_node(left, program)
+    var jump_pc = program.emit(Opcode.jump, 0)
+    var right_start = len(program)
+    _compile_node(right, program)
+    var after = len(program)
+
+    program.patch(split_pc, arg0=left_start, arg1=right_start)
+    program.patch(jump_pc, arg0=after)
+
+
+def _compile_element(node: ASTNode, mut program: Program):
+    """Compile an ELEMENT node (literal byte)."""
+    var val = node.get_value()
+    if case .some(ch) = val:
+        if ch.byte_length() > 0:
+            _ = program.emit(Opcode.byte, Int(ch.unsafe_ptr()[unsafe_offset=0]))
+
+
+def _compile_wildcard(node: ASTNode, mut program: Program):
+    """Compile a WILDCARD node (. matches any except newline)."""
+    _ = program.emit(Opcode.any_char)
+
+
+def _compile_char_class_node(node: ASTNode, mut program: Program):
+    """Compile a character class node (DIGIT, WORD, SPACE, RANGE) using a
+    256-byte lookup table for O(1) membership testing."""
+    var members = List[Bool](length=256, fill=False)
+    match node.type:
+        case .digit:
+            add_class_members("0-9", members)
+        case .word:
+            add_class_members("a-zA-Z0-9_", members)
+        case .space:
+            add_class_members(" \t\n\r\f\v", members)
+        case _:
+            var value = node.get_value()
+            if case .some(text) = value:
+                # Skip the brackets and the `^` of a negated class
+                var first = 1 if node.positive_logic else 2
+                add_class_members(
+                    text[byte = first : text.byte_length() - 1], members
+                )
+
+    var table = SIMD[DType.uint8, 256](0)
+    for c in range(256):
+        if members[c]:
+            table[c] = 1
+
+    # Handle negated classes
+    if not node.positive_logic:
+        for c in range(256):
+            table[c] = 1 - table[c]
+
+    var class_idx = program.add_class_table(table)
+    _ = program.emit(Opcode.char_class, class_idx)
+
+
+# ===-----------------------------------------------------------------------===#
+# Subset construction, shared by the lazy and the eager DFA
+# ===-----------------------------------------------------------------------===#
+
+
+struct Surroundings(TrivialRegisterPassable):
+    """What is known about the text around a position, for `^`, `$`, `\\b`."""
+
+    var at_start: Bool
+    """Whether `^` matches here."""
+    var at_end: Bool
+    """Whether `$` matches here."""
+    var after_word: Bool
+    """Whether the previous byte is a word one."""
+    var before_word: Int
+    """Whether the next byte is a word one, or -1 if it is not known yet."""
+
+    def __init__(
+        out self,
+        *,
+        at_start: Bool = False,
+        at_end: Bool = False,
+        after_word: Bool = False,
+        before_word: Int = -1,
+    ):
+        self.at_start = at_start
+        self.at_end = at_end
+        self.after_word = after_word
+        self.before_word = before_word
+
+
+struct SeenSet(Copyable, Movable):
+    """Instructions seen in a step. Emptying it does not take time, which
+    matters when a step only looks at a few of a big program."""
+
+    var _rounds: List[Int]
+    """The last round that each instruction was added in."""
+    var _round: Int
+    """The current round."""
+
+    def __init__(out self, program: Program):
+        self._rounds = List[Int](length=len(program), fill=0)
+        self._round = 1
+
+    def clear(mut self):
+        """Remove every instruction."""
+        self._round += 1
+
+    def add(mut self, pc: Int) -> Bool:
+        """Add an instruction, and return whether it was not there."""
+        if self._rounds[pc] == self._round:
+            return False
+        self._rounds[pc] = self._round
+        return True
+
+
+def close_thread(
+    program: Program,
+    pc: Int,
+    around: Surroundings,
+    mut seen: SeenSet,
+    mut threads: List[Int],
+) -> Bool:
+    """Append to `threads` the instructions reachable from `pc` without input.
+
+    Threads are kept in priority order. Reaching `accept` ends the closure:
+    lower priority threads cannot win anymore, which is what makes a DFA over
+    these lists agree with a backtracking engine such as Python's `re`.
+
+    A `$` or `\\b` that depends on what comes next is kept as a thread, for
+    `resolve_threads` to try when that is known.
+
+    Args:
+        program: The compiled pattern.
+        pc: Instruction to start from.
+        around: What is known about the text around the position.
+        seen: The instructions already in the closure.
+        threads: The closure so far.
+
+    Returns:
+        True if `accept` was reached, so the caller must not add more threads.
+    """
+    # Lower priority branches still to follow. Not recursive, because a big
+    # pattern would overflow the call stack.
+    var pending = List[Int]()
+    var at = pc
+    while True:
+        var next = -1
+        if at < len(program) and seen.add(at):
+            var inst = program.instructions[at]
+            match inst.opcode:
+                case .split:
+                    next = inst.arg0
+                    pending.append(inst.arg1)
+                case .jump:
+                    next = inst.arg0
+                case .start_anchor:
+                    if around.at_start:
+                        next = at + 1
+                case .end_anchor:
+                    if around.at_end:
+                        next = at + 1
+                    else:
+                        threads.append(at)
+                case .word_boundary:
+                    if around.before_word == -1:
+                        threads.append(at)
+                    elif (around.after_word != Bool(around.before_word)) == (
+                        Bool(inst.arg0)
+                    ):
+                        next = at + 1
+                case .save:
+                    next = at + 1
+                case .accept:
+                    threads.append(at)
+                    return True
+                case .byte | .range | .char_class | .any_char:
+                    threads.append(at)
+        if next == -1:
+            if len(pending) == 0:
+                return False
+            next = pending.pop()
+        at = next
+
+
+def start_threads(
+    program: Program, at_start: Bool, mut seen: SeenSet
+) -> List[Int]:
+    """Return the threads before reading any input."""
+    seen.clear()
+    var threads = List[Int]()
+    _ = close_thread(program, 0, Surroundings(at_start=at_start), seen, threads)
+    return threads^
+
+
+def resolve_threads(
+    program: Program,
+    threads: List[Int],
+    around: Surroundings,
+    mut seen: SeenSet,
+    mut resolved: List[Int],
+) -> Bool:
+    """Append to `resolved` the threads left once `around` is known.
+
+    Returns:
+        True if a match ends here.
+    """
+    seen.clear()
+    for pc in threads:
+        if close_thread(program, pc, around, seen, resolved):
+            return True
+    return False
+
+
+@always_inline
+def consumes(program: Program, pc: Int, byte: Int) -> Bool:
+    """Check if the instruction at `pc` matches `byte`."""
+    ref inst = program.instructions.unsafe_get(pc)
+    match inst.opcode:
+        case .byte:
+            return byte == inst.arg0
+        case .range:
+            return inst.arg0 <= byte <= inst.arg1
+        case .char_class:
+            return program.class_tables[inst.arg0][byte] != 0
+        case .any_char:
+            return byte != char["\n"]
+        case _:
+            return False
+
+
+def step_threads(
+    program: Program, threads: List[Int], byte: Int, mut seen: SeenSet
+) -> List[Int]:
+    """Return the threads after reading `byte`.
+
+    With word boundaries, `threads` must come from `resolve_threads`.
+    """
+    seen.clear()
+    var result = List[Int]()
+    for pc in threads:
+        if consumes(program, pc, byte) and close_thread(
+            program, pc + 1, Surroundings(), seen, result
+        ):
+            break
+    return result^
+
+
+def accepts(program: Program, threads: List[Int]) -> Bool:
+    """Check if the threads can end a match anywhere in the text."""
+    for pc in threads:
+        if program.instructions[pc].opcode == .accept:
+            return True
+    return False
+
+
+def accepts_at_end(
+    program: Program, threads: List[Int], mut seen: SeenSet
+) -> Bool:
+    """Check if the threads can end a match at the end of the text."""
+    var resolved = List[Int]()
+    return resolve_threads(
+        program, threads, Surroundings(at_end=True), seen, resolved
+    )
+
+
+# ===-----------------------------------------------------------------------===#
+# Capture groups
+# ===-----------------------------------------------------------------------===#
+
+
+def match_groups[
+    O: ImmOrigin
+](program: Program, text: StringSpan[O], start: Int, end: Int) -> List[
+    Match[O]
+]:
+    """Find the capture groups of a match already located by a DFA.
+
+    Backtracks in priority order, so it takes the same path as the DFA, and
+    never visits an instruction twice at the same position, so the time is
+    bounded by the program size times the match length.
+
+    Args:
+        program: The pattern compiled with `captures=True`.
+        text: The text that was searched.
+        start: Start of the match.
+        end: End of the match.
+
+    Returns:
+        A `Match` per group that took part, with its number as `group_id`.
+    """
+    var text_ptr = text.unsafe_ptr()
+    var text_len = text.byte_length()
+    var code = program.instructions.unsafe_ptr()
+    var width = end - start + 1
+    # Only a split can lead to the same place twice, so only those are marked
+    var visited = List[Bool](length=len(program) * width, fill=False)
+    var slots = List[Int](length=program.num_slots, fill=-1)
+    # Pending (pc, position) pairs. A negative pc restores a slot instead.
+    var stack = List[Tuple[Int, Int]](capacity=width + program.num_slots)
+    var pc = 0
+    var pos = start
+    while True:
+        ref inst = code[unsafe_offset=pc]
+        var alive = True
+        match inst.opcode:
+            case .split:
+                var key = pc * width + pos - start
+                alive = not visited.unsafe_get(key)
+                if alive:
+                    visited.unsafe_get(key) = True
+                    stack.append((inst.arg1, pos))
+                    pc = inst.arg0
+            case .jump:
+                pc = inst.arg0
+            case .save:
+                stack.append((-inst.arg0, slots[inst.arg0]))
+                slots[inst.arg0] = pos
+                pc += 1
+            case .start_anchor:
+                alive = pos == 0
+                pc += 1
+            case .end_anchor:
+                alive = pos == text_len
+                pc += 1
+            case .word_boundary:
+                alive = is_word_boundary(text, pos) == Bool(inst.arg0)
+                pc += 1
+            case .accept:
+                if pos == end:
+                    break
+                alive = False
+            case .byte | .range | .char_class | .any_char:
+                alive = pos < end and consumes(
+                    program, pc, Int(text_ptr[unsafe_offset=pos])
+                )
+                pc += 1
+                pos += 1
+
+        # Go back to the last pending path, undoing the captures since then
+        while not alive and len(stack) > 0:
+            var item = stack.pop()
+            if item[0] < 0:
+                slots[-item[0]] = item[1]
+            else:
+                pc = item[0]
+                pos = item[1]
+                alive = True
+        if not alive:
+            break
+
+    var groups = List[Match[O]]()
+    for slot in range(2, len(slots), 2):
+        if slots[slot] != -1 and slots[slot + 1] != -1:
+            groups.append(Match(slot // 2, slots[slot], slots[slot + 1], text))
+    return groups^

@@ -1,97 +1,28 @@
 """
-Regex matcher traits and hybrid architecture for optimal performance.
+Matchers and the public functions.
 
 This module provides the unified interface for different regex matching engines
 and implements the hybrid routing system that selects the optimal engine based
 on pattern complexity.
 """
-from std.memory import Pointer
+from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.ffi import _Global
-from std.time import monotonic
 
 from regex.aliases import char, slice_from_ptr
 
 from regex.ast import ASTNode, NodeKind
 from regex.matching import Match, MatchList
 from regex.dfa import DFAEngine, compile_dfa_pattern
-from regex.pikevm import (
-    compile_ast,
-    PikeVMEngine,
-    LazyDFA,
-    Program,
-    match_groups,
-)
+from regex.lazy_dfa import LazyDFA
+from regex.program import Program, compile_ast, match_groups
 from regex.simd_ops import simd_find_byte, simd_search
 from regex.optimizer import (
     PatternAnalyzer,
     PatternComplexity,
-    is_literal_pattern,
 )
 from regex.parser import parse
-from regex.prefilter import (
-    MemchrPrefilter,
-    PrefilterMatcher,
-)
-
-from regex.literal_optimizer import (
-    extract_literals,
-    LiteralSet,
-    has_literal_prefix,
-)
-
-
-# Adapter struct to maintain compatibility while using optimized literal_optimizer
-struct OptimizedLiteralInfo(Copyable, Movable):
-    """Optimized literal info that wraps literal extraction results for better performance.
-    """
-
-    var best_literal: Optional[String]
-    """Best literal for prefiltering, extracted once and cached."""
-    var has_anchors: Bool
-    """True if pattern has start or end anchors."""
-    var is_exact_match: Bool
-    """True if pattern matches only exact literals."""
-
-    def __init__(
-        out self,
-        best_literal: Optional[String],
-        has_anchors: Bool,
-        is_exact_match: Bool,
-    ):
-        """Initialize with extracted literal info."""
-        self.best_literal = best_literal
-        self.has_anchors = has_anchors
-        self.is_exact_match = is_exact_match
-
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.best_literal = copy.best_literal
-        self.has_anchors = copy.has_anchors
-        self.is_exact_match = copy.is_exact_match
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.best_literal = move.best_literal^
-        self.has_anchors = move.has_anchors
-        self.is_exact_match = move.is_exact_match
-
-    def get_best_required_literal(self) -> Optional[String]:
-        """Get the best required literal for matching."""
-        return self.best_literal
-
-
-def create_optimized_prefilter(
-    literal_info: OptimizedLiteralInfo,
-) -> Optional[MemchrPrefilter]:
-    """Create optimized prefilter using the better literal selection."""
-    if literal_info.best_literal:
-        var literal = literal_info.best_literal.value()
-        # Only use literals that are long enough to be effective
-        if literal.byte_length() >= 2:
-            return MemchrPrefilter(literal, False)
-    return None
 
 
 def _leading_literal(ast: ASTNode) -> String:
@@ -278,45 +209,12 @@ def check_ast_for_anchors(ast: ASTNode) -> Bool:
     return False
 
 
-trait RegexMatcher:
-    """Interface for different regex matching engines."""
-
-    def match_first[
-        O: ImmOrigin
-    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Find the first match in text starting from the given position.
-
-        Args:
-            text: Input text to search.
-            start: Starting position in text (default 0).
-
-        Returns:
-            Optional Match if found, None otherwise.
-        """
-        ...
-
-    def match_all[
-        O: ImmOrigin
-    ](self, text: StringSpan[O]) raises -> MatchList[O]:
-        """Find all non-overlapping matches in text.
-
-        Args:
-            text: Input text to search.
-
-        Returns:
-            MatchList container with all matches found.
-        """
-        ...
-
-
-struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
+struct DFAMatcher(Boolable, Copyable):
     """High-performance DFA-based matcher for simple patterns."""
 
-    var engine_ptr: Optional[Pointer[DFAEngine, MutUntrackedOrigin]]
-    """The underlying DFA engine for pattern matching. None when the
-    matcher was default-constructed and no AST has been compiled into
-    it (1.0.0b1 forbids null Pointer, so absence goes through
-    Optional's None niche)."""
+    var engine_ptr: Optional[ArcPointer[DFAEngine]]
+    """The DFA, shared between copies because it never changes. None if the
+    pattern has not been compiled into one."""
 
     def __init__(out self):
         """Default constructor for empty DFA matcher."""
@@ -329,14 +227,7 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
             ast: AST representing the regex pattern.
             pattern: The original regex pattern string.
         """
-        var engine = compile_dfa_pattern(ast)
-        var ptr = unsafe_alloc[DFAEngine](1)
-        ptr.unsafe_write(engine^)
-        self.engine_ptr = ptr
-
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.engine_ptr = copy.engine_ptr
+        self.engine_ptr = ArcPointer(compile_dfa_pattern(ast))
 
     def __bool__(self) -> Bool:
         """Check if DFA matcher is valid (compiled)."""
@@ -368,11 +259,11 @@ struct DFAMatcher(Boolable, Copyable, Movable, RegexMatcher):
         return self.engine_ptr.value()[].match_all(text)
 
 
-struct NFAMatcher(Copyable, Movable, RegexMatcher):
+struct LazyDFAMatcher(Copyable):
     """Matcher for any pattern, with a lazy DFA.
 
     The lazy DFA is behind a pointer because it caches transitions as it
-    runs, and the `RegexMatcher` trait demands a read-only `self`.
+    runs, while the matching methods take a read-only `self`.
     """
 
     var _lazy_dfa_ptr: Pointer[LazyDFA, MutUntrackedOrigin]
@@ -394,9 +285,7 @@ struct NFAMatcher(Copyable, Movable, RegexMatcher):
         if prefix.byte_length() < 2:
             prefix = ""  # The first byte filter does it
         self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
-        self._lazy_dfa_ptr.unsafe_write(
-            LazyDFA(PikeVMEngine(compile_ast(ast)), prefix^)
-        )
+        self._lazy_dfa_ptr.unsafe_write(LazyDFA(compile_ast(ast), prefix^))
 
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""
@@ -501,114 +390,18 @@ def _is_wildcard_match_any(pattern: String) -> Bool:
     return pattern == ".*"
 
 
-def _is_simple_pattern_skip_prefilter(pattern: String) -> Bool:
-    """Check if pattern is too simple to benefit from prefilter analysis.
-
-    This function identifies patterns that are unlikely to yield useful prefilters,
-    where the overhead of analysis exceeds any potential benefit.
-
-    Args:
-        pattern: The regex pattern string.
-
-    Returns:
-        True if prefilter analysis should be skipped for performance.
-    """
-    var pattern_len = pattern.byte_length()
-
-    # Skip very short patterns entirely - unlikely to yield useful prefilters
-    if pattern_len <= 4:
-        return True
-
-    # Check for regex metacharacters
-    var has_quantifiers = False
-    var has_alternation = False
-    var has_anchors = False
-    var has_wildcards = False
-    var has_character_classes = False
-
-    var pattern_ptr = pattern.unsafe_ptr()
-    for i in range(pattern_len):
-        var c = Int(pattern_ptr[unsafe_offset=i])
-        if c == char["*"] or c == char["+"] or c == char["?"]:
-            has_quantifiers = True
-        elif c == char["|"]:
-            has_alternation = True
-        elif c == char["^"] and i == 0:
-            has_anchors = True
-        elif c == char["$"] and i == pattern_len - 1:
-            has_anchors = True
-        elif c == char["."]:
-            has_wildcards = True
-        elif c == char["["]:
-            has_character_classes = True
-
-    # Patterns likely to yield poor prefilters (mostly single-char literals):
-
-    # 1. Simple quantifiers on single characters (a*, a+, [0-9]+)
-    #    These rarely have multi-char literals that are required
-    if has_quantifiers and not has_alternation and not has_wildcards:
-        # Simple quantified character classes like [0-9]+ should skip prefilter
-        if has_character_classes and pattern_len <= 8:
-            return True
-        # Other simple quantified patterns like "a*", "a+"
-        return True
-
-    # 2. Simple alternations of single characters (a|b|c)
-    #    These yield only single-char literals which aren't very selective
-    if has_alternation and pattern_len <= 10 and not has_wildcards:
-        # Short alternation patterns like "a|b|c" yield single-char literals
-        var alternation_chars = 0
-        for i in range(pattern_len):
-            if Int(pattern_ptr[unsafe_offset=i]) == char["|"]:
-                alternation_chars += 1
-        # If it's mostly single chars separated by |, skip
-        if (
-            alternation_chars >= pattern_len // 3
-        ):  # Lots of | relative to length
-            return True
-
-    # 3. Simple anchored patterns
-    if has_anchors and pattern_len <= 10:
-        return True
-
-    # Patterns likely to yield good prefilters:
-
-    # 1. Patterns with literals mixed with wildcards (.*.domain.com, hello.*world)
-    if has_wildcards and pattern_len >= 8:
-        return False
-
-    # 2. Complex alternations that might have common prefixes
-    if has_alternation and pattern_len >= 12:
-        return False
-
-    # 3. Longer patterns are more likely to have useful literals
-    if pattern_len >= 15:
-        return False
-
-    # Default: skip analysis for patterns that don't match good prefilter criteria
-    return True
-
-
-struct HybridMatcher(Copyable, Movable, RegexMatcher):
+struct HybridMatcher(Copyable):
     """Intelligent matcher that routes to optimal engine based on pattern complexity.
     """
 
     var dfa_matcher: DFAMatcher
     """DFA matcher for simple patterns."""
-    var nfa_matcher: NFAMatcher
-    """NFA matcher as fallback for complex patterns."""
+    var lazy_dfa_matcher: LazyDFAMatcher
+    """Matcher for the patterns that the DFA does not take."""
     var complexity: PatternComplexity
     """Analyzed complexity level of the regex pattern."""
-    var prefilter: Optional[MemchrPrefilter]
-    """Optional prefilter for fast candidate identification."""
-    var literal_info: OptimizedLiteralInfo
-    """Extracted literal information for optimization."""
-    var is_exact_literal: Bool
-    """True if pattern matches only exact literals (can bypass regex entirely)."""
     var is_wildcard_match_any: Bool
     """True if pattern is exactly .* (matches any string)."""
-    var use_pure_dfa: Bool
-    """True if pattern should use pure DFA without SIMD integration."""
     var _use_dfa: Bool
     """Cached dispatch flag: True when dfa_matcher is valid and complexity
     is SIMPLE. Eliminates a pointer null-check + enum comparison per call."""
@@ -628,19 +421,15 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         # Fast path: Skip all expensive operations for .* pattern
         if self.is_wildcard_match_any:
             # Initialize with minimal state for .* pattern
-            self.literal_info = OptimizedLiteralInfo(None, False, False)
-            self.is_exact_literal = False
-            self.prefilter = None
             self.complexity = PatternComplexity.simple
             self.dfa_matcher = DFAMatcher()
-            self.use_pure_dfa = False  # Special wildcard handling
             self._use_dfa = False
             self._required_byte = RequiredByte()
-            # Create minimal NFA matcher (required field, but won't be used)
+            # Create a minimal matcher (required field, but won't be used)
             var dummy_ast = parse(
                 "a"
             )  # Simple dummy pattern for required initialization
-            self.nfa_matcher = NFAMatcher(dummy_ast)
+            self.lazy_dfa_matcher = LazyDFAMatcher(dummy_ast)
             return
 
         var ast = parse(pattern)
@@ -649,69 +438,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         var analyzer = PatternAnalyzer()
         self.complexity = analyzer.classify(ast)
 
-        # Check if pattern should use pure DFA
-        self.use_pure_dfa = analyzer.should_use_pure_dfa(ast)
-
-        # Early optimization: Skip prefilter analysis for very simple patterns
-        # that are unlikely to benefit from the overhead
-        var should_analyze_prefilter = (
-            not _is_simple_pattern_skip_prefilter(pattern)
-            and not self.use_pure_dfa
-        )  # Skip prefilter for pure DFA patterns
-
-        if should_analyze_prefilter:
-            # Extract literal information using optimized implementation
-            var literal_set = extract_literals(ast)
-            var has_anchors = check_ast_for_anchors(ast)
-
-            # Get the best literal from the optimized selection
-            var best_literal_opt: Optional[String] = None
-            var is_exact = False
-
-            var best_literal_info = literal_set.get_best_literal()
-            if best_literal_info:
-                var literal = best_literal_info.value().literal
-                if literal.byte_length() > 0:
-                    best_literal_opt = literal
-                    # Simple heuristic: if we have a required literal and no complex regex constructs
-                    # Must also check that the pattern doesn't contain regex operators
-                    var has_regex_operators = (
-                        "*" in pattern
-                        or "+" in pattern
-                        or "?" in pattern
-                        or "." in pattern
-                        or "|" in pattern
-                        or "(" in pattern
-                        or "[" in pattern
-                        or "{" in pattern
-                    )
-                    is_exact = (
-                        best_literal_info.value().is_required
-                        and has_literal_prefix(ast)
-                        and not has_anchors
-                        and not has_regex_operators
-                        and is_literal_pattern(ast)
-                    )
-
-            self.literal_info = OptimizedLiteralInfo(
-                best_literal_opt, has_anchors, is_exact
-            )
-            self.is_exact_literal = is_exact
-
-            # Only a literal at the start of the match says where to start
-            # looking. One found later on does not bound how far back.
-            var prefix = _leading_literal(ast)
-            self.prefilter = None
-            if prefix.byte_length() >= 2:
-                self.prefilter = MemchrPrefilter(prefix, True)
-        else:
-            # Initialize with empty info for simple patterns
-            self.literal_info = OptimizedLiteralInfo(None, False, False)
-            self.is_exact_literal = False
-            self.prefilter = None
-
-        # Always create NFA matcher as fallback
-        self.nfa_matcher = NFAMatcher(ast)
+        # Always there, for the groups of `sub()` too
+        self.lazy_dfa_matcher = LazyDFAMatcher(ast)
 
         # Create DFA matcher if pattern is simple enough
         if self.complexity == .simple:
@@ -719,7 +447,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 self.dfa_matcher = DFAMatcher(ast, pattern)
                 self._use_dfa = Bool(self.dfa_matcher)
             except:
-                # DFA compilation failed, fall back to NFA only
+                # DFA compilation failed, use the lazy DFA
                 self.dfa_matcher = DFAMatcher()
                 self._use_dfa = False
         else:
@@ -744,32 +472,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher.lookup_table,
             )
 
-    def __init__(out self, *, copy: Self):
-        """Copy constructor."""
-        self.dfa_matcher = copy.dfa_matcher.copy()
-        self.nfa_matcher = copy.nfa_matcher.copy()
-        self.complexity = copy.complexity
-        self.prefilter = copy.prefilter.copy()
-        self.literal_info = copy.literal_info.copy()
-        self.is_exact_literal = copy.is_exact_literal
-        self.is_wildcard_match_any = copy.is_wildcard_match_any
-        self.use_pure_dfa = copy.use_pure_dfa
-        self._use_dfa = copy._use_dfa
-        self._required_byte = copy._required_byte
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.dfa_matcher = move.dfa_matcher^
-        self.nfa_matcher = move.nfa_matcher^
-        self.complexity = move.complexity
-        self.prefilter = move.prefilter^
-        self.literal_info = move.literal_info^
-        self.is_exact_literal = move.is_exact_literal
-        self.is_wildcard_match_any = move.is_wildcard_match_any
-        self.use_pure_dfa = move.use_pure_dfa
-        self._use_dfa = move._use_dfa
-        self._required_byte = move._required_byte
-
     @always_inline
     def is_match(self, text: StringSpan, start: Int = 0) -> Bool:
         """Check if pattern matches without computing boundaries."""
@@ -779,8 +481,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if self._use_dfa:
             return self.dfa_matcher.is_match(text, start)
 
-        # NFA fallback: use full match
-        return Bool(self.nfa_matcher.match_first(text, start))
+        # The lazy DFA has no shortcut: use the full match
+        return Bool(self.lazy_dfa_matcher.match_first(text, start))
 
     @always_inline
     def match_first[
@@ -801,8 +503,8 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
             # Use high-performance DFA for simple patterns
             return self.dfa_matcher.match_first(text, start)
         else:
-            # Fall back to NFA for complex patterns
-            return self.nfa_matcher.match_first(text, start)
+            # The lazy DFA runs the rest
+            return self.lazy_dfa_matcher.match_first(text, start)
 
     @always_inline
     def match_next[
@@ -816,38 +518,10 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 return Match(0, start, _line_end(text, start), text)
             else:
                 return None
-        # Fast path: Exact literal bypass (only for non-anchored patterns)
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            var best_literal = self.literal_info.get_best_required_literal()
-            if case .some(literal) = best_literal:
-                # Simple bounds check to avoid issues
-                if start >= text.byte_length():
-                    return None
-                if case .some(pos) = text.find(literal, start):
-                    # Ensure we don't exceed text bounds
-                    var end_pos = pos + literal.byte_length()
-                    if end_pos <= text.byte_length():
-                        return Match(0, pos, end_pos, text)
-                return None
-
-        # Prefilter path: Use literal scanning for candidates (non-anchored only)
-        if self.prefilter and not self.literal_info.has_anchors:
-            var candidate_pos = self.prefilter.value().find_first_candidate(
-                text, start
-            )
-            guard case .some(search_start) = candidate_pos else:
-                return None  # No candidates found
-            # Use appropriate engine for the filtered position
-            if self._use_dfa:
-                return self.dfa_matcher.match_next(text, search_start)
-            else:
-                return self.nfa_matcher.match_next(text, search_start)
-
-        # Standard path: Regular matching without prefilters
         if self._use_dfa:
             return self.dfa_matcher.match_next(text, start)
         else:
-            return self.nfa_matcher.match_next(text, start)
+            return self.lazy_dfa_matcher.match_next(text, start)
 
     def match_all[
         O: ImmOrigin
@@ -862,38 +536,6 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
                 matches.append(Match(0, pos, end, text))
                 pos = max(pos + 1, end)
             return matches^
-        # Fast path: Exact literal patterns without anchors
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            var text_len = text.byte_length()
-            var matches = MatchList[O](
-                capacity=text_len >> 7 if text_len >= 1024 else 0
-            )
-            var best_literal = self.literal_info.get_best_required_literal()
-            if case .some(literal) = best_literal:
-                var literal_len = literal.byte_length()
-                var text_len = text.byte_length()
-
-                # Bounds check to avoid issues
-                if literal_len > text_len:
-                    return matches^
-
-                var start = 0
-                var max_start = text_len - literal_len
-
-                # Safe loop with explicit bounds checking
-                while start <= max_start:
-                    guard case .some(pos) = text.find(literal, start) else:
-                        break
-                    # Double-check bounds before creating Match
-                    var end_pos = pos + literal_len
-                    if end_pos <= text_len:
-                        matches.append(Match(0, pos, end_pos, text))
-                    start = end_pos
-                    # Safety check to prevent runaway loops
-                    if start > max_start:
-                        break
-            return matches^
-
         # Required-byte prefilter path: for patterns like
         # `[a-zA-Z0-9._%+-]+@[...]\.[...]` where `@` is a required 1-byte
         # literal NOT in the first-element class. memchr-scan for `@`,
@@ -907,7 +549,7 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         if self._use_dfa:
             return self.dfa_matcher.match_all(text)
         else:
-            return self.nfa_matcher.match_all(text)
+            return self.lazy_dfa_matcher.match_all(text)
 
     def _match_all_required_byte[
         O: ImmOrigin
@@ -960,21 +602,9 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         """Get the type of engine being used (for debugging/profiling).
 
         Returns:
-            String indicating which engine is active with prefilter info.
+            String indicating which engine is active.
         """
-        var base_engine: String
-        if self._use_dfa:
-            base_engine = "DFA"
-        else:
-            base_engine = "NFA"
-
-        # Add optimization information
-        if self.is_exact_literal and not self.literal_info.has_anchors:
-            return String(base_engine, "+ExactLiteral")
-        elif self.prefilter and not self.literal_info.has_anchors:
-            return String(base_engine, "+Prefilter")
-        else:
-            return base_engine
+        return "DFA" if self._use_dfa else "LazyDFA"
 
     def get_complexity(self) -> PatternComplexity:
         """Get the analyzed complexity of the pattern.
@@ -988,25 +618,19 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
 struct CompiledRegex(ImplicitlyCopyable, Movable):
     """High-level compiled regex object with caching and optimization.
 
-    Uses cached HybridMatcher instances for optimal performance. The caching approach
-    avoids expensive matcher recreation on each operation while maintaining correctness
-    for normal regex operations.
-
-    Note: There is a known corruption issue that affects complex pattern sequences,
-    but this occurs at a deeper level in the regex engine beyond the caching layer.
+    Compile a pattern once with it to skip the cache lookup of the module
+    level functions.
     """
 
     var matcher: HybridMatcher
     """The hybrid matcher instance for this compiled regex."""
     var pattern: String
     """The original regex pattern string."""
-    var compiled_at: Int
-    """Timestamp when the regex was compiled, used for cache management."""
     var _fixed_sub_total_width: Int
     """For patterns matching a sequence of fixed-width `(\\d{N})`
     capture groups (with optional fixed-byte literal separators): the
     total byte width of one match. Negative means the pattern isn't a
-    fixed-width form and `sub()` goes through the general NFA path."""
+    fixed-width form and `sub()` looks for the groups of each match."""
     var _fixed_sub_num_groups: Int
     """Number of capture groups in the fixed-width pattern (1..9)."""
     var _fixed_sub_offsets: Array[Int, 10]
@@ -1028,7 +652,6 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         self.pattern = pattern
         self.matcher = HybridMatcher(pattern)
-        self.compiled_at = Int(monotonic())
         self._fixed_sub_total_width = -1
         self._fixed_sub_num_groups = 0
         self._fixed_sub_offsets = Array[Int, 10](fill=0)
@@ -1037,26 +660,14 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._try_precompute_fixed_sub()
 
     def __init__(out self, *, copy: Self):
-        """Copy constructor."""
+        """Copy constructor, written by hand to allow implicit copies."""
         self.matcher = copy.matcher.copy()
         self.pattern = copy.pattern
-        self.compiled_at = copy.compiled_at
         self._fixed_sub_total_width = copy._fixed_sub_total_width
         self._fixed_sub_num_groups = copy._fixed_sub_num_groups
         self._fixed_sub_offsets = copy._fixed_sub_offsets.copy()
         self._fixed_sub_widths = copy._fixed_sub_widths.copy()
         self._fixed_sub_concat = copy._fixed_sub_concat
-
-    def __init__(out self, *, deinit move: Self):
-        """Move constructor."""
-        self.matcher = move.matcher^
-        self.pattern = move.pattern^
-        self.compiled_at = move.compiled_at
-        self._fixed_sub_total_width = move._fixed_sub_total_width
-        self._fixed_sub_num_groups = move._fixed_sub_num_groups
-        self._fixed_sub_offsets = move._fixed_sub_offsets^
-        self._fixed_sub_widths = move._fixed_sub_widths^
-        self._fixed_sub_concat = move._fixed_sub_concat
 
     def _try_precompute_fixed_sub(mut self) raises:
         """If `pattern` is a sequence of fixed-width `(\\d{N})` capture
@@ -1111,17 +722,6 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._fixed_sub_num_groups = num_groups
         self._fixed_sub_total_width = total_width
         self._fixed_sub_concat = only_groups
-
-    # @always_inline
-    # fn __del__(deinit self):
-    #     """Destructor to clean up resources."""
-    #     call_location = __call_location()
-    #     print(
-    #         "CompiledRegex for pattern '",
-    #         self.pattern,
-    #         "' is being deleted in ",
-    #         call_location,
-    #     )
 
     @always_inline
     def match_first[
@@ -1733,7 +1333,7 @@ def _sub_impl_with_repl(
                 guard case .some(m) = found else:
                     break
                 var groups = match_groups(
-                    compiled.matcher.nfa_matcher._capture_program,
+                    compiled.matcher.lazy_dfa_matcher._capture_program,
                     text,
                     m.start_idx,
                     m.end_idx,
