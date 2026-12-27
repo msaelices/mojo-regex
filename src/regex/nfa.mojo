@@ -607,6 +607,7 @@ struct NFAEngine(Copyable, Engine):
             or ch_code == char["\n"]
             or ch_code == char["\r"]
             or ch_code == char["\f"]
+            or ch_code == char["\v"]
         ):
             return self._apply_quantifier(
                 ast, str, str_i, 1, match_first_mode, required_start_pos
