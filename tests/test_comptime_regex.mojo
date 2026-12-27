@@ -48,6 +48,13 @@ def test_search_char_class() raises:
     assert_false(search["[0-9]+"]("no digits"))
 
 
+def test_non_greedy() raises:
+    var m = search["<.+?>"]("a <b><c>")
+    assert_true(m)
+    assert_equal(m.value().start_idx, 2)
+    assert_equal(m.value().end_idx, 5)
+
+
 def test_negated_predefined_classes() raises:
     var m = search["\\S+"]("  ab c")
     assert_true(m)

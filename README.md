@@ -100,7 +100,6 @@ Patterns using any of these raise an error instead of matching something else:
 
 - Named groups (`(?P<name>...)`)
 - Case insensitive matching
-- Non-greedy quantifiers (`*?`, `+?`, `??`)
 - Word boundaries (`\b`, `\B`)
 - Unicode character classes (`\p{L}`, `\p{N}`)
 - Multiline mode, dot-all mode

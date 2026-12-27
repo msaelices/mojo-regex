@@ -136,7 +136,12 @@ def _dotstar_shape(ast: ASTNode) -> Tuple[_DotstarShape, String]:
         ref child = children[i]
         if child.type == .element and child.min == 1 and child.max == 1:
             literal += child.value
-        elif child.type == .wildcard and child.min == 0 and child.max == -1:
+        elif (
+            child.type == .wildcard
+            and child.min == 0
+            and child.max == -1
+            and not child.lazy
+        ):
             if i == 0:
                 shape = _DotstarShape.prefix
             elif i == len(children) - 1 and shape == _DotstarShape.none:
@@ -753,6 +758,14 @@ struct HybridMatcher(Copyable, Movable, RegexMatcher):
         else:
             self.dfa_matcher = DFAMatcher()
             self._use_dfa = False
+
+        if (
+            not self._use_dfa
+            and not self.nfa_matcher._lazy_dfa_ptr
+            and ast.has_lazy_quantifier()
+        ):
+            # The backtracking engine would treat it as greedy
+            raise Error("Pattern too big to use non-greedy quantifiers")
 
         # Enable the single-byte required prefilter when:
         # - pattern is DFA-routed with no anchors
