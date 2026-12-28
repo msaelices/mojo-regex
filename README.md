@@ -24,7 +24,7 @@ Faster than Python's C-based `re` module on all 76 shared benchmarks, and than R
     pixi add regex
     ```
 
-Versions up to 0.22 are called `mojo-regex`, in the `https://repo.prefix.dev/modular-community` channel.
+If you use `mojo-regex` from the `modular-community` channel, change to this channel and package to update: that one stopped at 0.21.0. The imports are the same.
 
 To use a version that is not released yet, depend on the repository. Pixi builds the package, which needs its `pixi-build` preview:
 
