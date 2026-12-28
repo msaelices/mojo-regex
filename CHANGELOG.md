@@ -28,6 +28,12 @@ These patterns used to raise an error. They now give the same results as Python'
 - The package is called **`regex`** in [Mojo Forge](https://forge.mojolang.org), like the module. Put that channel before `conda-forge`, where `regex` is a Python library. The code does not change.
 - `regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }` works in `pixi.toml`, with `preview = ["pixi-build"]`. It failed with "Could not find a recipe.yaml". Tags before v0.23.0 still fail.
 
+### Speed
+
+- Overall the same as 0.22.1: faster than Python's `re` on the 76 shared benchmarks and than Rust's `regex` on 66 of them, as before.
+- `is_match()` for a single class takes about 20% less time, and so do some quantifiers, such as `single_quantifier_digits`.
+- Six benchmarks take 14% to 39% more: `literal_prefix_long` (1.06 to 1.48 us), `pure_dfa_dot`, `predefined_digits`, `match_all_simple`, `pure_dfa_dash` and `range_digits`.
+
 ### Character codes (PR #194)
 
 - The `CHAR_*` constants of `regex.aliases` are replaced with `char["x"]`, which is resolved when compiling. No change in behaviour or speed.
