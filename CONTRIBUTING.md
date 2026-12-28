@@ -4,7 +4,7 @@ Thank you for your interest in contributing to regex! This guide will help you u
 
 ## Architecture Overview
 
-The regex library uses a hybrid DFA/NFA architecture with intelligent pattern routing for optimal performance:
+The regex library runs patterns with DFAs, and searches with SIMD when it can:
 
 ### Core Components
 
@@ -19,11 +19,11 @@ The regex library uses a hybrid DFA/NFA architecture with intelligent pattern ro
        ↓
    🎯 AST (ast.mojo)
        ↓
-   🧠 Optimizer (optimizer.mojo)
+   ⚙️ Program (program.mojo)
        ↓
    🔀 HybridMatcher (matcher.mojo)
-      ├─ 🏎️ DFA Engine (O(n) for simple patterns)
-      └─ 🔄 NFA Engine (backtracking for complex patterns)
+      ├─ 🏎️ DFA Engine (literals and runs of a class, with SIMD)
+      └─ 🔄 Lazy DFA (everything else)
        ↓
    📊 Match Results
 ```
@@ -52,29 +52,21 @@ The regex library uses a hybrid DFA/NFA architecture with intelligent pattern ro
 - **Key functions**: `is_match()`, `is_leaf()`, node factory functions
 - **Supports**: Quantifiers, capturing groups, character ranges
 
-#### 5. **Optimizer** (`src/regex/optimizer.mojo`)
-- **Purpose**: Analyzes patterns to determine optimal execution strategy
-- **Input**: AST from parser
-- **Output**: Pattern complexity classification (`SIMPLE`, `MEDIUM`, `COMPLEX`)
-- **Key functions**: `analyze_pattern()`, `get_pattern_complexity()`
+#### 5. **Program** (`src/regex/program.mojo`)
+- **Purpose**: Compiles the AST to the instructions that both DFAs are built from
+- **Also**: Finds the capture groups of a match, for `sub()`
 
 #### 6. **Hybrid Matcher** (`src/regex/matcher.mojo`)
-- **Purpose**: Intelligent routing between DFA and NFA engines
-- **Strategy**: Uses DFA for simple patterns (O(n)), NFA for complex ones
-- **Key structures**: `HybridMatcher`, `DFAMatcher`, `NFAMatcher`
-- **Benefits**: Best-case O(n) performance while maintaining full regex support
+- **Purpose**: Chooses the engine of a pattern, and has the public functions
+- **Key structures**: `CompiledRegex`, `HybridMatcher`, `DFAMatcher`, `LazyDFAMatcher`
 
 #### 7. **DFA Engine** (`src/regex/dfa.mojo`)
-- **Purpose**: Deterministic finite automaton for simple patterns
-- **Algorithm**: O(n) pattern matching with state transitions
-- **Optimizations**: SIMD character class matching, Boyer-Moore for literals
-- **Ideal for**: Literal strings, simple quantifiers, character classes
+- **Purpose**: Finds literals and runs of a class such as `[a-z]+` with SIMD
+- **Also**: Runs the patterns of the compile-time API, with all their states built beforehand
 
-#### 8. **NFA Engine** (`src/regex/nfa.mojo`)
-- **Purpose**: Non-deterministic finite automaton with backtracking
-- **Algorithm**: Recursive backtracking with greedy matching
-- **Key functions**: `match_first()`, `match_node()`, `match_quantified()`
-- **Features**: Full regex support including groups, alternation, complex patterns
+#### 8. **Lazy DFA** (`src/regex/lazy_dfa.mojo`)
+- **Purpose**: Runs the rest of the patterns, of any size
+- **Algorithm**: Builds a state the first time that the text needs it, and follows a table afterwards
 
 #### 9. **Comptime Regex** (`src/regex/comptime_regex.mojo`)
 - **Purpose**: Compile-time pattern specialization when the pattern is a comptime parameter (`search["hello"](text)`)
@@ -88,14 +80,12 @@ The regex library uses a hybrid DFA/NFA architecture with intelligent pattern ro
 // Input: "hello" (simple literal pattern)
 // 1. Lexer produces: [Element('h'), Element('e'), Element('l'), Element('l'), Element('o')]
 // 2. Parser produces: RE -> [ELEMENT('h'), ELEMENT('e'), ELEMENT('l'), ELEMENT('l'), ELEMENT('o')]
-// 3. Optimizer classifies as SIMPLE pattern
-// 4. HybridMatcher routes to DFA engine for O(n) matching
+// 3. It is just a literal, so HybridMatcher uses the DFA engine, which searches it with SIMD
 
 // Input: "a*b+" (quantified pattern)
 // 1. Lexer produces: [Element('a'), Asterisk(), Element('b'), Plus()]
 // 2. Parser produces: RE -> [ELEMENT('a'), quantified(*), ELEMENT('b'), quantified(+)]
-// 3. Optimizer classifies as MEDIUM pattern
-// 4. HybridMatcher may use DFA (if supported) or fallback to NFA
+// 3. HybridMatcher uses the lazy DFA
 ```
 
 ### Implementation Patterns
@@ -103,7 +93,7 @@ The regex library uses a hybrid DFA/NFA architecture with intelligent pattern ro
 - **Functional approach**: Most functions are pure with clear inputs/outputs
 - **Error handling**: Uses Mojo's `raises` for parsing errors
 - **Memory management**: Uses Mojo's ownership system and List collections with zero-copy optimizations
-- **Performance**: Hybrid DFA/NFA approach optimizes common patterns (O(n)) while maintaining full regex support
+- **Performance**: No backtracking, so matching at a position is linear
 - **SIMD integration**: Uses vectorized operations for character class matching and string search
 
 ## Development Setup
@@ -143,8 +133,8 @@ mojo benchmarks/bench_engine.mojo
 
 ### Test Structure
 - `tests/test_*.mojo` - Comprehensive test suites for each module
-- `tests/test_matcher.mojo` - Main integration tests covering both DFA and NFA engines
-- `tests/test_nfa.mojo` - NFA-specific tests for complex patterns
+- `tests/test_matcher.mojo` - Main integration tests covering both engines
+- `tests/test_nfa.mojo` - Tests of the patterns that the lazy DFA runs
 
 ### Running Specific Tests
 ```bash
@@ -161,7 +151,7 @@ mojo test -I src/ tests/test_nfa.mojo
 ### Adding Tests
 When contributing new features:
 1. Add unit tests for the specific module
-2. Add integration tests in `test_matcher.mojo` for both DFA and NFA paths
+2. Add integration tests in `test_matcher.mojo` for both engines
 3. Ensure all existing tests continue to pass
 4. Add performance benchmarks if applicable
 
@@ -191,45 +181,24 @@ Check the TO-DO section in the README for current feature requests and improveme
 
 ## Performance Considerations
 
-### Pattern Performance Characteristics
+### How each pattern runs
 
-| Pattern Type | Engine | Time Complexity | SIMD | Example |
-|---|---|---|---|---|
-| **Literal strings** | DFA + SIMD | O(n/w) | String search vectorization | `"hello"`, `"example.com"` |
-| **Character classes** | DFA + SIMD | O(n/w) | Nibble-based lookup tables | `"[a-z]+"`, `"[0-9]+"` |
-| **Built-in classes** | DFA + SIMD | O(n/w) | Pre-built SIMD matchers | `"\d+"`, `"\w+"`, `"\s+"` |
-| **Simple quantifiers** | DFA + SIMD | O(n/w) | Vectorized counting | `"a*"`, `"[0-9]{3}"` |
-| **Anchors** | DFA | O(1) | Position validation | `"^start"`, `"end$"` |
-| **Basic groups** | DFA + SIMD | O(n/w) | Capture group flattening | `"(abc)+"`, `"([a-z]+)"` |
-| **Small alternation** | DFA + SIMD | O(n/w) | DFA state optimization | `"cat\|dog"`, `"(a\|b\|c)"` |
-| **Large alternation** | Lazy DFA | O(n) | SIMD first-byte prefilter | `"(apple\|banana\|...\|honey)"` |
-| **Nested alternation** | Lazy DFA | O(n) | SIMD first-byte prefilter | `"(?:2(?:0[1-9]\|1[0-9])\|6(?:5[0-9]))"` |
-| **Deep nested groups** | Lazy DFA | O(n) | Nibble-based skip scan | `"(?:(?:(?:a\|b)\|(?:c\|d))\|...)"` |
-| **Complex phone (NANPA)** | Lazy DFA | O(n) | 11 cached states | US area code validation (290 instructions) |
-| **`.*` prefix/suffix** | NFA fast path | O(n) | `rfind`/`twoway_search` | `".*@example.com"`, `"hello.*"` |
-| **Complex patterns** | NFA backtracking | O(nm) | Inline range checks | Backreferences, nested quantifiers |
+| Pattern | How | Example |
+|---|---|---|
+| Literals | SIMD search | `"hello"` |
+| Runs of a class | SIMD scan | `"[a-z]+"`, `"\\d+"` |
+| A literal and `.*` | SIMD search of the literal | `".*@example.com"`, `"hello.*"` |
+| Starts with a literal | Lazy DFA, from each place where the literal is | `"hello[0-9]+"` |
+| Has a rarer byte after the start | In `findall`, lazy DFA from the places near that byte | `"[a-z]+@[a-z]+"` |
+| The rest | Lazy DFA, from each byte that can start a match | `"(?:cat\|dog)s?"` |
 
-*Where w = SIMD width (typically 16-32 characters per instruction), n = text length, m = pattern size*
-
-### Engine Selection
-
-The optimizer classifies each pattern as SIMPLE, MEDIUM, or COMPLEX:
-- **SIMPLE** -> DFA engine (O(n), SIMD-accelerated)
-- **MEDIUM/COMPLEX without nested alternation** -> Lazy DFA (O(n) amortized, cached state transitions)
-- **MEDIUM/COMPLEX with literal optimization** -> NFA with `twoway_search` prefiltering
-- **Fallback** -> Backtracking NFA with inline range checks
-
-### Performance Guidelines
-- **Simple patterns** (literals, anchors, basic quantifiers): Automatically use DFA for O(n) performance
-- **Medium patterns** (groups, alternations): Lazy DFA caches state transitions for near-DFA speed
-- **Complex patterns** (nested alternation, NANPA): Lazy DFA with up to 512 PikeVM instructions
-- **Very complex patterns** (backreferences, lookahead): NFA with optimized backtracking
+A match takes linear time from the position where it starts. A search tries the
+positions in order, so it can be quadratic in the worst case.
 
 ### Optimization Guidelines
 - Profile before optimizing
-- Use pattern complexity analyzer to understand engine selection
-- Focus on common use cases first - DFA handles most real-world patterns efficiently
-- Consider SIMD-friendly character class representations
+- Look at `get_stats()` to know the engine of a pattern
+- Compare with `benchmarks/compare_revisions.py`, as the placement of the code can hide what a change does
 - Maintain correctness while improving performance
 
 ### Benchmarking

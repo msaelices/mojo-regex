@@ -83,10 +83,7 @@ def main():
     names.append("alternation_common_prefix")
 
     var dfa_count = 0
-    var nfa_count = 0
-    var simple_count = 0
-    var medium_count = 0
-    var complex_count = 0
+    var lazy_count = 0
 
     print("Pattern Analysis:")
     print("==================")
@@ -97,23 +94,11 @@ def main():
         try:
             var compiled = compile_regex(pattern)
             var engine = compiled.matcher.get_engine_type()
-            var complexity = compiled.matcher.get_complexity()
-
-            var complexity_str: String
-            if complexity == .simple:  # SIMPLE
-                complexity_str = "SIMPLE"
-                simple_count += 1
-            elif complexity == .medium:  # MEDIUM
-                complexity_str = "MEDIUM"
-                medium_count += 1
-            else:  # COMPLEX
-                complexity_str = "COMPLEX"
-                complex_count += 1
 
             if engine == "DFA":
                 dfa_count += 1
             else:
-                nfa_count += 1
+                lazy_count += 1
 
             print(
                 "  ",
@@ -122,9 +107,6 @@ def main():
                 pattern,
                 " -> ",
                 engine,
-                " (",
-                complexity_str,
-                ")",
                 sep="",
             )
         except e:
@@ -142,45 +124,15 @@ def main():
         sep="",
     )
     print(
-        "NFA engine used: ",
-        nfa_count,
+        "LazyDFA engine used: ",
+        lazy_count,
         " patterns (",
-        Int(100 * nfa_count / len(patterns)),
-        "%)",
-        sep="",
-    )
-    print("")
-    print("Complexity breakdown:")
-    print(
-        "  SIMPLE: ",
-        simple_count,
-        " patterns (",
-        Int(100 * simple_count / len(patterns)),
-        "%)",
-        sep="",
-    )
-    print(
-        "  MEDIUM: ",
-        medium_count,
-        " patterns (",
-        Int(100 * medium_count / len(patterns)),
-        "%)",
-        sep="",
-    )
-    print(
-        "  COMPLEX: ",
-        complex_count,
-        " patterns (",
-        Int(100 * complex_count / len(patterns)),
+        Int(100 * lazy_count / len(patterns)),
         "%)",
         sep="",
     )
 
     print("")
     print("Engine Selection Rules Observed:")
-    print("  - DFA: Used for simple literals, anchors, character classes")
-    print("  - NFA: Used for alternation, groups, wildcards, complex patterns")
-    print(
-        "  - The hybrid matcher intelligently routes based on pattern"
-        " complexity"
-    )
+    print("  - DFA: literals and runs of a class, found with SIMD")
+    print("  - LazyDFA: everything else")

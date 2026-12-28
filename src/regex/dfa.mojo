@@ -8,11 +8,6 @@ compiled to DFA, as opposed to the exponential worst case of backtracking.
 from regex.aliases import WORD_CHARS
 from regex.ast import ASTNode
 from regex.matching import Match, MatchList
-from regex.optimizer import (
-    get_literal_string,
-    is_literal_pattern,
-    pattern_has_anchors,
-)
 from regex.program import (
     SeenSet,
     Program,
@@ -33,6 +28,12 @@ from regex.simd_ops import (
 
 comptime DEFAULT_DFA_CAPACITY = 64  # Default capacity for DFA states
 comptime DEFAULT_DFA_TRANSITIONS = 256  # Number of ASCII transitions (0-255)
+
+comptime MAX_LITERAL_REPETITIONS = 10
+"""Most repetitions in `a{3}` for it to be the literal `aaa`."""
+
+comptime MAX_INSTRUCTIONS_PER_STATE = 8
+"""Longer programs are not tried, as they rarely fit in the allowed states."""
 
 comptime MAX_DFA_STATES = 128
 """Patterns needing more states run on the lazy DFA, which builds only the ones
@@ -173,7 +174,7 @@ struct DFAEngine(Movable):
 
     def compile_program[
         use_matcher_cache: Bool = True
-    ](mut self, program: Program) raises:
+    ](mut self, program: Program, max_states: Int = MAX_DFA_STATES) raises:
         """Build the state machine of any pattern by subset construction.
 
         Parameters:
@@ -183,13 +184,16 @@ struct DFAEngine(Movable):
 
         Args:
             program: The compiled pattern.
+            max_states: Give up if the pattern needs more states.
 
         Raises:
-            If the pattern needs more than `MAX_DFA_STATES` states or has word
+            If the pattern needs more than `max_states` states or has word
             boundaries.
         """
         if program.has_boundaries:
             raise Error("Word boundaries need the lazy DFA")
+        if len(program) > max_states * MAX_INSTRUCTIONS_PER_STATE:
+            raise Error("Pattern too complex for current DFA implementation")
 
         # Bytes that every instruction treats alike share their transitions
         var classes = List[List[Int]]()
@@ -211,10 +215,10 @@ struct DFAEngine(Movable):
         var seen = SeenSet(program)
         self.states.clear()
         self.start_state = self._add_state(
-            program, sets, start_threads(program, True, seen), seen
+            program, sets, start_threads(program, True, seen), seen, max_states
         )
         self.mid_start_state = self._add_state(
-            program, sets, start_threads(program, False, seen), seen
+            program, sets, start_threads(program, False, seen), seen, max_states
         )
         var current = 0
         while current < len(sets):
@@ -224,6 +228,7 @@ struct DFAEngine(Movable):
                     sets,
                     step_threads(program, sets[current], classes[k][0], seen),
                     seen,
+                    max_states,
                 )
                 if target == -1:
                     continue
@@ -239,6 +244,7 @@ struct DFAEngine(Movable):
         mut sets: List[List[Int]],
         var threads: List[Int],
         mut seen: SeenSet,
+        max_states: Int,
     ) raises -> Int:
         """Return the state for `threads`, or -1 if there are none left."""
         if len(threads) == 0:
@@ -246,7 +252,7 @@ struct DFAEngine(Movable):
         for i in range(len(sets)):
             if sets[i] == threads:
                 return i
-        if len(sets) >= MAX_DFA_STATES:
+        if len(sets) >= max_states:
             raise Error("Pattern too complex for current DFA implementation")
         self.states.append(
             DFAState(
@@ -327,6 +333,10 @@ struct DFAEngine(Movable):
                 text, start, require_exact_position=True
             )
         )
+
+    def has_shortcut(self) -> Bool:
+        """Check if it finds matches with SIMD, without following states."""
+        return self.is_pure_literal or self._simd_scan_eligible
 
     @always_inline
     def _scan_needs_end(self) -> Bool:
@@ -642,10 +652,27 @@ struct DFAEngine(Movable):
         return None
 
 
+def _whole_literal(ast: ASTNode) -> String:
+    """Return the text of a pattern that is just a literal, or empty."""
+    var literal = String()
+    if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
+        return literal^
+    for ref child in ast.get_child(0).children:
+        if (
+            child.type != .element
+            or child.min != child.max
+            or not 1 <= child.min <= MAX_LITERAL_REPETITIONS
+        ):
+            return String()
+        for _ in range(child.min):
+            literal += child.value
+    return literal^
+
+
 def compile_dfa_pattern[
     use_matcher_cache: Bool = True
 ](ast: ASTNode) raises -> DFAEngine:
-    """Compile an AST pattern into a DFA engine.
+    """Compile a pattern into a DFA engine.
 
     Parameters:
         use_matcher_cache: When False, SIMD char-class matchers are
@@ -655,7 +682,31 @@ def compile_dfa_pattern[
             should keep the default.
 
     Args:
-        ast: AST representing a pattern that may include character classes.
+        ast: Root AST node.
+
+    Returns:
+        Compiled DFA engine ready for matching.
+
+    Raises:
+        Error if pattern is too complex for DFA compilation.
+    """
+    return compile_dfa_pattern[use_matcher_cache](ast, compile_ast(ast))
+
+
+def compile_dfa_pattern[
+    use_matcher_cache: Bool = True
+](
+    ast: ASTNode, program: Program, max_states: Int = MAX_DFA_STATES
+) raises -> DFAEngine:
+    """Like the other overload, for a pattern that already has a program.
+
+    Parameters:
+        use_matcher_cache: See the other overload.
+
+    Args:
+        ast: Root AST node.
+        program: The program of `ast`.
+        max_states: Give up if the pattern needs more states.
 
     Returns:
         Compiled DFA engine ready for matching.
@@ -664,10 +715,9 @@ def compile_dfa_pattern[
         Error if pattern is too complex for DFA compilation.
     """
     var dfa = DFAEngine()
-    var has_start, has_end = pattern_has_anchors(ast)
-    var literal = get_literal_string(ast) if is_literal_pattern(ast) else ""
-    if literal.byte_length() > 0 and not has_start and not has_end:
+    var literal = _whole_literal(ast)
+    if literal.byte_length() > 0:
         dfa.compile_pattern(literal, False, False)
     else:
-        dfa.compile_program[use_matcher_cache](compile_ast(ast))
+        dfa.compile_program[use_matcher_cache](program, max_states)
     return dfa^

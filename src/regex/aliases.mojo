@@ -34,9 +34,6 @@ def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
     return after_word != before_word
 
 
-comptime EMPTY_STRING = String("")
-
-
 @always_inline
 def slice_from_ptr[
     o: ImmOrigin, //

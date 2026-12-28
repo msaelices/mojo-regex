@@ -10,15 +10,12 @@ from regex.matcher import (
     sub,
     clear_regex_cache,
 )
-from regex.optimizer import PatternComplexity
 
 
 def test_hybrid_matcher_simple_pattern() raises:
     """Test hybrid matcher with simple patterns that should use DFA."""
     var matcher = HybridMatcher("hello")
 
-    # Should classify as SIMPLE and use DFA
-    assert_equal(matcher.get_complexity(), PatternComplexity.simple)
     assert_equal(matcher.get_engine_type(), "DFA")
 
     # Test matching
@@ -30,15 +27,14 @@ def test_hybrid_matcher_simple_pattern() raises:
     assert_equal(match_obj.get_match_text(), "hello")
 
 
-def test_hybrid_matcher_complex_pattern() raises:
-    """Test hybrid matcher with complex patterns that should use the lazy DFA.
-    """
-    var matcher = HybridMatcher("a*")
-
-    # Should use the lazy DFA for quantified patterns (current implementation)
-    var engine_type = matcher.get_engine_type()
-    # Could be either DFA or the lazy DFA depending on implementation
-    assert_true(engine_type == "DFA" or engine_type == "LazyDFA")
+def test_engine_choice() raises:
+    """SIMD scans solve literals and runs of a class, the lazy DFA the rest."""
+    for pattern in ["hello", "a{3}b", "[a-z]+", "\\d+", "[a-z]+$"]:
+        assert_equal(HybridMatcher(pattern).get_engine_type(), "DFA", pattern)
+    for pattern in ["", "a*", "^a", "a$", "a|b", "(abc)", "\\d", "[a-z]+x"]:
+        assert_equal(
+            HybridMatcher(pattern).get_engine_type(), "LazyDFA", pattern
+        )
 
 
 def test_hybrid_matcher_match_all() raises:
@@ -81,7 +77,6 @@ def test_compiled_regex_stats() raises:
     # Should contain pattern information
     assert_true("hello" in stats)
     assert_true("Engine:" in stats)
-    assert_true("Complexity:" in stats)
 
 
 def test_regex_caching() raises:
