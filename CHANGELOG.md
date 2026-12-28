@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.23.0 (unreleased)
+## v0.23.0 (2026-12-28)
 
 ### New syntax (PRs #193, #196, #197)
 
