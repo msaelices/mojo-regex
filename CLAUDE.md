@@ -104,6 +104,8 @@ new commit.
 - `pixi.toml` — both `[workspace]` and `[package]` sections list a
   `version = "X.Y.Z"`. Both must change together (`replace_all` on a
   full version string is fine since no other line uses that exact form).
+  A new Mojo version changes four pins there, and the one in the CI: `mojo` and the three
+  `mojo-compiler` ones of the package.
 - `CHANGELOG.md` — top of file, add `## vX.Y.Z (YYYY-MM-DD)` with
   per-PR subsections. Each subsection follows the existing style:
   one-paragraph summary + measured numbers. New PRs that land

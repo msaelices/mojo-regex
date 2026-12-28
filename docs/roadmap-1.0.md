@@ -70,8 +70,7 @@ compile-time API falls back to the runtime engine.
 
 ### Packaging
 
-**8. Pixi git dependency.** `mojo-regex = { git = "..." }` fails because the
-build backend looks for a `recipe.yaml` that is not in the repository.
+**8. Pixi git dependency.** `mojo-regex = { git = "..." }`. Done after 0.22.1.
 
 ## After 1.0
 
