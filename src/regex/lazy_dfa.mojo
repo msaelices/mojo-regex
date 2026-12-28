@@ -21,8 +21,7 @@ from regex.program import (
     step_threads,
 )
 from regex.simd_ops import (
-    build_nibble_tables,
-    find_first_in_nibble_tables,
+    CharacterClassSIMD,
     simd_search,
 )
 
@@ -102,10 +101,10 @@ struct LazyDFA(Copyable, Movable):
 
     var program: Program
     """The compiled pattern, to compute the transitions not seen yet."""
-    var first_byte_filter: SIMD[DType.uint8, 256]
-    """Lookup table with the bytes that can start a match."""
+    var first_bytes: CharacterClassSIMD
+    """The bytes that can start a match. Only set if `has_filter`."""
     var has_filter: Bool
-    """True if `first_byte_filter` leaves out enough bytes to be useful."""
+    """True if `first_bytes` leaves out enough bytes to be useful."""
     var states: List[CachedState]
     """Cached DFA states. Index = DFA state ID."""
     var _state_ids: Dict[UInt64, Int]
@@ -124,18 +123,12 @@ struct LazyDFA(Copyable, Movable):
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
-    var _filter_lo_nibble: SIMD[DType.uint8, 16]
-    """Low-nibble lookup table for SIMD first-byte scan."""
-    var _filter_hi_nibble: SIMD[DType.uint8, 16]
-    """High-nibble lookup table for SIMD first-byte scan."""
 
     def __init__(
         out self, var program: Program, var literal_prefix: String = ""
     ):
-        self._filter_lo_nibble = SIMD[DType.uint8, 16](0)
-        self._filter_hi_nibble = SIMD[DType.uint8, 16](0)
         self.program = program^
-        self.first_byte_filter = SIMD[DType.uint8, 256](0)
+        self.first_bytes = CharacterClassSIMD("")
         self.has_filter = False
         self.literal_prefix = literal_prefix^
         self.states = List[CachedState](capacity=16)
@@ -147,8 +140,6 @@ struct LazyDFA(Copyable, Movable):
         self.word_start_state_id = LAZY_DFA_DEAD
         self._add_start_states()
         self._build_first_byte_filter()
-        if self.has_filter:
-            self._build_filter_nibble_tables()
 
     def _add_start_states(mut self):
         """Create the states that a match can start from."""
@@ -174,7 +165,7 @@ struct LazyDFA(Copyable, Movable):
         var stack = List[Int]()
         stack.append(0)
 
-        var matching_bytes = 0
+        var table = SIMD[DType.uint8, 256](0)
         while len(stack) > 0:
             var pc = stack.pop()
             if pc >= len(self.program) or seen[pc]:
@@ -184,18 +175,15 @@ struct LazyDFA(Copyable, Movable):
 
             match inst.opcode:
                 case .byte:
-                    self.first_byte_filter[inst.arg0] = 1
-                    matching_bytes += 1
+                    table[inst.arg0] = 1
                 case .char_class:
-                    ref table = self.program.class_tables[inst.arg0]
+                    ref class_table = self.program.class_tables[inst.arg0]
                     for c in range(256):
-                        if table[c] != 0:
-                            self.first_byte_filter[c] = 1
-                            matching_bytes += 1
+                        if class_table[c] != 0:
+                            table[c] = 1
                 case .range:
                     for c in range(inst.arg0, inst.arg1 + 1):
-                        self.first_byte_filter[c] = 1
-                        matching_bytes += 1
+                        table[c] = 1
                 case .any_char:
                     # Matches everything except newline - filter won't help
                     self.has_filter = False
@@ -213,13 +201,9 @@ struct LazyDFA(Copyable, Movable):
                     stack.append(pc + 1)
 
         # Filter is useful if it excludes at least half the byte values
-        self.has_filter = matching_bytes < 128
-
-    def _build_filter_nibble_tables(mut self):
-        """Build nibble lookup tables from first_byte_filter for SIMD scan."""
-        var tables = build_nibble_tables(self.first_byte_filter)
-        self._filter_lo_nibble = tables[0]
-        self._filter_hi_nibble = tables[1]
+        self.has_filter = Int(table.cast[DType.int32]().reduce_add()) < 128
+        if self.has_filter:
+            self.first_bytes = CharacterClassSIMD(lookup_table=table)
 
     @always_inline
     def _find_first_candidate(
@@ -236,13 +220,8 @@ struct LazyDFA(Copyable, Movable):
                 slice_from_ptr(text_ptr, text_len),
                 start,
             )
-        return find_first_in_nibble_tables(
-            self._filter_lo_nibble,
-            self._filter_hi_nibble,
-            self.first_byte_filter,
-            text_ptr,
-            start,
-            text_len,
+        return self.first_bytes.find_first_nibble_match(
+            text_ptr, start, text_len
         )
 
     @always_inline

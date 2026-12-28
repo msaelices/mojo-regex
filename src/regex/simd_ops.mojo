@@ -33,7 +33,6 @@ def build_nibble_tables(
 
     Each matching byte is assigned to a bucket (0-7). Both lo and hi
     tables use the same bucket bit so AND produces correct results.
-    Used by CharacterClassSIMD and LazyDFA first-byte prefilter.
 
     Returns:
         Tuple of (lo_nibble_table, hi_nibble_table).
@@ -86,9 +85,7 @@ def find_first_in_nibble_tables(
         var hi_res = hi_nibble._dynamic_shuffle((chunk >> 4) & mask_0f)
         var matches = (lo_res & hi_res).ne(0)
         if matches.reduce_or():
-            for i in range(SIMD_WIDTH):
-                if matches[i]:
-                    return pos + i
+            return pos + _first_true(matches)
         pos += SIMD_WIDTH
 
     # Scalar tail
@@ -249,7 +246,14 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
         Args:
             char_class: StringSpan containing all characters in the class (e.g., "abcdefg...").
         """
-        self.lookup_table = SIMD[DType.uint8, 256](0)
+        var table = SIMD[DType.uint8, 256](0)
+        for b in char_class.bytes():
+            table[Int(b)] = 1
+        self = Self(lookup_table=table)
+
+    def __init__(out self, *, lookup_table: SIMD[DType.uint8, 256]):
+        """Initialize it from a table with a 1 for every byte in the class."""
+        self.lookup_table = lookup_table
         self.range_start = -1
         self.range_end = -1
         self.num_ranges = 0
@@ -260,10 +264,6 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
 
         self.lo_nibble_table = SIMD[DType.uint8, 16](0)
         self.hi_nibble_table = SIMD[DType.uint8, 16](0)
-
-        # Set bits for each character in the class
-        for b in char_class.bytes():
-            self.lookup_table[Int(b)] = 1
 
         # Detect contiguous ranges from the lookup table
         self._detect_ranges()

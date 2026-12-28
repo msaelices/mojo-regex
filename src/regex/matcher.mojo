@@ -435,7 +435,7 @@ struct HybridMatcher(Copyable):
             and lazy_dfa.start_state_id == lazy_dfa.mid_start_state_id
         ):
             self._required_byte = _find_required_byte(
-                ast, lazy_dfa.first_byte_filter
+                ast, lazy_dfa.first_bytes.lookup_table
             )
 
     @always_inline
@@ -526,7 +526,7 @@ struct HybridMatcher(Copyable):
         var required = self._required_byte
         var needle = UInt8(required.byte)
         ref first_bytes = (
-            self.lazy_dfa_matcher._lazy_dfa_ptr[].first_byte_filter
+            self.lazy_dfa_matcher._lazy_dfa_ptr[].first_bytes.lookup_table
         )
         var pos = 0
         while pos < text_len:
