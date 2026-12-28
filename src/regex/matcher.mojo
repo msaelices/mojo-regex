@@ -11,8 +11,8 @@ from std.ffi import _Global
 
 from regex.aliases import char, slice_from_ptr
 
-from regex.ast import ASTNode, NodeKind
-from regex.matching import Match, MatchList
+from regex.ast import ASTNode, NodeKind, group_names
+from regex.matching import Captures, Match, MatchList, find_group
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.lazy_dfa import LazyDFA
 from regex.program import Program, compile_ast, match_groups
@@ -259,7 +259,9 @@ struct LazyDFAMatcher(Copyable):
     var _lazy_dfa_ptr: Pointer[LazyDFA, MutUntrackedOrigin]
     """Heap-allocated lazy DFA, owned by the matcher."""
     var _capture_program: Program
-    """Program that finds the groups of a match, for `sub()`."""
+    """Program that finds the groups of a match."""
+    var group_names: ArcPointer[List[String]]
+    """The name of every group, shared with the `Captures`."""
     var _dotstar_shape: _DotstarShape
     """Whether the pattern is just a literal and `.*`."""
     var _dotstar_literal: String
@@ -268,6 +270,7 @@ struct LazyDFAMatcher(Copyable):
     def __init__(out self, ast: ASTNode):
         """Compile the pattern."""
         self._capture_program = compile_ast(ast, captures=True)
+        self.group_names = ArcPointer(group_names(ast))
         var dotstar = _dotstar_shape(ast)
         self._dotstar_shape = dotstar[0]
         self._dotstar_literal = dotstar[1]
@@ -282,6 +285,7 @@ struct LazyDFAMatcher(Copyable):
         self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
         self._lazy_dfa_ptr.unsafe_write(copy._lazy_dfa_ptr[].copy())
         self._capture_program = copy._capture_program.copy()
+        self.group_names = copy.group_names
         self._dotstar_shape = copy._dotstar_shape
         self._dotstar_literal = copy._dotstar_literal
 
@@ -290,6 +294,7 @@ struct LazyDFAMatcher(Copyable):
         engines from `move` to `self`."""
         self._lazy_dfa_ptr = move._lazy_dfa_ptr
         self._capture_program = move._capture_program^
+        self.group_names = move.group_names^
         self._dotstar_shape = move._dotstar_shape
         self._dotstar_literal = move._dotstar_literal^
 
@@ -591,7 +596,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     """Number of capture groups in the fixed-width pattern (1..9)."""
     var _fixed_sub_offsets: Array[Int, 10]
     """Byte offset of each capture group relative to the match start.
-    Indexed by group number (1..num_groups)."""
+    Indexed by group number, and 0 for the whole match."""
     var _fixed_sub_widths: Array[Int, 10]
     """Byte width of each capture group. Indexed by group number."""
     var _fixed_sub_concat: Bool
@@ -677,6 +682,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
             return
         self._fixed_sub_num_groups = num_groups
         self._fixed_sub_total_width = total_width
+        self._fixed_sub_widths[0] = total_width
         self._fixed_sub_concat = only_groups
 
     @always_inline
@@ -722,6 +728,34 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         return self.matcher.match_all(text)
 
+    def captures[
+        O: ImmOrigin
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Captures[O]]:
+        """Find the first match in text, with its capture groups.
+
+        Finding the groups takes longer than finding the match, so use
+        `match_next` if you don't need them.
+
+        Args:
+            text: Input text to search.
+            start: Starting position (default 0).
+
+        Returns:
+            The groups of the match if found.
+        """
+        guard case .some(m) = self.match_next(text, start) else:
+            return None
+        ref matcher = self.matcher.lazy_dfa_matcher
+        var slots: List[Int]
+        if len(matcher.group_names[]) == 1:
+            slots = [m.start_idx, m.end_idx]
+        else:
+            slots = List[Int]()
+            match_groups(
+                matcher._capture_program, text, m.start_idx, m.end_idx, slots
+            )
+        return Captures(text, slots^, matcher.group_names)
+
     def test(mut self, text: StringSpan) -> Bool:
         """Test if pattern matches anywhere in text.
 
@@ -761,7 +795,8 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         CompiledRegex (e.g., compiled once and reused across many calls).
 
         Args:
-            repl: Replacement string (may contain \\1..\\9 group references).
+            repl: Replacement string (may contain group references: \\1..\\9,
+                \\g<12> or \\g<name>).
             text: Text to search and replace in.
             count: Maximum number of replacements (0 means replace all).
 
@@ -954,6 +989,24 @@ def search[
     return compiled_ptr[].match_next(text)
 
 
+def captures[
+    O: ImmOrigin
+](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Captures[O]]:
+    """Search for pattern in text, and get its capture groups.
+
+    It is what `re.search` does in Python. `search` is much faster, but it
+    only gives the whole match.
+
+    Args:
+        pattern: The regex pattern to search for.
+        text: The text to search in.
+
+    Returns:
+        The groups of the first match, or None if there is no match.
+    """
+    return _compile_and_cache(pattern)[].captures(text)
+
+
 def findall[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> MatchList[O]:
@@ -1032,69 +1085,97 @@ def match_first[
 
 
 struct _ReplSegment(Copyable, Movable, TrivialRegisterPassable):
-    """A segment of a pre-parsed replacement template.
-    group_ref > 0: group reference \\N.
-    group_ref == 0: literal bytes at [start, start+length) in repl.
-    """
+    """A segment of a pre-parsed replacement template."""
 
     comptime __unsafe_is_trivially_copyable = True
-    var group_ref: Int
+    comptime LITERAL = -1
+    comptime NAME = -2
+
+    var group: Int
+    """Number of the group to insert, `LITERAL` for the bytes of repl at
+    [start, start+length), or `NAME` for the group that they name."""
     var start: Int
     var length: Int
 
     @always_inline
-    def __init__(out self, group_ref: Int, start: Int, length: Int):
-        self.group_ref = group_ref
+    def __init__(out self, group: Int, start: Int, length: Int):
+        self.group = group
         self.start = start
         self.length = length
 
 
-@always_inline
-def _parse_repl_template(repl: StringSpan) -> List[_ReplSegment]:
+def _parse_repl_template(repl: StringSpan) raises -> List[_ReplSegment]:
     """Pre-parse replacement string into template segments.
 
-    Returns a list of _ReplSegment. Literal runs are batched into single
-    segments. Group references (\\1..\\9) are individual segments.
-    This runs once per sub() call so the per-match interpolation just
+    Literal runs are batched into single segments, and every group reference
+    is one. This runs once per sub() call so the per-match interpolation just
     walks the pre-parsed template without re-scanning repl.
     """
-    var repl_ptr = repl.unsafe_ptr()
-    var repl_len = repl.byte_length()
+    var bytes = repl.as_bytes()
     var segments = List[_ReplSegment](capacity=8)
     var i = 0
     var literal_start = 0
 
-    while i < repl_len:
-        if Int(repl_ptr[unsafe_offset=i]) == char["\\"] and i + 1 < repl_len:
-            var next_ch = Int(repl_ptr[unsafe_offset=i + 1])
-            if next_ch >= char["1"] and next_ch <= char["9"]:
-                if i > literal_start:
-                    segments.append(
-                        _ReplSegment(0, literal_start, i - literal_start)
-                    )
-                segments.append(_ReplSegment(next_ch - char["0"], 0, 0))
-                i += 2
-                literal_start = i
-                continue
-        i += 1
+    while i + 1 < len(bytes):
+        if not _is_group_ref(bytes, i):
+            i += 1
+            continue
+        if i > literal_start:
+            segments.append(
+                _ReplSegment(
+                    _ReplSegment.LITERAL, literal_start, i - literal_start
+                )
+            )
+        if Int(bytes[i + 1]) != char["g"]:
+            segments.append(_ReplSegment(Int(bytes[i + 1]) - char["0"], 0, 0))
+            i += 2
+        else:
+            var start = i + 3
+            var number = 0
+            i = start
+            while i < len(bytes) and Int(bytes[i]) != char[">"]:
+                var digit = Int(bytes[i]) - char["0"]
+                if not 0 <= digit <= 9 or number > 1_000_000:
+                    number = _ReplSegment.NAME
+                elif number != _ReplSegment.NAME:
+                    number = number * 10 + digit
+                i += 1
+            if i == len(bytes) or i == start:
+                raise Error("Bad group reference at index ", start - 3)
+            segments.append(_ReplSegment(number, start, i - start))
+            i += 1
+        literal_start = i
 
-    if literal_start < repl_len:
+    if literal_start < len(bytes):
         segments.append(
-            _ReplSegment(0, literal_start, repl_len - literal_start)
+            _ReplSegment(
+                _ReplSegment.LITERAL, literal_start, len(bytes) - literal_start
+            )
         )
     return segments^
 
 
 @always_inline
+def _is_group_ref(repl: Span[Byte, _], i: Int) -> Bool:
+    """Check if there is a `\\1`..`\\9` or `\\g<` at `i`, before the last byte.
+    """
+    if Int(repl.unsafe_get(i)) != char["\\"]:
+        return False
+    var next = Int(repl.unsafe_get(i + 1))
+    return char["1"] <= next <= char["9"] or (
+        next == char["g"]
+        and i + 2 < len(repl)
+        and Int(repl.unsafe_get(i + 2)) == char["<"]
+    )
+
+
+@always_inline
 def _has_group_refs(repl: StringSpan) -> Bool:
-    """Check if repl contains \\1..\\9 backreferences."""
-    var repl_ptr = repl.unsafe_ptr()
-    var repl_len = repl.byte_length()
-    for i in range(repl_len - 1):
-        if Int(repl_ptr[unsafe_offset=i]) == char["\\"]:
-            var next_ch = Int(repl_ptr[unsafe_offset=i + 1])
-            if next_ch >= char["1"] and next_ch <= char["9"]:
-                return True
+    """Check if repl has references to groups."""
+    var bytes = repl.as_bytes()
+    for i in range(len(bytes) - 1):
+        if _is_group_ref(bytes, i):
+            return True
     return False
 
 
@@ -1107,7 +1188,6 @@ def _apply_template_fixed(
     match_start: Int,
     group_offsets: Array[Int, 10],
     group_widths: Array[Int, 10],
-    num_groups: Int,
 ):
     """Append the template to `out` using precomputed fixed-width offsets.
 
@@ -1118,34 +1198,31 @@ def _apply_template_fixed(
 
     for ti in range(tpl_len):
         ref seg = tpl_ptr[unsafe_offset=ti]
-        if seg.group_ref > 0 and seg.group_ref <= num_groups:
-            var gs = match_start + group_offsets[seg.group_ref]
-            var gw = group_widths[seg.group_ref]
+        if seg.group >= 0:
+            var gs = match_start + group_offsets[seg.group]
+            var gw = group_widths[seg.group]
             out += slice_from_ptr(text_ptr.unsafe_offset(gs), gw)
         else:
             out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
 
 
 @always_inline
-def _apply_template_groups[
-    O: ImmOrigin
-](
+def _apply_template_groups(
     mut out: String,
     template: List[_ReplSegment],
     repl_ptr: ImmPointer[Byte, _],
-    groups: List[Match[O]],
-    group_idx: Array[Int, 10],
+    text_ptr: ImmPointer[Byte, _],
+    slots: List[Int],
 ):
     """Append the pre-parsed template to `out` using the captured groups."""
-    var tpl_ptr = template.unsafe_ptr()
-    var tpl_len = len(template)
-
-    for ti in range(tpl_len):
-        ref seg = tpl_ptr[unsafe_offset=ti]
-        if seg.group_ref > 0:
-            var idx = group_idx[seg.group_ref]
-            if idx >= 0:
-                out += groups[idx].get_match_text()
+    for ref seg in template:
+        if seg.group >= 0:
+            var start = slots[2 * seg.group]
+            if start >= 0:
+                out += slice_from_ptr(
+                    text_ptr.unsafe_offset(start),
+                    slots[2 * seg.group + 1] - start,
+                )
         else:
             out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
 
@@ -1153,8 +1230,8 @@ def _apply_template_groups[
 @always_inline
 def _parse_repl_info(
     repl: StringSpan,
-) -> Tuple[Bool, List[_ReplSegment]]:
-    """Scan repl for `\\1..\\9` group references and pre-parse the
+) raises -> Tuple[Bool, List[_ReplSegment]]:
+    """Scan repl for group references and pre-parse the
     template when any are present. Returns (use_groups, template);
     template is an empty list when use_groups is False."""
     var use_groups = _has_group_refs(repl)
@@ -1177,7 +1254,18 @@ def _sub_impl(
     return _sub_impl_with_repl(compiled, repl, text, count, info[0], info[1])
 
 
-@always_inline
+def _resolve_names(
+    template: List[_ReplSegment], repl: StringSpan, names: List[String]
+) raises -> List[_ReplSegment]:
+    """Return the template with the names of groups turned into numbers."""
+    var resolved = template.copy()
+    for ref seg in resolved:
+        if seg.group == _ReplSegment.NAME:
+            var name = repl[byte = seg.start : seg.start + seg.length]
+            seg.group = find_group(names, name)
+    return resolved^
+
+
 def _sub_impl_with_repl(
     compiled: CompiledRegex,
     repl: StringSpan,
@@ -1203,11 +1291,23 @@ def _sub_impl_with_repl(
 
     if use_groups:
         var repl_ptr = repl.unsafe_ptr()
+        ref names = compiled.matcher.lazy_dfa_matcher.group_names[]
+        for ref seg in template:
+            if seg.group == _ReplSegment.NAME:
+                return _sub_impl_with_repl(
+                    compiled,
+                    repl,
+                    text,
+                    count,
+                    True,
+                    _resolve_names(template, repl, names),
+                )
+            if seg.group >= len(names):
+                raise Error("No such group: ", seg.group)
 
         if compiled._fixed_sub_total_width >= 0:
             ref group_offsets = compiled._fixed_sub_offsets
             ref group_widths = compiled._fixed_sub_widths
-            var num_groups = compiled._fixed_sub_num_groups
             var total_width = compiled._fixed_sub_total_width
 
             # FAST PATH (no literal separators, whole-text match):
@@ -1230,7 +1330,6 @@ def _sub_impl_with_repl(
                         0,
                         group_offsets,
                         group_widths,
-                        num_groups,
                     )
                     return result^
                 return String(text)
@@ -1256,7 +1355,6 @@ def _sub_impl_with_repl(
                     match_start,
                     group_offsets,
                     group_widths,
-                    num_groups,
                 )
                 replacements += 1
 
@@ -1273,15 +1371,17 @@ def _sub_impl_with_repl(
                     break
         else:
             # General group path: DFA match + groups inside it
+            var slots = List[Int]()
             while pos <= text_len:
                 var found = compiled.match_next(text, pos)
                 guard case .some(m) = found else:
                     break
-                var groups = match_groups(
+                match_groups(
                     compiled.matcher.lazy_dfa_matcher._capture_program,
                     text,
                     m.start_idx,
                     m.end_idx,
+                    slots,
                 )
 
                 if m.start_idx > pos:
@@ -1289,15 +1389,8 @@ def _sub_impl_with_repl(
                         text_ptr.unsafe_offset(pos), m.start_idx - pos
                     )
 
-                # Build group index for this match
-                var group_idx = Array[Int, 10](fill=-1)
-                for gi in range(len(groups)):
-                    var gid = groups[gi].group_id
-                    if 1 <= gid <= 9:
-                        group_idx[gid] = gi
-
                 _apply_template_groups(
-                    result, template, repl_ptr, groups, group_idx
+                    result, template, repl_ptr, text_ptr, slots
                 )
                 replacements += 1
 
@@ -1355,12 +1448,12 @@ def sub(
 ) raises -> String:
     """Replace occurrences of pattern in text with repl (equivalent to re.sub).
 
-    If repl contains \\1..\\9 backreferences, they are replaced with the
-    corresponding capture group text from each match.
+    The references to groups in repl, \\1..\\9, \\g<12> and \\g<name>, are
+    replaced with the text of the group in each match.
 
     Args:
         pattern: Regex pattern to search for.
-        repl: Replacement string (may contain \\1..\\9 group references).
+        repl: Replacement string, which may have group references.
         text: Text to search and replace in.
         count: Maximum number of replacements (0 means replace all).
 

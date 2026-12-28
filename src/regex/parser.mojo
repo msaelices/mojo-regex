@@ -1,4 +1,4 @@
-from regex.aliases import char
+from regex.aliases import char, is_word_byte
 from regex.lexer import scan
 from regex.tokens import Token
 from regex.ast import (
@@ -129,14 +129,14 @@ def _literal(token: Token) -> ASTNode:
 def parse_token_list(
     pattern: StringSpan,
     tokens: Span[Token, _],
-    mut group_counter: Int,
+    mut group_names: List[String],
 ) raises -> ASTNode:
     """Parse a run of tokens into a GROUP or OR node.
 
     Args:
         pattern: The whole pattern, which token positions refer to.
         tokens: The tokens to parse. Groups recurse on a sub-span.
-        group_counter: Number of capturing groups seen so far.
+        group_names: Names of the groups seen so far, as in `group_names()`.
 
     Returns:
         The node for the parsed tokens.
@@ -152,10 +152,8 @@ def parse_token_list(
         elif tokens[k].type == .right_parenthesis:
             paren_depth -= 1
         elif tokens[k].type == .vertical_bar and paren_depth == 0:
-            var left = parse_token_list(pattern, tokens[:k], group_counter)
-            var right = parse_token_list(
-                pattern, tokens[k + 1 :], group_counter
-            )
+            var left = parse_token_list(pattern, tokens[:k], group_names)
+            var right = parse_token_list(pattern, tokens[k + 1 :], group_names)
             return OrNode(left^, right^)
 
     # Validate tokens for unescaped closing brackets and parentheses
@@ -243,7 +241,7 @@ def parse_token_list(
             case .left_bracket:
                 elem = _parse_bracket(pattern, tokens, i)
             case .left_parenthesis:
-                elem = _parse_group(pattern, tokens, i, group_counter)
+                elem = _parse_group(pattern, tokens, i, group_names)
             case _:
                 # Quantifiers are consumed with the element they follow
                 raise Error("Nothing to repeat at index ", token.start_pos)
@@ -423,15 +421,39 @@ def _class_text(members: List[Bool], positive_logic: Bool) -> String:
     return String(StringSpan(unsafe_from_utf8=bytes))
 
 
+def _group_name(syntax: Span[Byte, _]) -> StringSpan[syntax.origin]:
+    """Return the name if `syntax` starts with `?P<name>` or `?<name>`.
+
+    It is empty for anything else, such as `?=` or a name with other
+    characters than those of `\\w`.
+    """
+    var start = 3 if len(syntax) > 1 and Int(syntax[1]) == char["P"] else 2
+    var end = start
+    if len(syntax) > start and Int(syntax[start - 1]) == char["<"]:
+        while end < len(syntax) and is_word_byte(Int(syntax[end])):
+            end += 1
+        if (
+            end == len(syntax)
+            or Int(syntax[end]) != char[">"]
+            or char["0"] <= Int(syntax[start]) <= char["9"]
+        ):
+            end = start
+    # SAFETY: the bytes of `\\w` are ASCII.
+    return StringSpan(
+        unsafe_from_utf8=syntax[min(start, len(syntax)) : min(end, len(syntax))]
+    )
+
+
 def _parse_group(
     pattern: StringSpan,
     tokens: Span[Token, _],
     mut i: Int,
-    mut group_counter: Int,
+    mut group_names: List[String],
 ) raises -> ASTNode:
     """Parse a parenthesized group. Moves `i` from its `(` to its `)`."""
     i += 1
     var is_capturing = True
+    var name = String()
 
     # Check if this is a non-capturing group (?:...)
     if (
@@ -443,6 +465,15 @@ def _parse_group(
         is_capturing = False
         i += 2  # Skip ? and :
     elif i < len(tokens) and tokens[i].type == .question_mark:
+        name = String(_group_name(pattern.as_bytes()[tokens[i].start_pos :]))
+        if name.byte_length() > 0:
+            if name in group_names:
+                raise Error("Duplicate group name '", name, "'")
+            # There is a token per byte
+            while tokens[i].char != char[">"]:
+                i += 1
+            i += 1
+    if i < len(tokens) and tokens[i].type == .question_mark:
         raise Error(
             "Unsupported group syntax '(?' at index ", tokens[i].start_pos - 1
         )
@@ -465,18 +496,21 @@ def _parse_group(
     # Assign group ID for capturing groups (1-based)
     var group_id = -1
     if is_capturing:
-        group_counter += 1
-        group_id = group_counter
+        group_id = len(group_names)
+        group_names.append(name)
 
-    var content = parse_token_list(pattern, tokens[start:i], group_counter)
+    var content = parse_token_list(pattern, tokens[start:i], group_names)
     if content.type == .group:
         # A plain sequence is already a group, so relabel it
         content.capturing_group = is_capturing
         content.group_id = group_id
+        content.value = name^
         return content^
-    return GroupNode(
+    var group = GroupNode(
         [content^], capturing_group=is_capturing, group_id=group_id
     )
+    group.value = name^
+    return group^
 
 
 def parse(pattern: String) raises -> ASTNode:
@@ -492,7 +526,7 @@ def parse(pattern: String) raises -> ASTNode:
         The root node of the regular expression's AST.
     """
     var tokens = scan(pattern)
-    var group_counter = 0
-    var parsed = parse_token_list(pattern, tokens, group_counter)
+    var names: List[String] = [""]  # Group 0, the whole match
+    var parsed = parse_token_list(pattern, tokens, names)
     # The root is an RE node wrapping the parsed GROUP or OR
     return ASTNode(NodeKind.root, children=[parsed^], min=0, max=0)
