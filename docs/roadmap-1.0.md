@@ -57,20 +57,30 @@ Either keep bytes and document it as final, or match whole UTF-8 characters.
 
 ### Syntax without API impact
 
-**5. Negated predefined classes** `\S`, `\D`, `\W`. Done after 0.22.1. They
+**5. Negated predefined classes** `\S`, `\D`, `\W`. Done in 0.23.0. They
 match one byte, like the other negated classes, so item 4 affects them.
 
-**6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. Done after 0.22.1. The
+**6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. Done in 0.23.0. The
 DFA keeps its threads in priority order, so they only swap the two branches of
 a split.
 
-**7. Word boundaries** `\b`, `\B`. Done after 0.22.1. Only the lazy DFA runs
+**7. Word boundaries** `\b`, `\B`. Done in 0.23.0. Only the lazy DFA runs
 them, so they are slower than the patterns that the eager DFA takes, and the
 compile-time API falls back to the runtime engine.
 
+**9. Smaller escapes.** `\A`, `\Z`, `\uXXXX`, octal escapes and comments
+`(?#...)`. They raise an error today.
+
+### Missing functions
+
+**10. The rest of the functions of `re`.** `fullmatch`, `finditer`, `escape`,
+`subn`, and `sub` with a function as the replacement. They only add to the API,
+but `finditer` and `sub` with a function depend on how a match gives its groups
+(item 1).
+
 ### Packaging
 
-**8. Pixi git dependency.** `regex = { git = "..." }`. Done after 0.22.1.
+**8. Pixi git dependency.** `regex = { git = "..." }`. Done in 0.23.0.
 
 ## After 1.0
 
@@ -85,7 +95,7 @@ The versions are a guide, not a contract.
 | Version | Contents |
 |---|---|
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
-| 0.24.0 | Items 1 and 2: capture groups, with names |
+| 0.24.0 | Items 1, 2, 9 and 10: capture groups with names, smaller escapes, missing functions |
 | 0.25.0 | Items 3 and 4: flags, and bytes or characters |
 | 1.0.0 | API freeze, after the above have been in use for a cycle |
 
