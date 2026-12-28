@@ -1,9 +1,8 @@
 """
 Matchers and the public functions.
 
-This module provides the unified interface for different regex matching engines
-and implements the hybrid routing system that selects the optimal engine based
-on pattern complexity.
+The lazy DFA runs the patterns, except literals and runs of a class such as
+`[a-z]+`, which `DFAEngine` finds with SIMD.
 """
 from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
@@ -18,10 +17,6 @@ from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.lazy_dfa import LazyDFA
 from regex.program import Program, compile_ast, match_groups
 from regex.simd_ops import simd_find_byte, simd_search
-from regex.optimizer import (
-    PatternAnalyzer,
-    PatternComplexity,
-)
 from regex.parser import parse
 
 
@@ -197,37 +192,32 @@ def _find_required_byte(
     return RequiredByte()
 
 
-def check_ast_for_anchors(ast: ASTNode) -> Bool:
-    """Check if AST contains start or end anchors."""
-
-    if ast.type == .start or ast.type == .end:
-        return True
-    elif ast.type == .group or ast.type == .root:
-        for i in range(ast.get_children_len()):
-            if check_ast_for_anchors(ast.get_child(i)):
-                return True
-    return False
-
-
 struct DFAMatcher(Boolable, Copyable):
-    """High-performance DFA-based matcher for simple patterns."""
+    """Matcher for the patterns that a SIMD scan solves."""
 
     var engine_ptr: Optional[ArcPointer[DFAEngine]]
     """The DFA, shared between copies because it never changes. None if the
-    pattern has not been compiled into one."""
+    pattern needs the lazy DFA."""
 
     def __init__(out self):
         """Default constructor for empty DFA matcher."""
         self.engine_ptr = None
 
-    def __init__(out self, ast: ASTNode, pattern: String) raises:
-        """Initialize DFA matcher by compiling the AST.
+    def __init__(out self, ast: ASTNode, program: Program):
+        """Compile the pattern if a SIMD scan solves it.
 
         Args:
             ast: AST representing the regex pattern.
-            pattern: The original regex pattern string.
+            program: The program of `ast`.
         """
-        self.engine_ptr = ArcPointer(compile_dfa_pattern(ast))
+        self.engine_ptr = None
+        try:
+            # `[a-z]+` needs two states
+            var dfa = compile_dfa_pattern(ast, program, max_states=2)
+            if dfa.has_shortcut():
+                self.engine_ptr = ArcPointer(dfa^)
+        except:
+            pass  # It needs more states
 
     def __bool__(self) -> Bool:
         """Check if DFA matcher is valid (compiled)."""
@@ -391,26 +381,22 @@ def _is_wildcard_match_any(pattern: String) -> Bool:
 
 
 struct HybridMatcher(Copyable):
-    """Intelligent matcher that routes to optimal engine based on pattern complexity.
-    """
+    """Matcher that chooses the engine for the pattern."""
 
     var dfa_matcher: DFAMatcher
-    """DFA matcher for simple patterns."""
+    """Matcher for literals and runs of a class."""
     var lazy_dfa_matcher: LazyDFAMatcher
-    """Matcher for the patterns that the DFA does not take."""
-    var complexity: PatternComplexity
-    """Analyzed complexity level of the regex pattern."""
+    """Matcher for the rest, and for the groups of `sub()`."""
     var is_wildcard_match_any: Bool
     """True if pattern is exactly .* (matches any string)."""
     var _use_dfa: Bool
-    """Cached dispatch flag: True when dfa_matcher is valid and complexity
-    is SIMPLE. Eliminates a pointer null-check + enum comparison per call."""
+    """Whether `dfa_matcher` has the pattern."""
     var _required_byte: RequiredByte
     """Literal to locate matches with in `match_all`: memchr finds it, and the
-    DFA only runs from the few starts at the right distance."""
+    lazy DFA only runs from the few starts at the right distance."""
 
     def __init__(out self, pattern: String) raises:
-        """Initialize hybrid matcher by analyzing pattern and creating appropriate engines.
+        """Compile the pattern.
 
         Args:
             pattern: Regex pattern string to compile.
@@ -421,7 +407,6 @@ struct HybridMatcher(Copyable):
         # Fast path: Skip all expensive operations for .* pattern
         if self.is_wildcard_match_any:
             # Initialize with minimal state for .* pattern
-            self.complexity = PatternComplexity.simple
             self.dfa_matcher = DFAMatcher()
             self._use_dfa = False
             self._required_byte = RequiredByte()
@@ -434,42 +419,23 @@ struct HybridMatcher(Copyable):
 
         var ast = parse(pattern)
 
-        # Analyze pattern complexity early
-        var analyzer = PatternAnalyzer()
-        self.complexity = analyzer.classify(ast)
-
-        # Always there, for the groups of `sub()` too
         self.lazy_dfa_matcher = LazyDFAMatcher(ast)
+        ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
+        self.dfa_matcher = DFAMatcher(ast, lazy_dfa.program)
+        self._use_dfa = Bool(self.dfa_matcher)
 
-        # Create DFA matcher if pattern is simple enough
-        if self.complexity == .simple:
-            try:
-                self.dfa_matcher = DFAMatcher(ast, pattern)
-                self._use_dfa = Bool(self.dfa_matcher)
-            except:
-                # DFA compilation failed, use the lazy DFA
-                self.dfa_matcher = DFAMatcher()
-                self._use_dfa = False
-        else:
-            self.dfa_matcher = DFAMatcher()
-            self._use_dfa = False
-
-        # Enable the single-byte required prefilter when:
-        # - pattern is DFA-routed with no anchors
-        # - the AST contains a required single-byte ELEMENT (e.g. `@` in
-        #   an email pattern) whose byte is NOT in the first-element
-        #   character class. The extra class check ensures a memchr hit
-        #   uniquely identifies a candidate position; without it every
-        #   byte in the text would be a hit.
+        # For patterns that can start anywhere, unless they have a literal to
+        # search at the start, which is better
         self._required_byte = RequiredByte()
         if (
-            self._use_dfa
-            and not check_ast_for_anchors(ast)
-            and self.dfa_matcher.engine_ptr.value()[]._has_simd_matcher
+            not self._use_dfa
+            and self.lazy_dfa_matcher._dotstar_shape == .none
+            and lazy_dfa.literal_prefix.byte_length() == 0
+            and lazy_dfa.has_filter
+            and lazy_dfa.start_state_id == lazy_dfa.mid_start_state_id
         ):
             self._required_byte = _find_required_byte(
-                ast,
-                self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher.lookup_table,
+                ast, lazy_dfa.first_bytes.lookup_table
             )
 
     @always_inline
@@ -498,12 +464,9 @@ struct HybridMatcher(Copyable):
             else:
                 return None
 
-        # Prioritize DFA for SIMPLE patterns, especially pure DFA patterns
         if self._use_dfa:
-            # Use high-performance DFA for simple patterns
             return self.dfa_matcher.match_first(text, start)
         else:
-            # The lazy DFA runs the rest
             return self.lazy_dfa_matcher.match_first(text, start)
 
     @always_inline
@@ -562,7 +525,9 @@ struct HybridMatcher(Copyable):
         var text_ptr = text.unsafe_ptr()
         var required = self._required_byte
         var needle = UInt8(required.byte)
-        ref cc = self.dfa_matcher.engine_ptr.value()[]._simd_char_matcher
+        ref first_bytes = (
+            self.lazy_dfa_matcher._lazy_dfa_ptr[].first_bytes.lookup_table
+        )
         var pos = 0
         while pos < text_len:
             # Any start before `pos` has already been tried
@@ -578,8 +543,7 @@ struct HybridMatcher(Copyable):
                 start = hit
                 while (
                     start > pos
-                    and cc.lookup_table[Int(text_ptr[unsafe_offset=start - 1])]
-                    != 0
+                    and first_bytes[Int(text_ptr[unsafe_offset=start - 1])] != 0
                 ):
                     start -= 1
                 last_start = start
@@ -587,10 +551,10 @@ struct HybridMatcher(Copyable):
                 start = max(pos, hit - required.max_offset)
             pos = hit - required.min_offset + 1
             while start <= last_start:
-                if cc.lookup_table[Int(text_ptr[unsafe_offset=start])] == 0:
+                if first_bytes[Int(text_ptr[unsafe_offset=start])] == 0:
                     start += 1
                     continue
-                var found = self.dfa_matcher.match_first(text, start)
+                var found = self.lazy_dfa_matcher.match_first(text, start)
                 if case .some(m) = found:
                     matches.append(m)
                     pos = m.end_idx
@@ -605,14 +569,6 @@ struct HybridMatcher(Copyable):
             String indicating which engine is active.
         """
         return "DFA" if self._use_dfa else "LazyDFA"
-
-    def get_complexity(self) -> PatternComplexity:
-        """Get the analyzed complexity of the pattern.
-
-        Returns:
-            PatternComplexity classification.
-        """
-        return self.complexity
 
 
 struct CompiledRegex(ImplicitlyCopyable, Movable):
@@ -820,20 +776,9 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         Returns:
             String with debugging information.
         """
-        var engine_type = self.matcher.get_engine_type()
-        var complexity = self.matcher.get_complexity()
-
-        var complexity_str: String
-        if complexity == .simple:
-            complexity_str = "SIMPLE"
-        elif complexity == .medium:
-            complexity_str = "MEDIUM"
-        else:
-            complexity_str = "COMPLEX"
-
         return String(
-            t"Pattern: '{self.pattern}', Engine: {engine_type}, Complexity:"
-            t" {complexity_str}"
+            t"Pattern: '{self.pattern}', Engine:"
+            t" {self.matcher.get_engine_type()}"
         )
 
 

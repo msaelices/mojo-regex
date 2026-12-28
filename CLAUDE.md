@@ -8,19 +8,21 @@ generic priors.
 
 A pure-Mojo regex library with three dispatch paths:
 
-- **DFA** (`src/regex/dfa.mojo`) — fastest, used for simple patterns
-  that compile to a deterministic automaton. All of them are built by
-  subset construction from the program (`compile_program`), so
-  don't add compilers for specific pattern shapes.
-- **LazyDFA** (`src/regex/lazy_dfa.mojo`) — runs everything else, of any
+- **LazyDFA** (`src/regex/lazy_dfa.mojo`) — runs the patterns, of any
   size. It builds the states as the text needs them, and starts over
   when they take more than `MAX_CACHED_STATES_BYTES`.
+- **DFA** (`src/regex/dfa.mojo`) — builds all the states first. At
+  runtime it only takes literals and runs of a class such as `[a-z]+`,
+  which it finds with SIMD (`has_shortcut`). For the rest the lazy DFA
+  is as fast or faster. The compile-time API uses it for any pattern
+  that fits. States come from subset construction (`compile_program`),
+  so don't add compilers for specific pattern shapes.
 - **HybridMatcher** (`src/regex/matcher.mojo`) — `CompiledRegex` entry
-  point. Dispatches to the right engine based on pattern complexity.
+  point. Chooses the engine, and has the search for a required byte.
 
 `src/regex/program.mojo` compiles the AST to the program that both DFAs are
 built from, and has `match_groups`, which finds the capture groups of a match
-for `sub()`. Routing happens in `src/regex/optimizer.mojo`. SIMD primitives
+for `sub()`. SIMD primitives
 (nibble scans, character class matchers) live in `src/regex/simd_ops.mojo`.
 
 ## Commands
@@ -31,6 +33,7 @@ for `sub()`. Routing happens in `src/regex/optimizer.mojo`. SIMD primitives
 | Fuzz against Python's `re` | `pixi run fuzz` (`--seed N --cases N`) |
 | Format code | `pixi run format` |
 | Full bench (stable, ~4 min) | `mojo run -I src benchmarks/bench_engine.mojo` |
+| Compare speed with a revision (~3 min) | `pixi run python3 benchmarks/compare_revisions.py origin/main` |
 | Fast dev bench (~8 s, noisier) | `mojo run -I src benchmarks/bench_engine.mojo -- --dev` |
 | Filtered bench | `mojo run -I src benchmarks/bench_engine.mojo -- --filter=<substr>` |
 | Compare with Python and Rust (~7 min, needs `cargo`) | `python3 benchmarks/compare_all.py` |
@@ -56,10 +59,10 @@ committing benchmark deltas or updating `benchmarks/results/`.
    reference that may be stale after infrastructure tweaks
    (e.g. `MIN_SAMPLE_NS` changes), so always re-measure the baseline
    in the same run; don't compare against the stored JSON alone.
-5. Watch out for single-run noise on sub-µs benchmarks: ±30 % is
-   normal. If a regression is isolated to one benchmark and the
-   affected code path wasn't touched, it's probably noise. Re-run or
-   run a 3× median pass before acting on it.
+5. The placement of the code moves benchmarks by up to ±30 %, the same
+   way in every run of a binary, so repeating it or taking medians does
+   not help. Before acting on a regression, or claiming a win, check it
+   with `benchmarks/compare_revisions.py`.
 
 ## Optimization audits
 

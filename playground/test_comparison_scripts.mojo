@@ -31,15 +31,6 @@ def main():
         try:
             var compiled = compile_regex(pattern)
             var engine_type = compiled.matcher.get_engine_type()
-            var complexity = compiled.matcher.get_complexity()
-
-            var complexity_str: String
-            if complexity == .simple:
-                complexity_str = "SIMPLE"
-            elif complexity == .medium:
-                complexity_str = "MEDIUM"
-            else:
-                complexity_str = "COMPLEX"
 
             print(
                 "[ENGINE] ",
@@ -48,8 +39,6 @@ def main():
                 pattern,
                 "' | Engine: ",
                 engine_type,
-                " | Complexity: ",
-                complexity_str,
                 sep="",
             )
         except e:

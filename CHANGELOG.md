@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### No pattern classifier (PR #204)
+
+- The lazy DFA runs every pattern except literals and runs of a class such as `[a-z]+`, which are found with SIMD. Before, `optimizer.mojo` guessed from the shape of the pattern which of the two DFAs to use, and the one it called fast was usually the slower one.
+- Matching takes between 1% and 3% less time on average. `datetime_quantifiers` takes 46% less, and other patterns with quantifiers 10% to 20% less. Six of the 88 benchmarks take more, by 10% to 28%: `large_8_alternations`, `rtapi_multi_class_short`, `sub_digits`, `literal_heavy_alternation`, `optimize_extreme_quantifiers` and `flexible_phone`.
+- Compiling most patterns is cheaper: `a{1000}` takes 30 us instead of 859, and an email pattern 30 instead of 71. Some small ones take up to 7 us more.
+- `src/` goes from 6,360 to 5,529 lines. **Code that imports internal modules may need changes**: `regex.optimizer` and `HybridMatcher.get_complexity()` no longer exist, and `get_stats()` does not give a complexity.
+- `benchmarks/compare_revisions.py` compares the speed of two revisions without the noise of where the linker puts the code. With it, 0.23.0 is about 3% faster than 0.22.1, and only three of the six benchmarks that its notes list as slower really are: `match_all_simple` (18%), `pure_dfa_dot` (13%) and `pure_dfa_dash` (10%).
+
 ## v0.23.0 (2026-12-28)
 
 ### New syntax (PRs #193, #196, #197)

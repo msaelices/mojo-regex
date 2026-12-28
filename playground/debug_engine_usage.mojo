@@ -2,8 +2,6 @@
 
 from std.time import perf_counter_ns
 from regex.matcher import compile_regex
-from regex.parser import parse
-from regex.optimizer import PatternAnalyzer
 
 
 def benchmark_simple(pattern: String, text: String) raises -> Float64:
@@ -52,17 +50,6 @@ def main() raises:
             " ",
             pattern[byte = : min(50, pattern.byte_length())],
             ("..." if pattern.byte_length() > 50 else ""),
-            sep="",
-        )
-
-        # Analyze pattern
-        var ast = parse(pattern)
-        var analyzer = PatternAnalyzer()
-        var complexity = analyzer.classify(ast)
-
-        print(
-            "Complexity: ",
-            complexity,
             sep="",
         )
 

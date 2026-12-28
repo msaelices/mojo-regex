@@ -1,4 +1,10 @@
-from std.testing import assert_equal, assert_true, assert_false, TestSuite
+from std.testing import (
+    assert_equal,
+    assert_true,
+    assert_false,
+    assert_raises,
+    TestSuite,
+)
 
 from regex import search
 from regex.dfa import (
@@ -6,6 +12,7 @@ from regex.dfa import (
     compile_dfa_pattern,
 )
 from regex.parser import parse
+from regex.program import compile_ast
 
 
 def test_dfa_literal_pattern() raises:
@@ -80,6 +87,19 @@ def test_dfa_match_all() raises:
     assert_equal(matches[1].end_idx, 4)
     assert_equal(matches[2].start_idx, 5)
     assert_equal(matches[2].end_idx, 6)
+
+
+def test_shortcuts() raises:
+    """The matcher uses the DFA only for the patterns with a SIMD scan."""
+    for pattern in ["hello", "a{3}b", "[a-z]+", "\\d+$"]:
+        assert_true(compile_dfa_pattern(parse(pattern)).has_shortcut(), pattern)
+    for pattern in ["a+b", "^abc", "(abc)", "\\d", "[a-z]*", "a|b"]:
+        assert_false(
+            compile_dfa_pattern(parse(pattern)).has_shortcut(), pattern
+        )
+    with assert_raises():
+        var ast = parse("abc|d")
+        _ = compile_dfa_pattern(ast, compile_ast(ast), max_states=2)
 
 
 def test_compile_dfa_pattern() raises:
