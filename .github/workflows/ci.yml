@@ -48,7 +48,7 @@ jobs:
         preview = ["pixi-build"]
         [dependencies]
         mojo = "==1.3.0"
-        mojo-regex = { path = "$GITHUB_WORKSPACE" }
+        regex = { path = "$GITHUB_WORKSPACE" }
         EOF
         cat > main.mojo <<'EOF'
         from regex import sub

@@ -12,11 +12,12 @@ preview = ["pixi-build"]
 version = "0.22.1"
 
 [package]
-name = "mojo-regex"
+name = "regex"
 version = "0.22.1"
 
-# Builds the package when another project depends on this repository with git.
-# The conda package comes from the recipe in modular-community instead.
+# Builds the package that is published to Mojo Forge, and the one that projects
+# get when they depend on this repository with git. The `mojo-regex` package
+# comes from the recipe in modular-community instead.
 [package.build.backend]
 name = "pixi-build-mojo"
 version = ">=0.2.6,<0.3"

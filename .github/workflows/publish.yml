@@ -1,0 +1,46 @@
+name: Publish
+
+# Publishes to Mojo Forge (https://forge.mojolang.org) when a tag is pushed.
+# prefix.dev trusts this repository and this file name instead of an API key,
+# so renaming the file breaks it.
+on:
+  push:
+    tags: ["v*"]
+  # Builds the packages without publishing them, to try changes to this file
+  pull_request:
+    paths: [".github/workflows/publish.yml", "pixi.toml"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Each platform compiles its own package
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Pixi
+      uses: prefix-dev/setup-pixi@v0.8.1
+      with:
+        pixi-version: v0.85.0
+
+    - name: Check that the tag is the version of the package
+      if: github.event_name == 'push'
+      run: test "$(grep -c "^version = \"${GITHUB_REF_NAME#v}\"$" pixi.toml)" = 2
+
+    - name: Run tests
+      run: pixi run test
+
+    - name: Build the package
+      run: pixi publish --target-dir "$RUNNER_TEMP/package"
+
+    - name: Publish
+      if: github.event_name == 'push'
+      run: pixi publish --target-channel https://prefix.dev/mojo-forge --generate-attestation
