@@ -70,7 +70,7 @@ compile-time API falls back to the runtime engine.
 
 ### Packaging
 
-**8. Pixi git dependency.** `mojo-regex = { git = "..." }`. Done after 0.22.1.
+**8. Pixi git dependency.** `regex = { git = "..." }`. Done after 0.22.1.
 
 ## After 1.0
 

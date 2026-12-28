@@ -127,6 +127,10 @@ new commit.
    commit: `git tag vX.Y.Z <bump SHA> && git push origin vX.Y.Z`.
 5. Capture the bump commit's full SHA — this is what the recipe pins.
 
+Pushing the tag publishes the package to Mojo Forge as `regex`, with
+`.github/workflows/publish.yml`. prefix.dev trusts that file name, so don't
+rename it. The tag has to be the version in `pixi.toml`.
+
 ### Updating modular-community
 
 The recipe is `recipes/mojo-regex/recipe.yaml` in `modular-community`.

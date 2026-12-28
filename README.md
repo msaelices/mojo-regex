@@ -11,21 +11,29 @@ Faster than Python's C-based `re` module on all 76 shared benchmarks, and than R
 
 1. **Install [pixi](https://pixi.sh/latest/)**
 
-2. **Add the Package** (at the top level of your project):
+2. **Add the channel** of [Mojo Forge](https://forge.mojolang.org) to your `pixi.toml`. It has to be before `conda-forge`, where `regex` is a Python library:
+
+    ```toml
+    [workspace]
+    channels = ["https://forge.mojolang.org", "https://conda.modular.com/max", "conda-forge"]
+    ```
+
+3. **Add the package** (at the top level of your project):
 
     ```bash
-    pixi add mojo-regex
+    pixi add regex
     ```
+
+Versions up to 0.22 are called `mojo-regex`, in the `https://repo.prefix.dev/modular-community` channel.
 
 To use a version that is not released yet, depend on the repository. Pixi builds the package, which needs its `pixi-build` preview:
 
 ```toml
 [workspace]
-channels = ["https://conda.modular.com/max", "conda-forge"]
 preview = ["pixi-build"]
 
 [dependencies]
-mojo-regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }
+regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }
 ```
 
 ## Example Usage

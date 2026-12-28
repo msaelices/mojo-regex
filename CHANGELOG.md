@@ -23,9 +23,10 @@ These patterns used to raise an error. They now give the same results as Python'
 - `src/` goes from 10,026 to 6,360 lines. Nothing used most of what is removed: SIMD matchers, literal searchers, the PikeVM executor, Boyer-Moore and the token constructors. The literal prefilter goes too, as both DFAs already skip to where a match can start.
 - `pikevm.mojo` is split into `program.mojo` and `lazy_dfa.mojo`. **Code that imports internal modules may need changes**: `simd_matchers`, `literal_optimizer`, `prefilter`, `engine` and `nfa` no longer exist. The functions exported by `regex` and `CompiledRegex` keep their names and arguments, but `CompiledRegex.compiled_at` is gone, and `get_stats()` says `LazyDFA` where it said `NFA`.
 
-### Pixi git dependency (PR #200)
+### Published to Mojo Forge as `regex` (PRs #200, #201)
 
-- `mojo-regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }` works in `pixi.toml`, with `preview = ["pixi-build"]`. It failed with "Could not find a recipe.yaml". Tags before v0.23.0 still fail.
+- The package is called **`regex`** in [Mojo Forge](https://forge.mojolang.org), like the module. Put that channel before `conda-forge`, where `regex` is a Python library. The code does not change.
+- `regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }` works in `pixi.toml`, with `preview = ["pixi-build"]`. It failed with "Could not find a recipe.yaml". Tags before v0.23.0 still fail.
 
 ### Character codes (PR #194)
 
