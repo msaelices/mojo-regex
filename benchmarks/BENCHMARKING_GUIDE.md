@@ -59,6 +59,17 @@ editing, then drop the flags for a stable final run before you commit
 or update `benchmarks/results/`. Do **not** publish numbers from
 `--dev`; it's noisier by design.
 
+### Comparing with another revision
+
+```bash
+pixi run python3 benchmarks/compare_revisions.py origin/main
+```
+
+Start here to see what a change does. Where the linker puts a hot loop changes
+its speed by up to 30%, always in the same direction for a given binary, so
+repeating a run or taking medians does not remove it. The script compares the
+best time of several placements of the code.
+
 ### Verifying regressions with 3x medians
 
 Single-run prod bench numbers on sub-microsecond benchmarks can vary
