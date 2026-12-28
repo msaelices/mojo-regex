@@ -97,10 +97,10 @@ already encountered:
 
 ## Releasing a new version
 
-Two repos are involved: this repo and `modular/modular-community`
-(packaging recipe). The `mojo-regex` version field is bumped in two
-places inside this repo, then the recipe is updated to point at the
-new commit.
+Pushing a `vX.Y.Z` tag publishes the package to
+[Mojo Forge](https://forge.mojolang.org) as `regex`. The recipe in
+`modular/modular-community` (`mojo-regex`) stopped at 0.21.0 and is not
+updated any more.
 
 ### Version locations in this repo
 
@@ -111,10 +111,8 @@ new commit.
   `mojo-compiler` ones of the package.
 - `CHANGELOG.md` — top of file, add `## vX.Y.Z (YYYY-MM-DD)` with
   per-PR subsections. Each subsection follows the existing style:
-  one-paragraph summary + measured numbers. New PRs that land
-  *between* a version bump and the recipe update are added to the
-  existing in-flight section, not a new one (see "Mid-version PRs"
-  below).
+  one-paragraph summary + measured numbers. PRs that land after the
+  version bump but before the tag go in that same section.
 
 ### Bump checklist
 
@@ -125,78 +123,29 @@ new commit.
    changelog header to today's UTC date.
 3. Commit as `Bump version to X.Y.Z with <one-line summary>` —
    single commit covering both files.
-4. Open a PR and merge it with a merge commit, not squash or rebase, so
-   the bump commit's SHA stays reachable from `main`. Then tag that
-   commit: `git tag vX.Y.Z <bump SHA> && git push origin vX.Y.Z`.
-5. Capture the bump commit's full SHA — this is what the recipe pins.
+4. Open a PR and merge it. CI builds the package on Linux and macOS.
+5. Tag the merge commit:
+   `git tag vX.Y.Z <SHA> && git push origin vX.Y.Z`.
+6. Watch the `Publish` workflow until both platforms finish, then try
+   `pixi add regex` in a new project.
 
-Pushing the tag publishes the package to Mojo Forge as `regex`, with
-`.github/workflows/publish.yml`. prefix.dev trusts that file name, so don't
-rename it. The tag has to be the version in `pixi.toml`.
-
-### Updating modular-community
-
-The recipe is `recipes/mojo-regex/recipe.yaml` in `modular-community`.
-There is no fixed local checkout. If you don't find one, make a temporary
-clone outside this repo:
-
-```bash
-git clone --depth 1 git@github.com:msaelices/modular-community.git
-cd modular-community
-git remote add upstream git@github.com:modular/modular-community.git
-```
-
-Workflow:
-
-1. `cd` into the `modular-community` clone. The fork's `origin` is
-   `msaelices/modular-community`; upstream is
-   `modular/modular-community`. Always `git fetch upstream main` and
-   branch off `upstream/main` (not `origin/main`, which can be stale).
-2. Branch name convention: `regex-X.Y.Z-bump`. One PR per release.
-3. Edit `recipe.yaml`:
-   - `context.version: X.Y.Z`
-   - `source[0].rev: <bump commit FULL 40-char SHA>` (short SHAs fail:
-     rattler-build fetches the rev as a git ref and GitHub only serves
-     full SHAs; the error is "couldn't find remote ref <sha>")
-   - Update the description's Python/Rust win percentages if they
-     materially shifted (refresh from `benchmarks/results/comparison.md`).
-4. Commit `Bump mojo-regex from <prev> to X.Y.Z`.
-5. Push to fork, open PR against `modular/modular-community:main`.
-6. If a previous bump PR for an unreleased intermediate version
-   (e.g. 0.11.0) is still open, close it with a "superseded by #N"
-   comment. Do not stack PRs.
-
-### Mid-version PRs (when the version bump is unreleased)
-
-A release is "released" only when the recipe PR is merged into
-`modular/modular-community`. Until then, additional perf PRs that land
-on `main` are folded into the in-flight version:
-
-- The version stays the same in `pixi.toml`.
-- The new PR's section is added to the existing `## vX.Y.Z` block in
-  `CHANGELOG.md` (above prior PRs in that block).
-- The recipe is updated in place: bump only `source[0].rev` to the new
-  HEAD, keep `version: X.Y.Z`.
-- Force-push the recipe branch (or stack a new commit on it). PR title
-  may need a touch-up if the description references a stale commit.
+prefix.dev trusts `.github/workflows/publish.yml` by its file name, so
+don't rename it. The tag has to be the version in `pixi.toml`. Treat a
+published version as final: fix it with a new version.
 
 ### Common gotchas
 
 - The pre-commit hook reformats `*.mojo` files on commit; it does not
-  touch `pixi.toml` or `recipe.yaml`. The `end-of-files-fixer` hook
+  touch `pixi.toml`. The `end-of-files-fixer` hook
   *does* touch JSON / YAML / Markdown — expect the first
   `git commit -m ...` for benchmark-result JSON files to fail with
   reformatting, and just re-stage and re-commit.
-- The recipe pins a *commit SHA*, not a tag. Tags are nice-to-have but
-  the recipe ignores them; what matters is that the SHA is reachable
-  on `https://github.com/msaelices/mojo-regex.git`.
-- After publishing the recipe PR, the GitHub Actions on
-  `modular-community` will rebuild against the pinned SHA. The
-  recipe's `mojo_version` must match the `mojo` pin in `pixi.toml`
-  (both `==1.3.0` as of v0.22.0).
+- The macOS job can be cancelled after 15 minutes without starting, when
+  GitHub has no free runners. Rerun it with
+  `gh run rerun <run id> --failed`. Linux stays published.
 - A `.mojoc` only loads in the compiler version that built it, so the
-  recipe pins `mojo-compiler` exactly in `run` too. Every Mojo upgrade
-  needs a new package release.
+  package pins `mojo-compiler` exactly. Every Mojo upgrade needs a new
+  release.
 
 ## Mojo syntax notes
 
