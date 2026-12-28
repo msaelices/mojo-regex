@@ -17,6 +17,17 @@ Faster than Python's C-based `re` module on all 76 shared benchmarks, and than R
     pixi add mojo-regex
     ```
 
+To use a version that is not released yet, depend on the repository. Pixi builds the package, which needs its `pixi-build` preview:
+
+```toml
+[workspace]
+channels = ["https://conda.modular.com/max", "conda-forge"]
+preview = ["pixi-build"]
+
+[dependencies]
+mojo-regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }
+```
+
 ## Example Usage
 
 ```mojo
