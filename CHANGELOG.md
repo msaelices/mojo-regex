@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Capture groups (PR #205)
+
+- **`captures(pattern, text)`** finds the first match with its groups, and `CompiledRegex.captures()` does the same. The result has `group()`, `groups()`, `groupdict()`, `start()`, `end()` and `span()`, as in Python, by number or by name. It is a new function because finding the groups takes about 20 times longer than finding the match. `search`, `findall` and `Match` do not change.
+- **Named groups** `(?P<name>...)` and `(?<name>...)`. They used to raise an error.
+- `sub()` understands `\g<name>`, `\g<12>` and `\g<0>` in the replacement. With groups of variable width it takes about a third less time than before.
+- **`sub()` raises an error if the replacement refers to a group that the pattern does not have**, as in Python. It used to insert nothing.
+- The fuzzer compares every group with Python's `re`.
+
 ### No pattern classifier (PR #204)
 
 - The lazy DFA runs every pattern except literals and runs of a class such as `[a-z]+`, which are found with SIMD. Before, `optimizer.mojo` guessed from the shape of the pattern which of the two DFAs to use, and the one it called fast was usually the slower one.

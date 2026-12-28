@@ -29,17 +29,13 @@ without changing the result of any pattern that works today.
 
 These have to be settled before the freeze.
 
-**1. Capture groups.** A user can match `(\d{3})-(\d{4})` but cannot read group
-1. Only `sub()` uses the groups, through `match_groups()` in `program.mojo`,
-which finds them inside a match that the DFA has already located.
+**1. Capture groups.** Done after 0.23.0, with `captures()`. It is a separate
+function because finding the groups takes about 20 times longer than finding
+the match, so `search` would be slower for everybody. `Match` can't find them
+on demand either: it would need a pointer to the compiled pattern, which lives
+in a cache that can move it or drop it.
 
-The open question is where to keep them. `Match` is a trivial 32-byte struct,
-and `findall` is fast partly because of that. A list of groups in every `Match`
-would make all callers pay for it. The options are a separate type for matches
-with groups, or finding the groups on demand, which needs the compiled pattern.
-
-**2. Named groups.** `(?P<name>...)`, as in Python. `(?<name>...)` can be
-accepted too, as Rust does. Design the accessor together with item 1.
+**2. Named groups.** Done after 0.23.0, as `(?P<name>...)` and `(?<name>...)`.
 
 **3. Flags.** There is no mechanism for them.
 
@@ -95,7 +91,7 @@ The versions are a guide, not a contract.
 | Version | Contents |
 |---|---|
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
-| 0.24.0 | Items 1, 2, 9 and 10: capture groups with names, smaller escapes, missing functions |
+| 0.24.0 | Items 1, 2, 9 and 10: `captures()` and named groups (done), smaller escapes, missing functions |
 | 0.25.0 | Items 3 and 4: flags, and bytes or characters |
 | 1.0.0 | API freeze, after the above have been in use for a cycle |
 
