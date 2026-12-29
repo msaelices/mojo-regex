@@ -170,6 +170,17 @@ They go at the start of the pattern, as in `(?i)hello`, or only for a part of it
 | `m` | `^` and `$` match at the start and the end of every line |
 | `s` | `.` matches a newline too |
 
+Every function also takes them in `flags`, and so do `CompiledRegex` and the compile-time API. Join them with `|`:
+
+```mojo
+from regex import find_all, Flags, search
+
+var m = search("hello", text, flags=.IGNORE_CASE)
+var lines = find_all("^todo", text, flags=Flags.IGNORE_CASE | Flags.MULTILINE)
+```
+
+The other one is `Flags.DOT_ALL`. In the compile-time API it is a parameter: `search["hello", .IGNORE_CASE](text)`.
+
 ## Missing Features
 
 Patterns using any of these raise an error instead of matching something else:

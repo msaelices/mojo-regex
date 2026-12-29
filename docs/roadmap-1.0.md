@@ -38,10 +38,8 @@ in a cache that can move it or drop it.
 **2. Named groups.** Done in 0.24.0, as `(?P<name>...)` and `(?<name>...)`.
 
 **3. Flags.** `(?i)`, `(?m)` and `(?s)` work since 0.25.0, for all the pattern or
-for a group. They are pattern syntax and do not change the API.
-
-A `flags` argument is missing. It touches every function, and becomes a
-parameter in the compile-time API: `search[pattern, flags]`.
+for a group. Every function also takes them in `flags`, which is a parameter in
+the compile-time API: `search[pattern, flags]`.
 
 **4. Bytes or characters.** Matches take whole characters since 0.25.0, and
 positions are in bytes. Classes can have non-ASCII characters, such as `[áé]`.
