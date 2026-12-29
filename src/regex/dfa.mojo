@@ -5,7 +5,7 @@ This module provides O(n) time complexity regex matching for simple patterns tha
 compiled to DFA, as opposed to the exponential worst case of backtracking.
 """
 
-from regex.aliases import WORD_CHARS
+from regex.aliases import WORD_CHARS, next_character
 from regex.ast import ASTNode
 from regex.matching import Match, MatchList
 from regex.program import (
@@ -587,7 +587,7 @@ struct DFAEngine(Movable):
             if case .some(match_obj) = match_result:
                 matches.append(match_obj)
                 if match_obj.end_idx == match_obj.start_idx:
-                    pos += 1
+                    pos = next_character(text, pos + 1)
                 else:
                     pos = match_obj.end_idx
             else:

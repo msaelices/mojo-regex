@@ -4,12 +4,18 @@ Matchers and the public functions.
 The lazy DFA runs the patterns, except literals and runs of a class such as
 `[a-z]+`, which `DFAEngine` finds with SIMD.
 """
+from std.memory import bitcast
 from std.memory import ArcPointer, Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.ffi import _Global
 
-from regex.aliases import char, slice_from_ptr
+from regex.aliases import (
+    char,
+    is_inside_character,
+    next_character,
+    slice_from_ptr,
+)
 
 from regex.ast import ASTNode, NodeKind, group_names
 from regex.matching import Captures, Match, MatchList, find_group
@@ -92,8 +98,8 @@ struct RequiredByte(ImplicitlyCopyable, Movable):
     var min_offset: Int
     """Minimum number of bytes before it."""
     var max_offset: Int
-    """Maximum number of bytes before it, or -1 if they are an unbounded run
-    of a class that does not have the byte, as in `[a-z]+@`."""
+    """Maximum number of characters before it, or -1 if they are an unbounded
+    run of a class that does not have the byte, as in `[a-z]+@`."""
 
     def __init__(
         out self, byte: Int = -1, min_offset: Int = 0, max_offset: Int = 0
@@ -107,8 +113,38 @@ comptime MAX_REQUIRED_BYTE_STARTS = 8
 """Most starts worth trying per occurrence of the required byte."""
 
 
+@always_inline
+def _is_ascii_before(text_ptr: Pointer[Byte, _], pos: Int) -> Bool:
+    """Check if the `MAX_REQUIRED_BYTE_STARTS` bytes before `pos` are ASCII."""
+    if pos < MAX_REQUIRED_BYTE_STARTS:
+        return False
+    var before = text_ptr.unsafe_load[width=MAX_REQUIRED_BYTE_STARTS](
+        pos - MAX_REQUIRED_BYTE_STARTS
+    )
+    return bitcast[DType.uint64, 1](before) & 0x8080808080808080 == 0
+
+
+@no_inline
+def _skip_characters_back(
+    text_ptr: Pointer[Byte, _], start: Int, end: Int, count: Int
+) -> Int:
+    """Return the position `count` characters before `end`, or `start` if it is
+    not that far."""
+    var pos = end
+    for _ in range(count):
+        if pos <= start:
+            break
+        pos -= 1
+        while pos > start and is_inside_character(
+            Int(text_ptr[unsafe_offset=pos])
+        ):
+            pos -= 1
+    return pos
+
+
 def _match_width(node: ASTNode) -> Tuple[Int, Int]:
-    """Return the minimum and maximum bytes a node matches, -1 if unbounded."""
+    """Return the minimum bytes and the maximum characters a node matches, -1 if
+    unbounded. The bytes of a non-ASCII literal count as characters."""
     var lo = 0
     var hi = 0
     match node.type:
@@ -576,6 +612,10 @@ struct HybridMatcher(Copyable):
                 last_start = start
             else:
                 start = max(pos, hit - required.max_offset)
+                if start > pos and not _is_ascii_before(text_ptr, hit):
+                    start = _skip_characters_back(
+                        text_ptr, pos, hit, required.max_offset
+                    )
             pos = hit - required.min_offset + 1
             while start <= last_start:
                 if first_bytes[Int(text_ptr[unsafe_offset=start])] == 0:
@@ -983,8 +1023,10 @@ struct MatchIterator[regex_origin: ImmOrigin, origin: ImmOrigin](
         if self._pos <= self._text.byte_length():
             var found = self._regex[].match_next(self._text, self._pos)
             if case .some(m) = found:
-                # An empty match does not move, so skip a byte
-                self._pos = max(m.end_idx, m.start_idx + 1)
+                self._pos = m.end_idx
+                if m.end_idx == m.start_idx:
+                    # An empty match does not move, so skip a character
+                    self._pos = next_character(self._text, m.end_idx + 1)
                 return m
             self._pos = self._text.byte_length() + 1
         raise StopIteration()
@@ -1518,6 +1560,20 @@ def _resolve_names(
     return resolved^
 
 
+@always_inline
+def _copy_character(mut result: String, text: StringSpan, pos: Int) -> Int:
+    """Append the character at `pos`, if any, and return the position after it.
+    """
+    var end = pos
+    while True:
+        # Copying a fixed length is faster, and most characters are ASCII
+        if end < text.byte_length():
+            result += slice_from_ptr(text.unsafe_ptr().unsafe_offset(end), 1)
+        end += 1
+        if next_character(text, end) == end:
+            return end
+
+
 def _sub_impl_with_repl(
     compiled: CompiledRegex,
     repl: StringSpan,
@@ -1614,11 +1670,7 @@ def _sub_impl_with_repl(
                 replacements += 1
 
                 if match_end == match_start:
-                    if match_end < text_len:
-                        result += slice_from_ptr(
-                            text_ptr.unsafe_offset(match_end), 1
-                        )
-                    pos = match_end + 1
+                    pos = _copy_character(result, text, match_end)
                 else:
                     pos = match_end
 
@@ -1650,11 +1702,7 @@ def _sub_impl_with_repl(
                 replacements += 1
 
                 if m.end_idx == m.start_idx:
-                    if m.end_idx < text_len:
-                        result += slice_from_ptr(
-                            text_ptr.unsafe_offset(m.end_idx), 1
-                        )
-                    pos = m.end_idx + 1
+                    pos = _copy_character(result, text, m.end_idx)
                 else:
                     pos = m.end_idx
 
@@ -1678,11 +1726,7 @@ def _sub_impl_with_repl(
             replacements += 1
 
             if match_end == match_start:
-                if match_end < text_len:
-                    result += slice_from_ptr(
-                        text_ptr.unsafe_offset(match_end), 1
-                    )
-                pos = match_end + 1
+                pos = _copy_character(result, text, match_end)
             else:
                 pos = match_end
 

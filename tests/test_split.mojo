@@ -77,11 +77,12 @@ def test_split_char_class() raises:
     assert_equal(parts[3], "d")
 
 
-def test_split_inside_a_character() raises:
-    """A match of one byte can split a character. It used to abort."""
+def test_split_by_a_non_ascii_character() raises:
+    """It used to abort, when matches could split a character."""
     var parts = split("[^a]", "añb")
-    assert_equal(len(parts), 4)
+    assert_equal(len(parts), 3)
     assert_equal(parts[0], "a")
+    assert_equal(parts[1], "")
 
 
 def main() raises:

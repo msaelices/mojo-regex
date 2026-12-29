@@ -98,10 +98,10 @@ def test_outlives_the_cached_pattern() raises:
     assert_true(regex.captures("b"))
 
 
-def test_group_splits_a_character() raises:
+def test_group_of_a_non_ascii_character() raises:
     guard case .some(m) = captures("([^a])", "é") else:
         raise Error("no match")
-    assert_equal(m.group(1).value().byte_length(), 1)
+    assert_equal(m.group(1).value(), "é")
 
 
 def test_sub_with_named_references() raises:

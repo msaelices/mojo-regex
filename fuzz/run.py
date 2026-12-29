@@ -3,8 +3,8 @@
     pixi run fuzz                       # what CI runs
     pixi run fuzz --seed 7 --cases 50000
 
-Both sides work on UTF-8 bytes. Exits with 1 if any case differs, crashes or
-hangs, printing the shortest ones.
+`re` runs with its `ASCII` flag, as here `\\w` and the like are ASCII. Exits
+with 1 if any case differs, crashes or hangs, printing the shortest ones.
 """
 
 import argparse
@@ -19,7 +19,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 HANG_SECONDS = 5.0
-ATOMS = ["a", "b", "ab", "abc", "c", "1", "-", r"\.", "@", "}", ",", r"\n",
+ATOMS = ["ñ", "€", "a", "b", "ab", "abc", "c", "1", "-", r"\.", "@", "}", ",", r"\n",
          r"\t", r"\x41", r"\[", r"\\", r"\u0061", r"\u00f1", r"\061", r"\142",
          r"\0"]
 CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
@@ -35,20 +35,13 @@ BOUNDARIES = [r"\b", r"\b", r"\B", "(?m:^)", "(?m:$)"]
 FLAGS = ["(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
 FLAG_GROUPS = ["(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A", "B", "C",
-        "x", "ñ", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
-
-
-def unicode_escape(found):
-    c = chr(int(found[1], 16))
-    return re.escape(c) if c.isascii() else "(?:%s)" % c
+        "x", "ñ", "ñ", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
 
 def compile_re(pattern):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        # `re` has no `\\u` for bytes
-        pattern = re.sub(r"\\u([0-9a-f]{4})", unicode_escape, pattern)
-        return re.compile(pattern.encode())
+        return re.compile(pattern, re.ASCII)
 
 
 def gen_atom(rng, depth):
@@ -71,7 +64,7 @@ def gen_sequence(rng, depth):
             parts.append("(?#a|b)")
         # `re` has its own rule to leave a loop whose body matched nothing
         body = re.sub(r"\\(.)", lambda m: "" if m[1] in "bB" else m[0], atom)
-        nullable = atom[0] == "(" and compile_re(body).match(b"") is not None
+        nullable = atom[0] == "(" and compile_re(body).match("") is not None
         if rng.random() < 0.3 and not nullable:
             parts.append(rng.choice(QUANTIFIERS))
         if rng.random() < 0.06:
@@ -122,43 +115,49 @@ def expected(pattern, text):
     """What the driver prints if it agrees with `re`.
 
     Two differences are intended: `$` only matches at the very end, like
-    `\\Z`, and after an empty match the search resumes one byte later.
+    `\\Z`, and after an empty match the search resumes one character later.
     """
     flags = re.match(r"(\(\?[ims]+\))*", pattern)[0]
     if pattern.endswith("$") and "m" not in flags:
         pattern = pattern[:-1] + r"\Z"
     compiled = compile_re(pattern)
-    data = text.encode()
+    # The driver gives positions in bytes
+    offsets = [len(text[:i].encode()) for i in range(len(text) + 1)] + [-1]
+
+    def span(found, group=0):
+        return "%d,%d" % tuple(offsets[i] for i in found.span(group))
+
     spans = []
-    replaced = b""
+    replaced = ""
     copied = 0
     pos = 0
-    while pos <= len(data):
-        found = compiled.search(data, pos)
+    while pos <= len(text):
+        found = compiled.search(text, pos)
         if not found:
             break
-        spans.append("%d,%d" % found.span())
+        spans.append(span(found))
         if compiled.groups:
-            replaced += data[copied : found.start()]
-            replaced += b"<" + (found.group(1) or b"") + b">"
+            replaced += text[copied : found.start()]
+            replaced += "<" + (found.group(1) or "") + ">"
             copied = found.end()
         pos = found.end() + (found.end() == found.start())
     out = "S" + (spans[0] if spans else "") + " F"
     out += "".join(span + ";" for span in spans)
-    if compiled.fullmatch(data):
-        out += " U%d" % len(data)
-    first = compiled.match(data)
+    if compiled.fullmatch(text):
+        out += " U%d" % offsets[-2]
+    first = compiled.match(text)
     if first:
-        out += " M%d" % first.end()
+        out += " M%d" % offsets[first.end()]
     if compiled.groups:
-        found = compiled.search(data)
+        found = compiled.search(text)
         if found:
-            out += " C" + "".join("%d,%d;" % found.span(i)
+            out += " C" + "".join(span(found, i) + ";"
                                   for i in range(compiled.groups + 1))
-            out += "".join("%s=%d;" % (name, -1 if value is None else len(value))
-                           for name, value in found.groupdict().items())
-        replaced += data[copied:]
-        out += " G" + "".join("%d." % b for b in replaced)
+            out += "".join(
+                "%s=%d;" % (name, -1 if value is None else len(value.encode()))
+                for name, value in found.groupdict().items())
+        replaced += text[copied:]
+        out += " G" + "".join("%d." % b for b in replaced.encode())
     return out
 
 

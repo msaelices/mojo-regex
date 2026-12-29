@@ -16,7 +16,7 @@ from regex.aliases import (
     OTHER_BYTE,
     WORD_BYTE,
 )
-from regex.ast import ASTNode, add_class_members, group_names
+from regex.ast import ASTNode, NodeKind, add_class_members, group_names
 
 
 # ===-----------------------------------------------------------------------===#
@@ -93,12 +93,15 @@ struct Program(Copyable, Movable, Sized):
     word_boundary, line_start or line_end."""
     var has_splits: Bool
     """Whether there is any Opcode.split."""
+    var has_byte_loops: Bool
+    """Whether loops like `.*` can read non-ASCII characters byte by byte."""
 
     def __init__(out self, captures: Bool = False):
         self.captures = captures
         self.num_slots = 0
         self.has_boundaries = False
         self.has_splits = False
+        self.has_byte_loops = True
         self.instructions = List[Instruction]()
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
 
@@ -112,6 +115,17 @@ struct Program(Copyable, Movable, Sized):
         if opcode == .split:
             self.has_splits = True
         return idx
+
+    def repeat(mut self, first: Int, length: Int):
+        """Emit again the instructions of a node, which only jump inside it."""
+        var shift = len(self) - first
+        for pc in range(first, first + length):
+            var inst = self.instructions[pc]
+            if inst.opcode == .split:
+                inst.arg1 += shift
+            if inst.opcode == .split or inst.opcode == .jump:
+                inst.arg0 += shift
+            self.instructions.append(inst)
 
     def add_class_table(mut self, table: SIMD[DType.uint8, 256]) -> Int:
         """Add a character class lookup table, deduplicating identical tables.
@@ -150,11 +164,24 @@ def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
     if captures:
         program.num_slots = 2 * len(group_names(ast))
 
+    # `\\B` matches between the bytes of a character
+    program.has_byte_loops = not _has_not_boundary(ast)
+
     if ast.type == .root and ast.get_children_len() > 0:
         _compile_node(ast.get_child(0), program)
 
     _ = program.emit(Opcode.accept)
     return program^
+
+
+def _has_not_boundary(node: ASTNode) -> Bool:
+    """Check if there is a `\\B` in the pattern."""
+    if node.type == .word_boundary and not node.positive_logic:
+        return True
+    for ref child in node.children:
+        if _has_not_boundary(child):
+            return True
+    return False
 
 
 def _compile_node(node: ASTNode, mut program: Program):
@@ -168,15 +195,15 @@ def _compile_node(node: ASTNode, mut program: Program):
         case .element:
             _compile_element(node, program)
         case .digit:
-            _compile_char_class_node(node, program)
+            _compile_class(node, program)
         case .word:
-            _compile_char_class_node(node, program)
+            _compile_class(node, program)
         case .space:
-            _compile_char_class_node(node, program)
+            _compile_class(node, program)
         case .range:
-            _compile_char_class_node(node, program)
+            _compile_class(node, program)
         case .wildcard:
-            _compile_wildcard(node, program)
+            _compile_class(node, program)
         case .start:
             _ = program.emit(Opcode.start_anchor)
         case .end:
@@ -217,6 +244,17 @@ def _patch_repeat(mut program: Program, split: Int, after: Int, lazy: Bool):
         program.patch(split, arg0=split + 1, arg1=after)
 
 
+def _compile_copies(node: ASTNode, count: Int, mut program: Program):
+    """Compile a node `count` times in a row."""
+    if count == 0:
+        return
+    var first = len(program)
+    _compile_node(node, program)
+    var length = len(program) - first
+    for _ in range(count - 1):
+        program.repeat(first, length)
+
+
 def _compile_quantified(node: ASTNode, mut program: Program):
     """Compile a node with quantifier (min/max repetition)."""
     var min_rep = node.min
@@ -236,21 +274,25 @@ def _compile_quantified(node: ASTNode, mut program: Program):
 
     # {n} = exact repetition
     if min_rep == max_rep and min_rep > 1:
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         return
 
     # {n,m} = bounded repetition
     if max_rep > 0:
         # Emit min required copies
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         # Emit (max - min) optional copies
         var splits = List[Int](capacity=max_rep - min_rep)
+        var first = len(program) + 1
+        var length = 0
         for _ in range(max_rep - min_rep):
             var split_pc = program.emit(Opcode.split, 0, 0)
             splits.append(split_pc)
-            _compile_node(node, program)
+            if length == 0:
+                _compile_node(node, program)
+                length = len(program) - first
+            else:
+                program.repeat(first, length)
         # Patch all splits to jump past the optional parts
         var after = len(program)
         for split in splits:
@@ -260,11 +302,20 @@ def _compile_quantified(node: ASTNode, mut program: Program):
     # {n,} = unbounded repetition (min then loop)
     if max_rep == -1:
         # Emit min required copies
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         # Loop: SPLIT(body, after); body; JUMP(split)
         var split_pc = program.emit(Opcode.split, 0, 0)
-        _compile_node(node, program)
+        if (
+            program.has_byte_loops
+            and not node.lazy
+            and node.type in (NodeKind.wildcard, NodeKind.range)
+        ):
+            # A greedy loop takes all the bytes of a character: if it left
+            # some, nothing after it could match them. This is much smaller
+            # than reading whole characters.
+            _emit_class(program, _class_table(node))
+        else:
+            _compile_node(node, program)
         _ = program.emit(Opcode.jump, split_pc)
         _patch_repeat(program, split_pc, len(program), node.lazy)
         return
@@ -303,14 +354,16 @@ def _compile_element(node: ASTNode, mut program: Program):
             _ = program.emit(Opcode.byte, Int(ch.unsafe_ptr()[unsafe_offset=0]))
 
 
-def _compile_wildcard(node: ASTNode, mut program: Program):
-    """Compile a WILDCARD node (. matches any except newline)."""
-    _ = program.emit(Opcode.any_char)
+def _class_table(node: ASTNode) -> SIMD[DType.uint8, 256]:
+    """Return which bytes a WILDCARD, DIGIT, WORD, SPACE or RANGE matches.
 
+    Non-ASCII bytes are either all in the table or none.
+    """
+    if node.type == .wildcard:
+        var any_but_newline = SIMD[DType.uint8, 256](1)
+        any_but_newline[char["\n"]] = 0
+        return any_but_newline
 
-def _compile_char_class_node(node: ASTNode, mut program: Program):
-    """Compile a character class node (DIGIT, WORD, SPACE, RANGE) using a
-    256-byte lookup table for O(1) membership testing."""
     var members = List[Bool](length=256, fill=False)
     match node.type:
         case .digit:
@@ -338,8 +391,44 @@ def _compile_char_class_node(node: ASTNode, mut program: Program):
         for c in range(256):
             table[c] = 1 - table[c]
 
-    var class_idx = program.add_class_table(table)
-    _ = program.emit(Opcode.char_class, class_idx)
+    return table
+
+
+def _emit_class(mut program: Program, table: SIMD[DType.uint8, 256]):
+    """Match a byte of the table."""
+    if table[char["\n"]] == 0 and table.cast[DType.int32]().reduce_add() == 255:
+        _ = program.emit(Opcode.any_char)
+    else:
+        _ = program.emit(Opcode.char_class, program.add_class_table(table))
+
+
+def _compile_class(node: ASTNode, mut program: Program):
+    """Compile a class to match a whole character."""
+    var table = _class_table(node)
+    if table[128] == 0:
+        _emit_class(program, table)
+        return
+
+    # A negated class or `.`: an ASCII byte, or the UTF-8 encoding of any other
+    # character. The first byte gives the length, and the longer encodings
+    # share their last bytes.
+    for c in range(128, 256):
+        table[c] = 0
+    var start = len(program)
+    var last_one = start + 12
+    var last_two = start + 11
+    _ = program.emit(Opcode.split, start + 1, start + 3)
+    _ = program.emit(Opcode.char_class, program.add_class_table(table))
+    _ = program.emit(Opcode.jump, start + 13)
+    _ = program.emit(Opcode.split, start + 4, start + 6)
+    _ = program.emit(Opcode.range, 0xC0, 0xDF)
+    _ = program.emit(Opcode.jump, last_one)
+    _ = program.emit(Opcode.split, start + 7, start + 9)
+    _ = program.emit(Opcode.range, 0xE0, 0xEF)
+    _ = program.emit(Opcode.jump, last_two)
+    _ = program.emit(Opcode.range, 0xF0, 0xF7)
+    for _ in range(3):
+        _ = program.emit(Opcode.range, 0x80, 0xBF)
 
 
 # ===-----------------------------------------------------------------------===#

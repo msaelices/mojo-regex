@@ -40,6 +40,24 @@ def byte_kind(c: Int) -> Int:
 
 
 @always_inline
+def next_character(text: StringSpan, pos: Int) -> Int:
+    """Return `pos`, or the start of the next UTF-8 character if it splits one.
+    """
+    var start = pos
+    while start < text.byte_length() and is_inside_character(
+        Int(text.unsafe_ptr()[unsafe_offset=start])
+    ):
+        start += 1
+    return start
+
+
+@always_inline
+def is_inside_character(byte: Int) -> Bool:
+    """Check if a byte is in a UTF-8 character, but is not its first one."""
+    return byte & 0xC0 == 0x80
+
+
+@always_inline
 def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
     """Check if `\\b` matches at a position of the text."""
     var bytes = text.unsafe_ptr()

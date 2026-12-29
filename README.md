@@ -185,12 +185,13 @@ stable 1.0 release and in what order they are planned.
 
 ## Differences from Python's `re`
 
-Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
+Matching works on characters, like `re` with its `ASCII` flag:
 
-- `.` and negated classes, `\S`, `\D` and `\W` included, match one byte, so
-  they can split a non-ASCII character. `\w`, `\s` and `\b` are ASCII only.
+- `\w`, `\d`, `\s`, `\b` and `(?i)` only know about ASCII characters.
+- Positions, such as `start_idx` and `span()`, are in bytes, as in the rest of
+  Mojo's strings.
 - `$` matches at the very end only, like `\Z`, not before a trailing newline.
-- After an empty match, `find_all` resumes one byte later. `re` first tries a
+- After an empty match, `find_all` resumes one character later. `re` first tries a
   non-empty match at the same position.
 - A repeated group whose body can match nothing, like `(a?)*`, may match more
   than in `re`, which leaves the loop at the first empty repetition.

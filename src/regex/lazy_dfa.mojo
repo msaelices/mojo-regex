@@ -11,6 +11,7 @@ from std.sys import size_of
 from regex.aliases import (
     byte_kind,
     NEWLINE_BYTE,
+    next_character,
     OTHER_BYTE,
     slice_from_ptr,
     WORD_BYTE,
@@ -224,8 +225,13 @@ struct LazyDFA(Copyable, Movable):
                 ):
                     stack.append(pc + 1)
 
-        # Filter is useful if it excludes at least half the byte values
-        self.has_filter = Int(table.cast[DType.int32]().reduce_add()) < 128
+        # Filter is useful if it excludes at least half the byte values. It
+        # does not for a negated class. No literal has the byte 0xC0, as it is
+        # not valid in UTF-8.
+        self.has_filter = (
+            Int(table.cast[DType.int32]().reduce_add()) < 128
+            and table[0xC0] == 0
+        )
         if self.has_filter:
             self.first_bytes = CharacterClassSIMD(lookup_table=table)
 
@@ -294,10 +300,29 @@ struct LazyDFA(Copyable, Movable):
                 pos += 1
             return None
 
+        if not self.program.has_byte_loops:
+            return self._match_next_character(text, start)
         for try_pos in range(start, text_len + 1):
             var result = self._run_lazy(text, try_pos)
             if result:
                 return result
+        return None
+
+    def _match_next_character[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Search from the start of each character, and not from each byte.
+
+        Only `\\B` needs it. Without it, an empty match is found at the first
+        try or where there is no character to split, and any other match that
+        could start inside a character is found first from its start.
+        """
+        var pos = next_character(text, start)
+        while pos <= text.byte_length():
+            var result = self._run_lazy(text, pos)
+            if result:
+                return result
+            pos = next_character(text, pos + 1)
         return None
 
     @always_inline
@@ -329,11 +354,24 @@ struct LazyDFA(Copyable, Movable):
                     pos += 1
             return matches^
 
+        if not self.program.has_byte_loops:
+            while pos <= text_len:
+                guard case .some(m) = self._match_next_character(
+                    text, pos
+                ) else:
+                    break
+                matches.append(m)
+                pos = max(m.start_idx + 1, m.end_idx)
+            return matches^
+
         while pos <= text_len:
             var result = self._run_lazy(text, pos)
             if case .some(m) = result:
                 matches.append(m)
-                pos = max(pos + 1, m.end_idx)
+                if m.end_idx == pos:
+                    pos = next_character(text, pos + 1)
+                else:
+                    pos = m.end_idx
             else:
                 pos += 1
         return matches^
