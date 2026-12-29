@@ -406,7 +406,7 @@ def benchmark_search_runtime_api(
 def benchmark_findall(
     name: String, pattern: String, text: String, internal_iterations: Int
 ) raises:
-    """Benchmark findall with pre-compiled regex and median timing."""
+    """Benchmark find_all with pre-compiled regex and median timing."""
     if _bench_skip(name):
         return
     var min_sample_ns = _min_sample_ns()
@@ -713,7 +713,7 @@ def main() raises:
         "complex_group_5_children", complex_group, mixed_text, 1000
     )
 
-    # ===== Global Matching (findall) =====
+    # ===== Global Matching (find_all) =====
     benchmark_findall("match_all_simple", "hello", medium_text, 200)
     benchmark_findall("match_all_digits", "[0-9]+", text_range_10000 * 10, 200)
 

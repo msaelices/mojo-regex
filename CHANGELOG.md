@@ -5,6 +5,7 @@
 ### The rest of the functions of `re` (PR #206)
 
 - **`full_match`**, **`find_iter`**, **`subn`** and **`escape`**, as in Python, and **`captures_iter`**, which is `find_iter` with the capture groups. `CompiledRegex` has them as methods, except `escape`.
+- The names are in snake case, as usual in Mojo, also where Python writes one word. So **`findall` is now `find_all`**, in the compile-time API too: code that uses `findall` has to change the name.
 - **`sub` and `subn` take a function** as the replacement. It gets the `Captures` of each match and returns the text to insert.
 - The cache of patterns shares them with `ArcPointer`, so an iterator, or a function that `sub` calls, can go on while the cache changes. **`RegexCache` has another type**: `Dict[UInt64, ArcPointer[CompiledRegex]]`.
 - The fuzzer checks all of them.

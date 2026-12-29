@@ -11,7 +11,7 @@ from regex.matcher import (
     CompiledRegex,
     compile_regex,
     search,
-    findall,
+    find_all,
     match_first,
     sub,
     clear_regex_cache,
@@ -116,8 +116,8 @@ def test_search_function() raises:
 
 
 def test_findall_function() raises:
-    """Test high-level findall function."""
-    var matches = findall("l", "hello world")
+    """Test high-level find_all function."""
+    var matches = find_all("l", "hello world")
     assert_equal(len(matches), 3)
 
     assert_equal(matches[0].start_idx, 2)
@@ -572,8 +572,8 @@ def test_multiple_patterns_2() raises:
 
 
 def test_findall_simple() raises:
-    """Test findall with simple pattern that appears multiple times."""
-    var matches = findall("a", "banana")
+    """Test find_all with simple pattern that appears multiple times."""
+    var matches = find_all("a", "banana")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].start_idx, 1)
     assert_equal(matches[0].end_idx, 2)
@@ -584,14 +584,14 @@ def test_findall_simple() raises:
 
 
 def test_findall_no_matches() raises:
-    """Test findall when pattern doesn't match anything."""
-    var matches = findall("z", "banana")
+    """Test find_all when pattern doesn't match anything."""
+    var matches = find_all("z", "banana")
     assert_equal(len(matches), 0)
 
 
 def test_findall_one_match() raises:
-    """Test findall when pattern appears only once."""
-    var matches = findall("ban", "banana")
+    """Test find_all when pattern appears only once."""
+    var matches = find_all("ban", "banana")
     assert_equal(len(matches), 1)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 3)
@@ -599,8 +599,8 @@ def test_findall_one_match() raises:
 
 
 def test_findall_overlapping_avoided() raises:
-    """Test that findall doesn't find overlapping matches."""
-    var matches = findall("aa", "aaaa")
+    """Test that find_all doesn't find overlapping matches."""
+    var matches = find_all("aa", "aaaa")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 2)
@@ -609,8 +609,8 @@ def test_findall_overlapping_avoided() raises:
 
 
 def test_findall_with_quantifiers() raises:
-    """Test findall with quantifiers."""
-    var matches = findall("[0-9]+", "abc123def456ghi")
+    """Test find_all with quantifiers."""
+    var matches = find_all("[0-9]+", "abc123def456ghi")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].get_match_text(), "123")
     assert_equal(matches[0].start_idx, 3)
@@ -621,8 +621,8 @@ def test_findall_with_quantifiers() raises:
 
 
 def test_findall_wildcard() raises:
-    """Test findall with wildcard pattern."""
-    var matches = findall(".", "abc")
+    """Test find_all with wildcard pattern."""
+    var matches = find_all(".", "abc")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].get_match_text(), "a")
     assert_equal(matches[1].get_match_text(), "b")
@@ -630,28 +630,28 @@ def test_findall_wildcard() raises:
 
 
 def test_findall_empty_string() raises:
-    """Test findall on empty string."""
-    var matches = findall("a", "")
+    """Test find_all on empty string."""
+    var matches = find_all("a", "")
     assert_equal(len(matches), 0)
 
 
 def test_findall_anchors() raises:
-    """Test findall with anchors."""
+    """Test find_all with anchors."""
     # Start anchor should only match at beginning
-    var matches1 = findall("^a", "aaa")
+    var matches1 = find_all("^a", "aaa")
     assert_equal(len(matches1), 1)
     assert_equal(matches1[0].start_idx, 0)
 
     # End anchor should only match at end
-    var matches2 = findall("a$", "aaa")
+    var matches2 = find_all("a$", "aaa")
     assert_equal(len(matches2), 1)
     assert_equal(matches2[0].start_idx, 2)
 
 
 def test_findall_zero_width_matches() raises:
-    """Test findall handles zero-width matches correctly."""
+    """Test find_all handles zero-width matches correctly."""
     # This tests that we don't get infinite loops on zero-width matches
-    var matches = findall("^", "abc")
+    var matches = find_all("^", "abc")
     assert_equal(len(matches), 1)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 0)
@@ -752,9 +752,9 @@ def test_dfa_mixed_character_classes() raises:
 
 
 def test_dfa_character_class_findall() raises:
-    """Test findall with DFA character class optimization."""
+    """Test find_all with DFA character class optimization."""
     # Test finding all [0-9]+ sequences
-    var matches = findall("[0-9]+", "abc123def456ghi")
+    var matches = find_all("[0-9]+", "abc123def456ghi")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].get_match_text(), "123")
     assert_equal(matches[0].start_idx, 3)
@@ -870,9 +870,9 @@ def test_dfa_multi_character_class_anchored() raises:
 
 
 def test_dfa_multi_character_class_findall() raises:
-    """Test findall with multi-character class sequences."""
+    """Test find_all with multi-character class sequences."""
     # Test finding all [a-z]+[0-9]+ patterns
-    var matches = findall("[a-z]+[0-9]+", "hello123 world456 test789")
+    var matches = find_all("[a-z]+[0-9]+", "hello123 world456 test789")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].get_match_text(), "hello123")
     assert_equal(matches[0].start_idx, 0)
@@ -992,9 +992,9 @@ def test_dfa_negated_character_class_complex() raises:
 
 
 def test_dfa_negated_character_class_findall() raises:
-    """Test findall with negated character classes."""
+    """Test find_all with negated character classes."""
     # Test finding all [^0-9]+ sequences (non-digit sequences)
-    var matches = findall("[^0-9]+", "abc123def456ghi")
+    var matches = find_all("[^0-9]+", "abc123def456ghi")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].get_match_text(), "abc")
     assert_equal(matches[0].start_idx, 0)
@@ -1037,13 +1037,13 @@ def test_dfa_negated_vs_positive_character_classes() raises:
     var test_string = "Hello123World"
 
     # Positive class should match lowercase letters
-    var pos_matches = findall("[a-z]+", test_string)
+    var pos_matches = find_all("[a-z]+", test_string)
     assert_equal(len(pos_matches), 2)
     assert_equal(pos_matches[0].get_match_text(), "ello")
     assert_equal(pos_matches[1].get_match_text(), "orld")
 
     # Negative class should match everything except lowercase letters
-    var neg_matches = findall("[^a-z]+", test_string)
+    var neg_matches = find_all("[^a-z]+", test_string)
     assert_equal(len(neg_matches), 2)
     assert_equal(neg_matches[0].get_match_text(), "H")
     assert_equal(neg_matches[1].get_match_text(), "123W")
@@ -1131,7 +1131,7 @@ def test_us_toll_free_numbers_findall() raises:
         " 8779998877."
     )
 
-    var matches = findall(simple_pattern, test_text)
+    var matches = find_all(simple_pattern, test_text)
     # Based on debug output, we're only finding 2 matches because 877 doesn't match [89]00 pattern
     # Also, due to quantifier limitations, matches may be shorter than expected
     assert_equal(len(matches), 2)
@@ -1288,7 +1288,7 @@ def test_regex_corruption_issue_39() raises:
     var fresh_also_broken = not fresh_match.__bool__()
 
     # Test that high-level API is also affected
-    var api_results = findall("hello", "hello world")
+    var api_results = find_all("hello", "hello world")
     var api_broken = len(api_results) == 0
 
     # For now, we document the bug by checking that it occurs

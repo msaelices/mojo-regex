@@ -8,7 +8,7 @@ on various types of patterns containing literals.
 """
 
 from std.benchmark import Bench, BenchConfig, Bencher, BenchId, Unit, keep, run
-from regex import match_first, findall
+from regex import match_first, find_all
 
 # Simple test texts
 comptime SHORT_TEXT = (
@@ -30,7 +30,7 @@ def bench_literal_prefix_short(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall("hello.*world", SHORT_TEXT)
+        var results = find_all("hello.*world", SHORT_TEXT)
         keep(len(results))
 
     b.iter(call_fn)
@@ -41,7 +41,7 @@ def bench_literal_prefix_medium(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall("hello.*", MEDIUM_TEXT)
+        var results = find_all("hello.*", MEDIUM_TEXT)
         keep(len(results))
 
     b.iter(call_fn)
@@ -52,7 +52,7 @@ def bench_literal_prefix_long(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall("hello.*", LONG_TEXT)
+        var results = find_all("hello.*", LONG_TEXT)
         keep(len(results))
 
     b.iter(call_fn)
@@ -63,7 +63,7 @@ def bench_required_literal_short(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall(".*@example\\.com", EMAIL_TEXT)
+        var results = find_all(".*@example\\.com", EMAIL_TEXT)
         keep(len(results))
 
     b.iter(call_fn)
@@ -74,7 +74,7 @@ def bench_required_literal_long(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall(".*@example\\.com", EMAIL_LONG)
+        var results = find_all(".*@example\\.com", EMAIL_LONG)
         keep(len(results))
 
     b.iter(call_fn)
@@ -85,7 +85,7 @@ def bench_no_literal_baseline(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall("[a-z]+", MEDIUM_TEXT)
+        var results = find_all("[a-z]+", MEDIUM_TEXT)
         keep(len(results))
 
     b.iter(call_fn)
@@ -96,7 +96,7 @@ def bench_alternation_common_prefix(mut b: Bencher) raises:
 
     @always_inline
     def call_fn() raises:
-        var results = findall("(hello|help|helicopter)", MEDIUM_TEXT)
+        var results = find_all("(hello|help|helicopter)", MEDIUM_TEXT)
         keep(len(results))
 
     b.iter(call_fn)

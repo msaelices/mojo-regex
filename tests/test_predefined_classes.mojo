@@ -1,6 +1,6 @@
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
-from regex.matcher import match_first, findall
+from regex.matcher import match_first, find_all
 
 
 # ===== DIGIT (\d) TESTS =====
@@ -81,8 +81,8 @@ def test_digit_mixed_strings() raises:
     var result1 = match_first("\\d+", "abc123def")
     assert_false(result1)  # Doesn't start with digit
 
-    # Test findall for multiple digit sequences
-    var matches = findall("\\d+", "abc123def456ghi")
+    # Test find_all for multiple digit sequences
+    var matches = find_all("\\d+", "abc123def456ghi")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].get_match_text(), "123")
     assert_equal(matches[1].get_match_text(), "456")
@@ -193,8 +193,8 @@ def test_word_empty_string() raises:
 
 def test_word_mixed_strings() raises:
     """Test \\w in mixed strings with special characters."""
-    # Test findall for multiple word sequences
-    var matches = findall("\\w+", "hello@world_123#test")
+    # Test find_all for multiple word sequences
+    var matches = find_all("\\w+", "hello@world_123#test")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].get_match_text(), "hello")
     assert_equal(matches[1].get_match_text(), "world_123")

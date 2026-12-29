@@ -2,7 +2,7 @@ from .matcher import (
     captures,
     captures_iter,
     escape,
-    findall,
+    find_all,
     find_iter,
     full_match,
     match_first,

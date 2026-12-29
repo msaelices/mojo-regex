@@ -189,7 +189,7 @@ Check the TO-DO section in the README for current feature requests and improveme
 | Runs of a class | SIMD scan | `"[a-z]+"`, `"\\d+"` |
 | A literal and `.*` | SIMD search of the literal | `".*@example.com"`, `"hello.*"` |
 | Starts with a literal | Lazy DFA, from each place where the literal is | `"hello[0-9]+"` |
-| Has a rarer byte after the start | In `findall`, lazy DFA from the places near that byte | `"[a-z]+@[a-z]+"` |
+| Has a rarer byte after the start | In `find_all`, lazy DFA from the places near that byte | `"[a-z]+@[a-z]+"` |
 | The rest | Lazy DFA, from each byte that can start a match | `"(?:cat\|dog)s?"` |
 
 A match takes linear time from the position where it starts. A search tries the

@@ -1,4 +1,4 @@
-"""Run `search` and `findall` over a file of cases for `fuzz/run.py`.
+"""Run `search` and `find_all` over a file of cases for `fuzz/run.py`.
 
 Usage: driver CASES START. Each line is `hex(pattern) TAB hex(text) TAB groups`. Prints
 `index TAB results` per case from START on, flushing every line so that the
@@ -12,7 +12,7 @@ from regex import (
     captures,
     captures_iter,
     escape,
-    findall,
+    find_all,
     find_iter,
     full_match,
     match_first,
@@ -46,8 +46,8 @@ def _first_group(m: Captures) raises -> String:
 
 
 def _check_iterators(pattern: String, text: String) raises -> Bool:
-    """Check that the iterators find the same as `findall`."""
-    var matches = findall(pattern, text)
+    """Check that the iterators find the same as `find_all`."""
+    var matches = find_all(pattern, text)
     var count = 0
     for m in find_iter(pattern, text):
         if (
@@ -72,10 +72,10 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         if case .some(m) = found:
             out.write(m.start_idx, ",", m.end_idx)
         out += " F"
-        var matches = findall(pattern, text)
+        var matches = find_all(pattern, text)
         for i in range(len(matches)):
             out.write(matches[i].start_idx, ",", matches[i].end_idx, ";")
-        # `sub` walks the text on its own, so check it against `findall`
+        # `sub` walks the text on its own, so check it against `find_all`
         var wanted = String()
         var pos = 0
         for i in range(len(matches)):
@@ -84,11 +84,11 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
             pos = matches[i].end_idx
         wanted += text[byte=pos:]
         if sub(pattern, "#", text) != wanted:
-            out += " sub() disagrees with findall()"
+            out += " sub() disagrees with find_all()"
         if subn(pattern, "#", text)[1] != len(matches):
-            out += " subn() disagrees with findall()"
+            out += " subn() disagrees with find_all()"
         if not _check_iterators(pattern, text):
-            out += " find_iter() disagrees with findall()"
+            out += " find_iter() disagrees with find_all()"
         if not CompiledRegex(escape(text)).full_match(text):
             out += " escape() is wrong"
         if case .some(m) = full_match(pattern, text):

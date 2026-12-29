@@ -10,7 +10,7 @@ from regex import (
     Captures,
     captures_iter,
     escape,
-    findall,
+    find_all,
     find_iter,
     full_match,
     sub,
@@ -74,7 +74,7 @@ def test_find_iter() raises:
 def test_find_iter_is_findall() raises:
     for pattern in ["a*", "", ".*", "a", "^a", "b$", "\\b", "x", "a.*", ".*b"]:
         for text in ["", "a", "aab ab\nba", "ñab"]:
-            var matches = findall(pattern, text)
+            var matches = find_all(pattern, text)
             var count = 0
             for m in find_iter(pattern, text):
                 assert_equal(m.start_idx, matches[count].start_idx)
@@ -88,7 +88,7 @@ def test_find_iter_while_the_cache_changes() raises:
     for m in find_iter("(\\w)\\w*", "one two three"):
         clear_regex_cache()
         for i in range(20):
-            _ = findall(String(m.get_match_text(), i), "x")
+            _ = find_all(String(m.get_match_text(), i), "x")
         count += 1
     assert_equal(count, 3)
 

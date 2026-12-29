@@ -35,7 +35,7 @@ from regex.matching import Match, MatchList
 from regex.matcher import (
     search as _runtime_search,
     match_first as _runtime_match_first,
-    findall as _runtime_findall,
+    find_all as _runtime_find_all,
 )
 from regex.parser import parse
 
@@ -201,7 +201,7 @@ def match_first[
         return _runtime_match_first(pattern, text)
 
 
-def findall[
+def find_all[
     O: ImmOrigin, //, pattern: StaticString
 ](text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of `pattern` in `text` (like `re.findall`).
@@ -221,4 +221,4 @@ def findall[
     comptime if probe.dfa_ok:
         return _get_ct_engine[pattern]()[].match_all(text)
     else:
-        return _runtime_findall(pattern, text)
+        return _runtime_find_all(pattern, text)

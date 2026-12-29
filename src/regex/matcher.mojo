@@ -544,7 +544,7 @@ struct HybridMatcher(Copyable):
     def _match_all_required_byte[
         O: ImmOrigin
     ](self, text: StringSpan[O]) raises -> MatchList[O]:
-        """findall fast path for patterns with a rare required byte."""
+        """`find_all` fast path for patterns with a rare required byte."""
         var text_len = text.byte_length()
         var matches = MatchList[O](
             capacity=text_len >> 7 if text_len >= 1024 else 0
@@ -740,7 +740,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     def full_match[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Match the whole text. This is equivalent to re.full_match in Python.
+        """Match the whole text. This is equivalent to re.fullmatch in Python.
 
         Args:
             text: Input text to match.
@@ -1181,7 +1181,7 @@ def search[
 def full_match[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
-    """Match the whole text (equivalent to re.full_match in Python).
+    """Match the whole text (equivalent to re.fullmatch in Python).
 
     Args:
         pattern: The regex pattern to match.
@@ -1198,9 +1198,9 @@ def find_iter[
 ](pattern: StringSpan, text: StringSpan[O]) raises -> MatchIterator[
     ImmUntrackedOrigin, O
 ]:
-    """Iterate over the matches in text (equivalent to re.find_iter).
+    """Iterate over the matches in text (equivalent to re.finditer).
 
-    Every match is found when the iterator gets to it. `findall` is faster to
+    Every match is found when the iterator gets to it. `find_all` is faster to
     get all of them.
 
     Args:
@@ -1252,7 +1252,7 @@ def captures[
     return _compile_and_cache(pattern)[].captures(text)
 
 
-def findall[
+def find_all[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of pattern in text (equivalent to re.findall in Python).
@@ -1292,7 +1292,7 @@ def split[
     Returns:
         The list of substrings between matches.
     """
-    var matches = findall(pattern, text)
+    var matches = find_all(pattern, text)
     var result = List[String]()
     var prev_end = 0
     var splits_done = 0

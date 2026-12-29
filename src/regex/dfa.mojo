@@ -507,7 +507,7 @@ struct DFAEngine(Movable):
         Returns:
             Matches container with all matches found.
         """
-        # Pre-allocate for long-text findall to avoid 5-7 reallocations.
+        # Pre-allocate for long-text find_all to avoid 5-7 reallocations.
         # Skip the hint on short texts where over-allocating wastes more
         # than the grows cost.
         var text_len = text.byte_length()

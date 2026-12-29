@@ -14,7 +14,7 @@ What a freeze would lock:
 
 - Everything that `regex` exports.
 - `compile_regex` and `CompiledRegex`, in `regex.matcher`.
-- The compile-time `search`, `match_first` and `findall`, in
+- The compile-time `search`, `match_first` and `find_all`, in
   `regex.comptime_regex`.
 - `Match`, `MatchList`, `Captures` and the iterators.
 - What a pattern means. Changing the result of a valid pattern is a breaking

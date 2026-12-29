@@ -207,7 +207,7 @@ def test_nibble_table_high_nibble_chars() raises:
     )
     assert_equal(pos_paren, 6)  # '(' at position 6
 
-    # [89] findall via matcher - verifies the full pipeline
+    # [89] find_all via matcher - verifies the full pipeline
     from regex.matcher import compile_regex
 
     var compiled = compile_regex("[89]00[0-9]+")

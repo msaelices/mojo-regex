@@ -160,7 +160,7 @@ struct LazyDFA(Copyable, Movable):
 
     def _build_first_byte_filter(mut self):
         """Extract which bytes can start a match from the epsilon closure
-        of state 0. Used to skip positions in search/findall."""
+        of state 0. Used to skip positions in search/find_all."""
         if len(self.program) == 0:
             return
 
