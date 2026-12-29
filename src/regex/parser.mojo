@@ -16,6 +16,8 @@ from regex.ast import (
     OrNode,
     GroupNode,
     add_class_members,
+    CharacterRange,
+    merge_ranges,
 )
 
 
@@ -384,16 +386,21 @@ def _add_complement(syntax: StringSpan, mut members: List[Bool]):
             members[c] = True
 
 
-def _class_member(token: Token) raises -> Int:
-    """Return the byte of a literal in a character class."""
+def _class_character(tokens: Span[Token, _], mut i: Int) raises -> Int:
+    """Return the codepoint of a literal in a character class. Moves `i` to its
+    last byte."""
+    ref token = tokens[i]
     if token.type != .element and token.type != .dash:
         raise Error("Bad character range at index ", token.start_pos)
-    if token.char >= 0x80:
-        raise Error(
-            "Unsupported non-ASCII character in a class at index ",
-            token.start_pos,
-        )
-    return token.char
+    if token.char < 0x80:
+        return token.char
+    # The first byte of a character has a leading 1 for each of its bytes
+    var length = 2 + Int(token.char >= 0xE0) + Int(token.char >= 0xF0)
+    var codepoint = token.char & (0xFF >> (length + 1))
+    for _ in range(length - 1):
+        i += 1
+        codepoint = codepoint << 6 | tokens[i].char & 0x3F
+    return codepoint
 
 
 def _parse_bracket(
@@ -408,22 +415,12 @@ def _parse_bracket(
         positive_logic = False
         i += 1
 
+    # Bytes from 128 are only here for `\\D`, `\\W` and `\\S`, which have them all
     var members = List[Bool](length=256, fill=False)
+    var non_ascii = List[CharacterRange]()
     while i < len(tokens) and tokens[i].type != .right_bracket:
         ref token = tokens[i]
-        if (
-            i + 2 < len(tokens)
-            and tokens[i + 1].type == .dash
-            and tokens[i + 2].type != .right_bracket
-        ):
-            var lo = _class_member(token)
-            var hi = _class_member(tokens[i + 2])
-            if lo > hi:
-                raise Error("Bad character range at index ", token.start_pos)
-            for c in range(lo, hi + 1):
-                members[c] = True
-            i += 3
-            continue
+        var is_predefined = True
         match token.type:
             case .digit:
                 add_class_members(DIGIT_CLASS, members)
@@ -438,8 +435,29 @@ def _parse_bracket(
             case .not_space:
                 _add_complement(SPACE_CLASS, members)
             case _:
-                members[_class_member(token)] = True
+                is_predefined = False
+        var lo = 0 if is_predefined else _class_character(tokens, i)
         i += 1
+        var is_range = (
+            i + 1 < len(tokens)
+            and tokens[i].type == .dash
+            and tokens[i + 1].type != .right_bracket
+        )
+        if is_predefined:
+            if is_range:
+                raise Error("Bad character range at index ", token.start_pos)
+            continue
+        var hi = lo
+        if is_range:
+            i += 1
+            hi = _class_character(tokens, i)
+            i += 1
+            if lo > hi:
+                raise Error("Bad character range at index ", token.start_pos)
+        for c in range(lo, min(hi, 127) + 1):
+            members[c] = True
+        if hi >= 128:
+            non_ascii.append((max(lo, 128), hi))
 
     if i >= len(tokens):
         raise Error("Missing closing ']'.")
@@ -450,8 +468,14 @@ def _parse_bracket(
             members[c] = is_member
             members[c - 32] = is_member
 
-    # Class text is ASCII. Only `\D`, `\W` and `\S` add the other bytes, and
-    # they add them all, so the opposite class can always be written.
+    if len(non_ascii) > 0 and not members[128]:
+        return RangeElement(
+            _class_text(members, positive_logic, merge_ranges(non_ascii^)),
+            is_positive_logic=positive_logic,
+        )
+
+    # The rest of class texts are ASCII. Only `\D`, `\W` and `\S` add the other
+    # bytes, and they add them all, so the opposite class can always be written.
     var is_flipped = members[128]
     if is_flipped:
         for c in range(256):
@@ -482,8 +506,15 @@ def _parse_bracket(
     return RangeElement(text^, is_positive_logic=positive_logic)
 
 
-def _class_text(members: List[Bool], positive_logic: Bool) -> String:
-    """Write a set of ASCII bytes as a class without escapes."""
+def _class_text(
+    members: List[Bool],
+    positive_logic: Bool,
+    non_ascii: List[CharacterRange] = [],
+) -> String:
+    """Write a set of characters as a class without escapes.
+
+    The non-ASCII ones go last, always as `lo-hi`, for `non_ascii_ranges`.
+    """
     var bytes: List[Byte] = [Byte(char["["])]
     if not positive_logic:
         bytes.append(Byte(char["^"]))
@@ -516,8 +547,12 @@ def _class_text(members: List[Bool], positive_logic: Bool) -> String:
         bytes.append(Byte(char["-"]))
     if not has_runs and members[char["^"]]:
         bytes.append(Byte(char["^"]))
+    for lo, hi in non_ascii:
+        bytes.extend(chr(lo).as_bytes())
+        bytes.append(Byte(char["-"]))
+        bytes.extend(chr(hi).as_bytes())
     bytes.append(Byte(char["]"]))
-    # SAFETY: every byte is ASCII.
+    # SAFETY: they are ASCII bytes and whole characters.
     return String(StringSpan(unsafe_from_utf8=bytes))
 
 

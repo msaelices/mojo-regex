@@ -16,7 +16,16 @@ from regex.aliases import (
     OTHER_BYTE,
     WORD_BYTE,
 )
-from regex.ast import ASTNode, NodeKind, add_class_members, group_names
+from regex.ast import (
+    ASTNode,
+    CharacterRange,
+    NodeKind,
+    add_class_members,
+    group_names,
+    has_non_ascii,
+    non_ascii_ranges,
+    non_ascii_start,
+)
 
 
 # ===-----------------------------------------------------------------------===#
@@ -309,6 +318,7 @@ def _compile_quantified(node: ASTNode, mut program: Program):
             program.has_byte_loops
             and not node.lazy
             and node.type in (NodeKind.wildcard, NodeKind.range)
+            and not has_non_ascii(node)
         ):
             # A greedy loop takes all the bytes of a character: if it left
             # some, nothing after it could match them. This is much smaller
@@ -357,7 +367,8 @@ def _compile_element(node: ASTNode, mut program: Program):
 def _class_table(node: ASTNode) -> SIMD[DType.uint8, 256]:
     """Return which bytes a WILDCARD, DIGIT, WORD, SPACE or RANGE matches.
 
-    Non-ASCII bytes are either all in the table or none.
+    Non-ASCII bytes are either all in the table or none, and mean nothing for
+    a class with `non_ascii_ranges`.
     """
     if node.type == .wildcard:
         var any_but_newline = SIMD[DType.uint8, 256](1)
@@ -377,9 +388,8 @@ def _class_table(node: ASTNode) -> SIMD[DType.uint8, 256]:
             if case .some(text) = value:
                 # Skip the brackets and the `^` of a negated class
                 var first = 1 if node.positive_logic else 2
-                add_class_members(
-                    text[byte = first : text.byte_length() - 1], members
-                )
+                var end = min(non_ascii_start(text), text.byte_length() - 1)
+                add_class_members(text[byte=first:end], members)
 
     var table = SIMD[DType.uint8, 256](0)
     for c in range(256):
@@ -405,6 +415,9 @@ def _emit_class(mut program: Program, table: SIMD[DType.uint8, 256]):
 def _compile_class(node: ASTNode, mut program: Program):
     """Compile a class to match a whole character."""
     var table = _class_table(node)
+    if has_non_ascii(node):
+        _compile_non_ascii_class(node, table, program)
+        return
     if table[128] == 0:
         _emit_class(program, table)
         return
@@ -429,6 +442,75 @@ def _compile_class(node: ASTNode, mut program: Program):
     _ = program.emit(Opcode.range, 0xF0, 0xF7)
     for _ in range(3):
         _ = program.emit(Opcode.range, 0x80, 0xBF)
+
+
+def _compile_non_ascii_class(
+    node: ASTNode, table: SIMD[DType.uint8, 256], mut program: Program
+):
+    """Compile a class such as `[a-zñ]` as an alternation of byte sequences."""
+    # Split the ranges until each is a sequence of independent byte ranges, as
+    # `[E1-EC][80-BF][80-BF]`
+    var pending = non_ascii_ranges(node)
+    var sequences = List[CharacterRange]()
+    while len(pending) > 0:
+        var lo, hi = pending.pop()
+        var cut = _utf8_cut(lo, hi)
+        if cut < hi:
+            pending.append((cut + 1, hi))
+            pending.append((lo, cut))
+        elif not 0xD800 <= lo <= 0xDFFF:  # The surrogates have no UTF-8
+            sequences.append((lo, hi))
+
+    var ascii = table
+    for c in range(128, 256):
+        ascii[c] = 0
+    if len(sequences) == 0:
+        _emit_class(program, ascii)
+        return
+
+    var jumps = List[Int]()
+    if ascii.reduce_max() == 1:
+        var split = program.emit(Opcode.split, len(program) + 1)
+        _emit_class(program, ascii)
+        jumps.append(program.emit(Opcode.jump))
+        program.patch(split, arg1=len(program))
+    for i in range(len(sequences)):
+        var is_last = i == len(sequences) - 1
+        var split = -1
+        if not is_last:
+            split = program.emit(Opcode.split, len(program) + 1)
+        var first = String(chr(sequences[i][0]))
+        var last = String(chr(sequences[i][1]))
+        for byte in range(first.byte_length()):
+            _ = program.emit(
+                Opcode.range,
+                Int(first.as_bytes()[byte]),
+                Int(last.as_bytes()[byte]),
+            )
+        if not is_last:
+            jumps.append(program.emit(Opcode.jump))
+            program.patch(split, arg1=len(program))
+    for jump in jumps:
+        program.patch(jump, arg0=len(program))
+
+
+def _utf8_cut(lo: Int, hi: Int) -> Int:
+    """Return where to end the first piece of a range of codepoints, or `hi` if
+    all of it is a sequence of independent byte ranges in UTF-8."""
+    # Where the length changes, and around the surrogates, which have no UTF-8
+    for limit in [0x7FF, 0xD7FF, 0xDFFF, 0xFFFF]:
+        if lo <= limit < hi:
+            return limit
+    # The last bytes have 6 bits each
+    for bits in [6, 12, 18]:
+        var low = (1 << bits) - 1
+        if lo | low >= hi | low:
+            break
+        if lo & low != 0:
+            return lo | low
+        if hi & low != low:
+            return (hi & ~low) - 1
+    return hi
 
 
 # ===-----------------------------------------------------------------------===#

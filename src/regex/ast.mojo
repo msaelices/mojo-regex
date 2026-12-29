@@ -166,6 +166,69 @@ def add_class_members(syntax: StringSpan, mut members: List[Bool]):
             i += 1
 
 
+comptime CharacterRange = Tuple[Int, Int]
+"""The first and the last codepoint of a range."""
+
+
+def merge_ranges(var ranges: List[CharacterRange]) -> List[CharacterRange]:
+    """Sort the ranges and join those that touch."""
+    var merged = List[CharacterRange](capacity=len(ranges))
+    while len(ranges) > 0:
+        var first = 0
+        for i in range(1, len(ranges)):
+            if ranges[i][0] < ranges[first][0]:
+                first = i
+        var lo, hi = ranges.pop(first)
+        var last = len(merged) - 1
+        if last >= 0 and lo <= merged[last][1] + 1:
+            merged[last] = (merged[last][0], max(merged[last][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged^
+
+
+def non_ascii_start(syntax: StringSpan) -> Int:
+    """Return where the non-ASCII ranges start in the text of a class."""
+    var bytes = syntax.as_bytes()
+    var i = 0
+    while i < len(bytes) and bytes[i] < 0x80:
+        i += 1
+    return i
+
+
+def non_ascii_ranges(node: ASTNode) -> List[CharacterRange]:
+    """Return the non-ASCII characters that a RANGE node matches, or nothing if
+    its text has none. Then it matches all if it is negated, or none."""
+    var ranges = List[CharacterRange]()
+    guard case .some(text) = node.get_value() else:
+        return ranges^
+    var ends = List[Int]()
+    var start = non_ascii_start(text)
+    for codepoint in text[byte = start : text.byte_length()].codepoints():
+        # The other ones are the `-` and the last bracket
+        if Int(codepoint) >= 128:
+            ends.append(Int(codepoint))
+    if node.positive_logic or len(ends) == 0:
+        for i in range(0, len(ends), 2):
+            ranges.append((ends[i], ends[i + 1]))
+        return ranges^
+    var next = 128
+    for i in range(0, len(ends), 2):
+        if ends[i] > next:
+            ranges.append((next, ends[i] - 1))
+        next = ends[i + 1] + 1
+    if next <= 0x10FFFF:
+        ranges.append((next, 0x10FFFF))
+    return ranges^
+
+
+def has_non_ascii(node: ASTNode) -> Bool:
+    """Check if a RANGE node has non-ASCII characters in its text."""
+    guard case .some(text) = node.get_value() else:
+        return False
+    return node.type == .range and non_ascii_start(text) < text.byte_length()
+
+
 def Element(var value: String) -> ASTNode:
     """Create a literal node."""
     return ASTNode(NodeKind.element, value^)

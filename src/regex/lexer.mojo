@@ -132,12 +132,16 @@ def _scan_unicode_escape(
         if digit < 0:
             raise Error("Incomplete unicode escape at index ", slash)
         value = value * 16 + digit
+    _append_character(value, slash, tokens)
+    return end - 1
+
+
+def _append_character(value: Int, slash: Int, mut tokens: List[Token]) raises:
+    """Add the tokens of an escaped character, one for each of its bytes."""
     guard case .some(codepoint) = Codepoint.from_u32(UInt32(value)) else:
         raise Error("Bad character in the escape at index ", slash)
-    # The text is matched byte by byte
     for byte in String(codepoint).as_bytes():
         tokens.append(Token(.element, Int(byte), slash))
-    return end - 1
 
 
 def _scan_escape(
@@ -158,9 +162,7 @@ def _scan_escape(
         var lo = _hex_digit(Int(bytes[pos + 2])) if pos + 2 < len(bytes) else -1
         if hi < 0 or lo < 0:
             raise Error("Incomplete escape '\\x' at index ", slash)
-        if hi >= 8:
-            raise Error("Non-ASCII '\\x' escape at index ", slash)
-        tokens.append(Token(.element, hi * 16 + lo, slash))
+        _append_character(hi * 16 + lo, slash, tokens)
         return pos + 2
 
     if c == char["u"] or c == char["U"]:
@@ -171,9 +173,9 @@ def _scan_escape(
         var value = 0
         for digit in bytes[pos : pos + octal_length]:
             value = value * 8 + Int(digit) - char["0"]
-        if value >= 128:
-            raise Error("Non-ASCII octal escape at index ", slash)
-        tokens.append(Token(.element, value, slash))
+        if value >= 256:
+            raise Error("Octal escape bigger than 0o377 at index ", slash)
+        _append_character(value, slash, tokens)
         return pos + octal_length - 1
 
     if in_class and c == char["b"]:

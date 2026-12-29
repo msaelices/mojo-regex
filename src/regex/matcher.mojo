@@ -17,7 +17,7 @@ from regex.aliases import (
     slice_from_ptr,
 )
 
-from regex.ast import ASTNode, NodeKind, group_names
+from regex.ast import ASTNode, NodeKind, group_names, has_non_ascii
 from regex.matching import Captures, Match, MatchList, find_group
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.lazy_dfa import LazyDFA
@@ -199,10 +199,12 @@ def _find_required_byte(
                 return RequiredByte(byte, lo, hi)
         var width = _match_width(child)
         if width[1] == -1:
-            # The lookup has just the class of the run, as it cannot be empty
+            # The lookup has just the class of the run, as the run goes first
+            # and is not empty. Not with `[a-zñ]`: it has only the first byte.
             var is_run = (
                 i == 0
                 and child.min == 1
+                and not has_non_ascii(child)
                 and child.type
                 in (
                     NodeKind.range,
