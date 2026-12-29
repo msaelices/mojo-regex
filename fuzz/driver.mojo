@@ -7,8 +7,21 @@ caller can tell which case crashed or hung.
 
 from std.sys import argv
 
-from regex import captures, findall, match_first, search, sub
+from regex import (
+    Captures,
+    captures,
+    captures_iter,
+    escape,
+    findall,
+    finditer,
+    fullmatch,
+    match_first,
+    search,
+    sub,
+    subn,
+)
 from regex.aliases import char
+from regex.matcher import CompiledRegex
 
 
 def _unhex(text: StringSpan) -> String:
@@ -24,6 +37,32 @@ def _unhex(text: StringSpan) -> String:
         bytes.append(Byte(value))
     # SAFETY: run.py only encodes valid UTF-8.
     return String(StringSpan(unsafe_from_utf8=bytes))
+
+
+def _first_group(m: Captures) raises -> String:
+    if case .some(group) = m.group(1):
+        return String("<", group, ">")
+    return "<>"
+
+
+def _check_iterators(pattern: String, text: String) raises -> Bool:
+    """Check that the iterators find the same as `findall`."""
+    var matches = findall(pattern, text)
+    var count = 0
+    for m in finditer(pattern, text):
+        if (
+            count == len(matches)
+            or m.start_idx != matches[count].start_idx
+            or m.end_idx != matches[count].end_idx
+        ):
+            return False
+        count += 1
+    var with_groups = 0
+    for m in captures_iter(pattern, text):
+        if m.start() != matches[with_groups].start_idx:
+            return False
+        with_groups += 1
+    return count == len(matches) and with_groups == count
 
 
 def _run(pattern: String, text: String, has_groups: Bool) -> String:
@@ -46,6 +85,14 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         wanted += text[byte=pos:]
         if sub(pattern, "#", text) != wanted:
             out += " sub() disagrees with findall()"
+        if subn(pattern, "#", text)[1] != len(matches):
+            out += " subn() disagrees with findall()"
+        if not _check_iterators(pattern, text):
+            out += " finditer() disagrees with findall()"
+        if not CompiledRegex(escape(text)).fullmatch(text):
+            out += " escape() is wrong"
+        if case .some(m) = fullmatch(pattern, text):
+            out.write(" U", m.end_idx)
         var first = match_first(pattern, text)
         if case .some(m) = first:
             out.write(" M", m.end_idx)
@@ -60,7 +107,10 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
                         length = value.byte_length()
                     out.write(entry.key, "=", length, ";")
             out += " G"
-            for b in sub(pattern, "<\\1>", text).as_bytes():
+            var replaced = sub(pattern, "<\\1>", text)
+            if sub(pattern, _first_group, text) != replaced:
+                out += " sub() with a function is different"
+            for b in replaced.as_bytes():
                 out.write(Int(b), ".")
         return out
     except e:

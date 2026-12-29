@@ -123,6 +123,9 @@ struct LazyDFA(Copyable, Movable):
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
+    var _full: List[Self]
+    """The same pattern anchored to the end, for `match_full`. Empty until it
+    is needed."""
 
     def __init__(
         out self, var program: Program, var literal_prefix: String = ""
@@ -131,6 +134,7 @@ struct LazyDFA(Copyable, Movable):
         self.first_bytes = CharacterClassSIMD("")
         self.has_filter = False
         self.literal_prefix = literal_prefix^
+        self._full = []
         self.states = List[CachedState](capacity=16)
         self._state_ids = {}
         self._states_bytes = 0
@@ -230,6 +234,23 @@ struct LazyDFA(Copyable, Movable):
     ](mut self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
         """Match at position using cached DFA transitions."""
         return self._run_lazy(text, start)
+
+    def match_full[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Match from `start` to the end of the text."""
+        guard case .some(m) = self.match_first(text, start) else:
+            return None
+        if m.end_idx == text.byte_length():
+            return m
+        # A path with less priority can still get there, as in `a|ab`
+        if len(self._full) == 0:
+            var program = self.program.copy()
+            # The jumps to `accept` go through the anchor
+            program.instructions[len(program) - 1].opcode = .end_anchor
+            _ = program.emit(.accept)
+            self._full.append(Self(program^))
+        return self._full[0].match_first(text, start)
 
     @always_inline
     def match_next[
