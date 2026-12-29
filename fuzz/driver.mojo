@@ -1,4 +1,4 @@
-"""Run `search` and `findall` over a file of cases for `fuzz/run.py`.
+"""Run `search` and `find_all` over a file of cases for `fuzz/run.py`.
 
 Usage: driver CASES START. Each line is `hex(pattern) TAB hex(text) TAB groups`. Prints
 `index TAB results` per case from START on, flushing every line so that the
@@ -7,8 +7,21 @@ caller can tell which case crashed or hung.
 
 from std.sys import argv
 
-from regex import captures, findall, match_first, search, sub
+from regex import (
+    Captures,
+    captures,
+    captures_iter,
+    escape,
+    find_all,
+    find_iter,
+    full_match,
+    match_first,
+    search,
+    sub,
+    subn,
+)
 from regex.aliases import char
+from regex.matcher import CompiledRegex
 
 
 def _unhex(text: StringSpan) -> String:
@@ -26,6 +39,32 @@ def _unhex(text: StringSpan) -> String:
     return String(StringSpan(unsafe_from_utf8=bytes))
 
 
+def _first_group(m: Captures) raises -> String:
+    if case .some(group) = m.group(1):
+        return String("<", group, ">")
+    return "<>"
+
+
+def _check_iterators(pattern: String, text: String) raises -> Bool:
+    """Check that the iterators find the same as `find_all`."""
+    var matches = find_all(pattern, text)
+    var count = 0
+    for m in find_iter(pattern, text):
+        if (
+            count == len(matches)
+            or m.start_idx != matches[count].start_idx
+            or m.end_idx != matches[count].end_idx
+        ):
+            return False
+        count += 1
+    var with_groups = 0
+    for m in captures_iter(pattern, text):
+        if m.start() != matches[with_groups].start_idx:
+            return False
+        with_groups += 1
+    return count == len(matches) and with_groups == count
+
+
 def _run(pattern: String, text: String, has_groups: Bool) -> String:
     try:
         var out = String("S")
@@ -33,10 +72,10 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         if case .some(m) = found:
             out.write(m.start_idx, ",", m.end_idx)
         out += " F"
-        var matches = findall(pattern, text)
+        var matches = find_all(pattern, text)
         for i in range(len(matches)):
             out.write(matches[i].start_idx, ",", matches[i].end_idx, ";")
-        # `sub` walks the text on its own, so check it against `findall`
+        # `sub` walks the text on its own, so check it against `find_all`
         var wanted = String()
         var pos = 0
         for i in range(len(matches)):
@@ -45,7 +84,15 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
             pos = matches[i].end_idx
         wanted += text[byte=pos:]
         if sub(pattern, "#", text) != wanted:
-            out += " sub() disagrees with findall()"
+            out += " sub() disagrees with find_all()"
+        if subn(pattern, "#", text)[1] != len(matches):
+            out += " subn() disagrees with find_all()"
+        if not _check_iterators(pattern, text):
+            out += " find_iter() disagrees with find_all()"
+        if not CompiledRegex(escape(text)).full_match(text):
+            out += " escape() is wrong"
+        if case .some(m) = full_match(pattern, text):
+            out.write(" U", m.end_idx)
         var first = match_first(pattern, text)
         if case .some(m) = first:
             out.write(" M", m.end_idx)
@@ -54,13 +101,16 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
                 out += " C"
                 for i in range(len(groups.groups()) + 1):
                     out.write(groups.start(i), ",", groups.end(i), ";")
-                for entry in groups.groupdict().items():
+                for entry in groups.group_dict().items():
                     var length = -1
                     if case .some(value) = entry.value:
                         length = value.byte_length()
                     out.write(entry.key, "=", length, ";")
             out += " G"
-            for b in sub(pattern, "<\\1>", text).as_bytes():
+            var replaced = sub(pattern, "<\\1>", text)
+            if sub(pattern, _first_group, text) != replaced:
+                out += " sub() with a function is different"
+            for b in replaced.as_bytes():
                 out.write(Int(b), ".")
         return out
     except e:

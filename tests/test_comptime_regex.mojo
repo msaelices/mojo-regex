@@ -1,6 +1,6 @@
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
-from regex.comptime_regex import search, match_first, findall
+from regex.comptime_regex import search, match_first, find_all
 
 
 def test_search_literal() raises:
@@ -67,7 +67,7 @@ def test_negated_predefined_classes() raises:
     assert_true(m)
     assert_equal(m.value().start_idx, 2)
     assert_equal(m.value().end_idx, 4)
-    assert_equal(len(findall["[^\\W\\d]+"]("ab1c d")), 3)
+    assert_equal(len(find_all["[^\\W\\d]+"]("ab1c d")), 3)
 
 
 def test_search_char_class_families() raises:
@@ -118,14 +118,14 @@ def test_match_first_char_class() raises:
 
 
 def test_findall_literal() raises:
-    var matches = findall["ab"]("ab abab ab")
+    var matches = find_all["ab"]("ab abab ab")
     assert_equal(len(matches), 4)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[3].start_idx, 8)
 
 
 def test_findall_char_class() raises:
-    var matches = findall["[0-9]+"]("1 22 333")
+    var matches = find_all["[0-9]+"]("1 22 333")
     assert_equal(len(matches), 3)
     assert_equal(matches[2].start_idx, 5)
     assert_equal(matches[2].end_idx, 8)

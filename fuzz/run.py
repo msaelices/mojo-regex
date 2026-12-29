@@ -127,6 +127,8 @@ def expected(pattern, text):
         pos = found.end() + (found.end() == found.start())
     out = "S" + (spans[0] if spans else "") + " F"
     out += "".join(span + ";" for span in spans)
+    if compiled.fullmatch(data):
+        out += " U%d" % len(data)
     first = compiled.match(data)
     if first:
         out += " M%d" % first.end()

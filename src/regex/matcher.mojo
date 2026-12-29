@@ -310,6 +310,12 @@ struct LazyDFAMatcher(Copyable):
         """Match at `start`."""
         return self._lazy_dfa_ptr[].match_first(text, start)
 
+    def match_full[
+        O: ImmOrigin
+    ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Match from `start` to the end of the text."""
+        return self._lazy_dfa_ptr[].match_full(text, start)
+
     def _match_next_dotstar[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
@@ -519,10 +525,26 @@ struct HybridMatcher(Copyable):
         else:
             return self.lazy_dfa_matcher.match_all(text)
 
+    def match_full[
+        O: ImmOrigin
+    ](self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Match from `start` to the end of the text."""
+        var text_len = text.byte_length()
+        if start > text_len:
+            return None
+        if self.is_wildcard_match_any or self._use_dfa:
+            guard case .some(m) = self.match_first(text, start) else:
+                return None
+            if m.end_idx == text_len:
+                return m
+            if self.is_wildcard_match_any:
+                return None
+        return self.lazy_dfa_matcher.match_full(text, start)
+
     def _match_all_required_byte[
         O: ImmOrigin
     ](self, text: StringSpan[O]) raises -> MatchList[O]:
-        """findall fast path for patterns with a rare required byte."""
+        """`find_all` fast path for patterns with a rare required byte."""
         var text_len = text.byte_length()
         var matches = MatchList[O](
             capacity=text_len >> 7 if text_len >= 1024 else 0
@@ -715,6 +737,46 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         return self.matcher.match_next(text, start)
 
+    def full_match[
+        O: ImmOrigin
+    ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
+        """Match the whole text. This is equivalent to re.fullmatch in Python.
+
+        Args:
+            text: Input text to match.
+            start: Starting position (default 0).
+
+        Returns:
+            The match if the pattern can match from start to the end.
+        """
+        return self.matcher.match_full(text, start)
+
+    def find_iter[
+        O: ImmOrigin
+    ](self, text: StringSpan[O]) -> MatchIterator[origin_of(self), O]:
+        """Iterate over the matches in text, finding each one when needed.
+
+        Args:
+            text: Input text to search.
+
+        Returns:
+            An iterator of `Match`.
+        """
+        return MatchIterator(Pointer(to=self), text)
+
+    def captures_iter[
+        O: ImmOrigin
+    ](self, text: StringSpan[O]) -> CapturesIterator[origin_of(self), O]:
+        """Iterate over the matches in text, with their capture groups.
+
+        Args:
+            text: Input text to search.
+
+        Returns:
+            An iterator of `Captures`.
+        """
+        return CapturesIterator(self.find_iter(text))
+
     def match_all[
         O: ImmOrigin
     ](self, text: StringSpan[O]) raises -> MatchList[O]:
@@ -745,6 +807,12 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         guard case .some(m) = self.match_next(text, start) else:
             return None
+        return self._captures_of(m, text)
+
+    def _captures_of[
+        O: ImmOrigin
+    ](self, m: Match[O], text: StringSpan[O]) -> Captures[O]:
+        """Find the groups of a match."""
         ref matcher = self.matcher.lazy_dfa_matcher
         var slots: List[Int]
         if len(matcher.group_names[]) == 1:
@@ -803,7 +871,70 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         Returns:
             New string with replacements applied.
         """
-        return _sub_impl(self, repl, text, count)
+        var replaced = 0
+        return _sub_impl(self, repl, text, count, replaced)
+
+    def sub[
+        F: def[O: ImmOrigin](Captures[O]) raises -> String
+    ](self, repl: F, text: StringSpan, count: Int = 0) raises -> String:
+        """Replace every match with what a function returns for it.
+
+        Args:
+            repl: Function that gets the `Captures` of the match.
+            text: Text to search and replace in.
+            count: Maximum number of replacements (0 means replace all).
+
+        Returns:
+            New string with replacements applied.
+        """
+        return self.subn(repl, text, count)[0]
+
+    def subn(
+        self, repl: StringSpan, text: StringSpan, count: Int = 0
+    ) raises -> Tuple[String, Int]:
+        """Do the same as `sub`, and count the replacements.
+
+        Args:
+            repl: Replacement string, as in `sub`.
+            text: Text to search and replace in.
+            count: Maximum number of replacements (0 means replace all).
+
+        Returns:
+            The new string and the number of replacements.
+        """
+        var replaced = 0
+        var result = _sub_impl(self, repl, text, count, replaced)
+        return (result^, replaced)
+
+    def subn[
+        F: def[O: ImmOrigin](Captures[O]) raises -> String
+    ](self, repl: F, text: StringSpan, count: Int = 0) raises -> Tuple[
+        String, Int
+    ]:
+        """Do the same as `sub`, and count the replacements.
+
+        Args:
+            repl: Function that gets the `Captures` of the match.
+            text: Text to search and replace in.
+            count: Maximum number of replacements (0 means replace all).
+
+        Returns:
+            The new string and the number of replacements.
+        """
+        var result = String(capacity_bytes=text.byte_length() + 64)
+        var bytes = text.as_bytes()
+        var pos = 0
+        var replaced = 0
+        for m in self.captures_iter(text):
+            var span = m.span()
+            result += StringSpan(unsafe_from_utf8=bytes[pos : span[0]])
+            result += repl(m)
+            pos = span[1]
+            replaced += 1
+            if count > 0 and replaced >= count:
+                break
+        result += StringSpan(unsafe_from_utf8=bytes[pos:])
+        return (result^, replaced)
 
     def get_stats(self) -> String:
         """Get performance statistics and engine information.
@@ -817,6 +948,73 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         )
 
 
+struct MatchIterator[regex_origin: ImmOrigin, origin: ImmOrigin](
+    Copyable, Iterable, Iterator
+):
+    """The matches of a pattern in a text, found one by one."""
+
+    comptime Element = Match[Self.origin]
+    comptime IteratorType[
+        iterable_mut: Bool, //, iterable_origin: Origin[mut=iterable_mut]
+    ]: Iterator = Self
+
+    var _regex: Pointer[CompiledRegex, Self.regex_origin]
+    var _owner: Optional[ArcPointer[CompiledRegex]]
+    """Keeps a pattern of the cache alive."""
+    var _text: StringSpan[Self.origin]
+    var _pos: Int
+    """Where to search for the next match."""
+
+    def __init__(
+        out self,
+        regex: Pointer[CompiledRegex, Self.regex_origin],
+        text: StringSpan[Self.origin],
+        var owner: Optional[ArcPointer[CompiledRegex]] = None,
+    ):
+        self._regex = regex
+        self._owner = owner^
+        self._text = text
+        self._pos = 0
+
+    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+        return self.copy()
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self._pos <= self._text.byte_length():
+            var found = self._regex[].match_next(self._text, self._pos)
+            if case .some(m) = found:
+                # An empty match does not move, so skip a byte
+                self._pos = max(m.end_idx, m.start_idx + 1)
+                return m
+            self._pos = self._text.byte_length() + 1
+        raise StopIteration()
+
+
+struct CapturesIterator[regex_origin: ImmOrigin, origin: ImmOrigin](
+    Copyable, Iterable, Iterator
+):
+    """Like `MatchIterator`, with the capture groups of every match."""
+
+    comptime Element = Captures[Self.origin]
+    comptime IteratorType[
+        iterable_mut: Bool, //, iterable_origin: Origin[mut=iterable_mut]
+    ]: Iterator = Self
+
+    var _matches: MatchIterator[Self.regex_origin, Self.origin]
+
+    def __init__(
+        out self, var matches: MatchIterator[Self.regex_origin, Self.origin]
+    ):
+        self._matches = matches^
+
+    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+        return self.copy()
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        var m = next(self._matches)
+        return self._matches._regex[]._captures_of(m, self._matches._text)
+
+
 # Global pattern cache for improved performance.
 #
 # Keyed on `hash(pattern) -> UInt64` rather than `String` so that cache
@@ -825,7 +1023,10 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
 # stored `CompiledRegex.pattern` byte-equals the caller's pattern, which
 # handles (astronomically unlikely) 64-bit hash collisions by falling
 # through to a fresh compile. See the collision analysis on issue #97.
-comptime RegexCache = Dict[UInt64, CompiledRegex]
+#
+# The patterns are shared so that an iterator, or a function that `sub()`
+# calls, can keep one while the cache changes.
+comptime RegexCache = Dict[UInt64, ArcPointer[CompiledRegex]]
 
 comptime _CACHE_GLOBAL = _Global["RegexCache", _init_regex_cache]
 
@@ -850,11 +1051,8 @@ def _get_regex_cache() -> Pointer[RegexCache, MutUntrackedOrigin]:
 # the pattern bytes on every hit and recompiles on a mismatch. The parsed
 # template has no such second check, so it is keyed on the bytes of `repl`.
 #
-# We cannot cache the `Pointer[CompiledRegex]` returned from the
-# regex Dict across calls: an intervening `compile_regex` on a
-# different pattern can rehash the Dict and invalidate prior pointers.
-# Caching only `hash(pattern)` is safe — we re-probe the Dict but skip
-# the hash recomputation.
+# It does not hold the pattern itself, as that would keep it alive after
+# `clear_regex_cache()`. Caching `hash(pattern)` skips the hash computation.
 #
 # Like the regex cache itself, this state is process-global with no
 # locking; concurrent sub() calls from different threads can race and
@@ -900,8 +1098,8 @@ def _compile_and_cache(
 
     Returns an Pointer to the cached CompiledRegex, avoiding the
     copy that compile_regex() must do when returning by value. Callers
-    must not store this pointer past the current call — the cache may
-    rehash on a subsequent compile_regex() call.
+    must not store this pointer past the current call, as a hash collision
+    or `clear_regex_cache()` can drop the pattern: see `_compile_shared`.
     """
     return _compile_and_cache_with_key(pattern, hash(pattern))
 
@@ -915,14 +1113,12 @@ def _compile_and_cache_with_key(
 
     Used by `sub()` with a pointer-identity fast path so repeat calls
     with the same `StaticString` pattern skip the `hash()` call
-    entirely. The Dict lookup itself is unavoidable (pointers into the
-    cache can rehash, so we cannot cache the resulting `Pointer`
-    across calls without stale-pointer risk)."""
+    entirely."""
     var regex_cache_ptr = _get_regex_cache()
 
     if key in regex_cache_ptr[]:
         try:
-            ref cached = regex_cache_ptr[][key]
+            ref cached = regex_cache_ptr[][key][]
             if cached.pattern == pattern:
                 return Pointer(to=cached)
         except:
@@ -930,8 +1126,8 @@ def _compile_and_cache_with_key(
 
     var compiled = CompiledRegex(String(pattern))
     try:
-        regex_cache_ptr[][key] = compiled
-        return Pointer(to=regex_cache_ptr[][key])
+        regex_cache_ptr[][key] = ArcPointer(compiled^)
+        return Pointer(to=regex_cache_ptr[][key][])
     except e:
         # Dict insertion must succeed (failure here would indicate an
         # allocator bug). 1.0.0b1 forbids returning a null Pointer
@@ -949,21 +1145,14 @@ def compile_regex(pattern: StringSpan) raises -> CompiledRegex:
     Returns:
         Compiled regex object ready for matching.
     """
-    var regex_cache_ptr = _get_regex_cache()
+    return _compile_and_cache(pattern)[]
+
+
+def _compile_shared(pattern: StringSpan) raises -> ArcPointer[CompiledRegex]:
+    """Like `_compile_and_cache`, for a use that outlives the cache entry."""
     var key = hash(pattern)
-    var compiled: CompiledRegex
-
-    if key in regex_cache_ptr[]:
-        compiled = regex_cache_ptr[][key]
-        if compiled.pattern == pattern:
-            return compiled
-        # Hash collision: fall through to a fresh compile and overwrite.
-
-    # Cache miss: allocate the pattern String once for CompiledRegex to
-    # own. `get_stats` and engine construction both need a real String.
-    compiled = CompiledRegex(String(pattern))
-    regex_cache_ptr[][key] = compiled
-    return compiled
+    _ = _compile_and_cache_with_key(pattern, key)
+    return _get_regex_cache()[][key]
 
 
 def clear_regex_cache():
@@ -989,6 +1178,62 @@ def search[
     return compiled_ptr[].match_next(text)
 
 
+def full_match[
+    O: ImmOrigin
+](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
+    """Match the whole text (equivalent to re.fullmatch in Python).
+
+    Args:
+        pattern: The regex pattern to match.
+        text: The text to match.
+
+    Returns:
+        The match if the pattern can match all the text.
+    """
+    return _compile_and_cache(pattern)[].full_match(text)
+
+
+def find_iter[
+    O: ImmOrigin
+](pattern: StringSpan, text: StringSpan[O]) raises -> MatchIterator[
+    ImmUntrackedOrigin, O
+]:
+    """Iterate over the matches in text (equivalent to re.finditer).
+
+    Every match is found when the iterator gets to it. `find_all` is faster to
+    get all of them.
+
+    Args:
+        pattern: The regex pattern to search for.
+        text: The text to search in.
+
+    Returns:
+        An iterator of `Match`.
+    """
+    var regex = _compile_shared(pattern)
+    # SAFETY: the iterator keeps the pattern alive.
+    var regex_ptr: ImmPointer[CompiledRegex, _] = Pointer(to=regex[])
+    var untracked = regex_ptr.unsafe_origin_cast[ImmUntrackedOrigin]()
+    return MatchIterator(untracked, text, regex^)
+
+
+def captures_iter[
+    O: ImmOrigin
+](pattern: StringSpan, text: StringSpan[O]) raises -> CapturesIterator[
+    ImmUntrackedOrigin, O
+]:
+    """Iterate over the matches in text, with their capture groups.
+
+    Args:
+        pattern: The regex pattern to search for.
+        text: The text to search in.
+
+    Returns:
+        An iterator of `Captures`.
+    """
+    return CapturesIterator(find_iter(pattern, text))
+
+
 def captures[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Captures[O]]:
@@ -1007,7 +1252,7 @@ def captures[
     return _compile_and_cache(pattern)[].captures(text)
 
 
-def findall[
+def find_all[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of pattern in text (equivalent to re.findall in Python).
@@ -1047,7 +1292,7 @@ def split[
     Returns:
         The list of substrings between matches.
     """
-    var matches = findall(pattern, text)
+    var matches = find_all(pattern, text)
     var result = List[String]()
     var prev_end = 0
     var splits_done = 0
@@ -1245,13 +1490,16 @@ def _sub_impl(
     compiled: CompiledRegex,
     repl: StringSpan,
     text: StringSpan,
-    count: Int = 0,
+    count: Int,
+    mut replacements: Int,
 ) raises -> String:
     """Parse repl and delegate to `_sub_impl_with_repl`. Module-level
     `sub()` caches the parse and calls `_sub_impl_with_repl` directly.
     """
     var info = _parse_repl_info(repl)
-    return _sub_impl_with_repl(compiled, repl, text, count, info[0], info[1])
+    return _sub_impl_with_repl(
+        compiled, repl, text, count, info[0], info[1], replacements
+    )
 
 
 def _resolve_names(
@@ -1273,8 +1521,10 @@ def _sub_impl_with_repl(
     count: Int,
     use_groups: Bool,
     imm template: List[_ReplSegment],
+    mut replacements: Int,
 ) raises -> String:
-    """Core sub() body with pre-parsed repl info passed in.
+    """Core sub() body with pre-parsed repl info passed in. Counts the
+    replacements in `replacements`, which has to start at 0.
 
     Three fast paths:
     1. No group refs: literal replacement via optimized matcher chain.
@@ -1287,7 +1537,6 @@ def _sub_impl_with_repl(
     var text_ptr = text.unsafe_ptr()
     var result = String(capacity_bytes=text_len + 64)
     var pos = 0
-    var replacements = 0
 
     if use_groups:
         var repl_ptr = repl.unsafe_ptr()
@@ -1301,6 +1550,7 @@ def _sub_impl_with_repl(
                     count,
                     True,
                     _resolve_names(template, repl, names),
+                    replacements,
                 )
             if seg.group >= len(names):
                 raise Error("No such group: ", seg.group)
@@ -1322,6 +1572,7 @@ def _sub_impl_with_repl(
                         all_digits = False
                         break
                 if all_digits:
+                    replacements = 1
                     _apply_template_fixed(
                         result,
                         template,
@@ -1489,6 +1740,7 @@ def sub(
         else:
             cache[].repl_template = List[_ReplSegment]()
 
+    var replaced = 0
     return _sub_impl_with_repl(
         compiled_ptr[],
         repl,
@@ -1496,4 +1748,80 @@ def sub(
         count,
         cache[].repl_has_groups,
         cache[].repl_template,
+        replaced,
     )
+
+
+def sub[
+    F: def[O: ImmOrigin](Captures[O]) raises -> String
+](
+    pattern: StringSpan, repl: F, text: StringSpan, count: Int = 0
+) raises -> String:
+    """Replace every match with what a function returns for it.
+
+    Args:
+        pattern: Regex pattern to search for.
+        repl: Function that gets the `Captures` of the match.
+        text: Text to search and replace in.
+        count: Maximum number of replacements (0 means replace all).
+
+    Returns:
+        New string with replacements applied.
+    """
+    return subn(pattern, repl, text, count)[0]
+
+
+def subn(
+    pattern: StringSpan, repl: StringSpan, text: StringSpan, count: Int = 0
+) raises -> Tuple[String, Int]:
+    """Do the same as `sub`, and count the replacements.
+
+    Args:
+        pattern: Regex pattern to search for.
+        repl: Replacement string, as in `sub`.
+        text: Text to search and replace in.
+        count: Maximum number of replacements (0 means replace all).
+
+    Returns:
+        The new string and the number of replacements.
+    """
+    return _compile_and_cache(pattern)[].subn(repl, text, count)
+
+
+def subn[
+    F: def[O: ImmOrigin](Captures[O]) raises -> String
+](
+    pattern: StringSpan, repl: F, text: StringSpan, count: Int = 0
+) raises -> Tuple[String, Int]:
+    """Do the same as `sub`, and count the replacements.
+
+    Args:
+        pattern: Regex pattern to search for.
+        repl: Function that gets the `Captures` of the match.
+        text: Text to search and replace in.
+        count: Maximum number of replacements (0 means replace all).
+
+    Returns:
+        The new string and the number of replacements.
+    """
+    # The function can use other patterns, or clear the cache
+    var regex = _compile_shared(pattern)
+    return regex[].subn(repl, text, count)
+
+
+def escape(text: StringSpan) -> String:
+    """Escape the special characters of a text (equivalent to re.escape).
+
+    Args:
+        text: Any text.
+
+    Returns:
+        A pattern that matches exactly that text.
+    """
+    var bytes = List[Byte](capacity=text.byte_length() + 8)
+    for byte in text.as_bytes():
+        if byte in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f".as_bytes():
+            bytes.append(Byte(char["\\"]))
+        bytes.append(byte)
+    # SAFETY: it only adds ASCII before other ASCII.
+    return String(StringSpan(unsafe_from_utf8=bytes))

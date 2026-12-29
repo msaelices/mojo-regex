@@ -39,7 +39,7 @@ regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }
 ## Example Usage
 
 ```mojo
-from regex import match_first, findall, search, split, sub
+from regex import match_first, find_all, search, split, sub
 
 # Basic matching
 var result = match_first("hello", "hello world")
@@ -50,7 +50,7 @@ if result:
 result = match_first("[a-z]+\\d+", "item42")
 
 # Find all matches
-var numbers = findall("\\d+", "Price: $123, Quantity: 456")
+var numbers = find_all("\\d+", "Price: $123, Quantity: 456")
 for i in range(len(numbers)):
     print("Number:", numbers[i].get_match_text())
 
@@ -75,10 +75,10 @@ instead of an argument and the regex is compiled while your program
 builds:
 
 ```mojo
-from regex.comptime_regex import search, match_first, findall
+from regex.comptime_regex import search, match_first, find_all
 
 var m = search["hello"](text)          # DFA built at compile time
-var all = findall["(x|y)"](text)
+var all = find_all["(x|y)"](text)
 ```
 
 - The parser and the DFA compiler run inside Mojo's comptime
@@ -130,7 +130,35 @@ print(m.span(2))           # (8, 10)
 print(sub("(?P<year>\\d{4})-(\\d{2})", "\\2/\\g<year>", "2026-12"))  # 12/2026
 ```
 
-`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `groupdict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
+`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `group_dict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
+
+## More functions of `re`
+
+The names are in snake case, as usual in Mojo: `re.fullmatch` is `full_match`, `re.finditer` is `find_iter` and `re.findall` is `find_all`.
+
+- `full_match(pattern, text)` only matches if the pattern takes the whole text.
+- `find_iter(pattern, text)` finds the matches one by one, as a `for` loop asks for them. `captures_iter` does the same with their groups. `find_all` is faster to get all of them.
+- `subn` does the same as `sub`, and returns the number of replacements too.
+- `escape(text)` returns a pattern that matches exactly that text.
+
+`sub` and `subn` also take a function, which gets the `Captures` of each match:
+
+```mojo
+from regex import Captures, captures_iter, sub
+
+def double(m: Captures) raises -> String:
+    return String(2 * Int(m.get_match_text()))
+
+def main() raises:
+    print(sub("\\d+", double, "3 and 4"))  # 6 and 8
+
+    for m in captures_iter("(?P<key>\\w+)=(\\w+)", "a=1, b=2"):
+        print(m.group("key"), m.group(2))  # a 1, then b 2
+```
+
+The function can be a closure with captures, but not a `lambda`: Mojo 1.3 does not accept one here.
+
+`CompiledRegex` has all of them as methods, except `escape`.
 
 ## Missing Features
 
@@ -154,7 +182,7 @@ Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
 - `.` and negated classes, `\S`, `\D` and `\W` included, match one byte, so
   they can split a non-ASCII character. `\w`, `\s` and `\b` are ASCII only.
 - `$` matches at the very end only, not before a trailing newline.
-- After an empty match, `findall` resumes one byte later. `re` first tries a
+- After an empty match, `find_all` resumes one byte later. `re` first tries a
   non-empty match at the same position.
 - A repeated group whose body can match nothing, like `(a?)*`, may match more
   than in `re`, which leaves the loop at the first empty repetition.

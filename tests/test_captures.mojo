@@ -37,7 +37,7 @@ def test_groups_by_name() raises:
     assert_equal(m.group(3).value(), "29")
     assert_equal(m.start("month"), 5)
     assert_equal(m.end("month"), 7)
-    var names = m.groupdict()
+    var names = m.group_dict()
     assert_equal(len(names), 2)
     assert_equal(names["year"].value(), "2026")
 
@@ -47,7 +47,7 @@ def test_group_out_of_the_match() raises:
         raise Error("no match")
     assert_false(m.group(2))
     assert_false(m.group("b"))
-    assert_false(m.groupdict()["b"])
+    assert_false(m.group_dict()["b"])
     assert_equal(m.start("b"), -1)
     assert_equal(m.end(2), -1)
 

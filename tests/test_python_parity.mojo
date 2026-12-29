@@ -2,13 +2,13 @@
 
 from std.testing import assert_equal, assert_raises, TestSuite
 
-from regex import findall, match_first, sub
+from regex import find_all, match_first, sub
 
 
 def _all(pattern: String, text: String) raises -> String:
     """Return the matches, each one followed by a `|`."""
     var out = String()
-    var matches = findall(pattern, text)
+    var matches = find_all(pattern, text)
     for i in range(len(matches)):
         out += matches[i].get_match_text()
         out += "|"
@@ -69,7 +69,7 @@ def test_non_greedy_groups() raises:
 
 def _match_lengths(pattern: String, text: String) raises -> String:
     var out = String()
-    var matches = findall(pattern, text)
+    var matches = find_all(pattern, text)
     for i in range(len(matches)):
         out.write(matches[i].end_idx - matches[i].start_idx, "|")
     return out^
@@ -201,7 +201,7 @@ def test_unsupported_syntax_raises() raises:
         with assert_raises(
             contains="Unsupported" if pattern != "\\xe9" else "Non-ASCII"
         ):
-            _ = findall(pattern, "a")
+            _ = find_all(pattern, "a")
 
 
 def test_invalid_patterns_raise() raises:
@@ -232,7 +232,7 @@ def test_invalid_patterns_raise() raises:
     ]
     for pattern in patterns:
         with assert_raises():
-            _ = findall(pattern, "a")
+            _ = find_all(pattern, "a")
 
 
 def main() raises:

@@ -12,11 +12,11 @@ incomplete API or force a fast 2.0.
 
 What a freeze would lock:
 
-- `search`, `captures`, `match_first`, `findall`, `split` and `sub`, exported by `regex`.
+- Everything that `regex` exports.
 - `compile_regex` and `CompiledRegex`, in `regex.matcher`.
-- The compile-time `search`, `match_first` and `findall`, in
+- The compile-time `search`, `match_first` and `find_all`, in
   `regex.comptime_regex`.
-- `Match`, `MatchList` and `Captures`.
+- `Match`, `MatchList`, `Captures` and the iterators.
 - What a pattern means. Changing the result of a valid pattern is a breaking
   change too.
 
@@ -69,10 +69,9 @@ compile-time API falls back to the runtime engine.
 
 ### Missing functions
 
-**10. The rest of the functions of `re`.** `fullmatch`, `finditer`, `escape`,
-`subn`, and `sub` with a function as the replacement. They only add to the API,
-but `finditer` and `sub` with a function depend on how a match gives its groups
-(item 1).
+**10. The rest of the functions of `re`.** Done after 0.23.0: `full_match`,
+`find_iter`, `captures_iter`, `escape`, `subn`, and `sub` with a function as the
+replacement, which gets a `Captures`.
 
 ### Packaging
 
@@ -91,7 +90,7 @@ The versions are a guide, not a contract.
 | Version | Contents |
 |---|---|
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
-| 0.24.0 | Items 1, 2, 9 and 10: `captures()` and named groups (done), smaller escapes, missing functions |
+| 0.24.0 | Items 1, 2, 9 and 10: `captures()`, named groups and missing functions (done), smaller escapes |
 | 0.25.0 | Items 3 and 4: flags, and bytes or characters |
 | 1.0.0 | API freeze, after the above have been in use for a cycle |
 

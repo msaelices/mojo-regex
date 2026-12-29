@@ -1,6 +1,6 @@
 from std.testing import assert_equal, assert_true, assert_raises, TestSuite
 
-from regex import match_first, findall
+from regex import match_first, find_all
 
 
 def test_simplest() raises:
@@ -944,8 +944,8 @@ def test_multiple_patterns() raises:
 
 
 def test_findall_simple() raises:
-    """Test findall with simple pattern that appears multiple times."""
-    var matches = findall("a", "banana")
+    """Test find_all with simple pattern that appears multiple times."""
+    var matches = find_all("a", "banana")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].start_idx, 1)
     assert_equal(matches[0].end_idx, 2)
@@ -956,14 +956,14 @@ def test_findall_simple() raises:
 
 
 def test_findall_no_matches() raises:
-    """Test findall when pattern doesn't match anything."""
-    var matches = findall("z", "banana")
+    """Test find_all when pattern doesn't match anything."""
+    var matches = find_all("z", "banana")
     assert_equal(len(matches), 0)
 
 
 def test_findall_one_match() raises:
-    """Test findall when pattern appears only once."""
-    var matches = findall("ban", "banana")
+    """Test find_all when pattern appears only once."""
+    var matches = find_all("ban", "banana")
     assert_equal(len(matches), 1)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 3)
@@ -971,8 +971,8 @@ def test_findall_one_match() raises:
 
 
 def test_findall_overlapping_avoided() raises:
-    """Test that findall doesn't find overlapping matches."""
-    var matches = findall("aa", "aaaa")
+    """Test that find_all doesn't find overlapping matches."""
+    var matches = find_all("aa", "aaaa")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 2)
@@ -981,8 +981,8 @@ def test_findall_overlapping_avoided() raises:
 
 
 def test_findall_with_quantifiers() raises:
-    """Test findall with quantifiers."""
-    var matches = findall("[0-9]+", "abc123def456ghi")
+    """Test find_all with quantifiers."""
+    var matches = find_all("[0-9]+", "abc123def456ghi")
     assert_equal(len(matches), 2)
     assert_equal(matches[0].get_match_text(), "123")
     assert_equal(matches[0].start_idx, 3)
@@ -993,8 +993,8 @@ def test_findall_with_quantifiers() raises:
 
 
 def test_findall_wildcard() raises:
-    """Test findall with wildcard pattern."""
-    var matches = findall(".", "abc")
+    """Test find_all with wildcard pattern."""
+    var matches = find_all(".", "abc")
     assert_equal(len(matches), 3)
     assert_equal(matches[0].get_match_text(), "a")
     assert_equal(matches[1].get_match_text(), "b")
@@ -1002,28 +1002,28 @@ def test_findall_wildcard() raises:
 
 
 def test_findall_empty_string() raises:
-    """Test findall on empty string."""
-    var matches = findall("a", "")
+    """Test find_all on empty string."""
+    var matches = find_all("a", "")
     assert_equal(len(matches), 0)
 
 
 def test_findall_anchors() raises:
-    """Test findall with anchors."""
+    """Test find_all with anchors."""
     # Start anchor should only match at beginning
-    var matches1 = findall("^a", "aaa")
+    var matches1 = find_all("^a", "aaa")
     assert_equal(len(matches1), 1)
     assert_equal(matches1[0].start_idx, 0)
 
     # End anchor should only match at end
-    var matches2 = findall("a$", "aaa")
+    var matches2 = find_all("a$", "aaa")
     assert_equal(len(matches2), 1)
     assert_equal(matches2[0].start_idx, 2)
 
 
 def test_findall_zero_width_matches() raises:
-    """Test findall handles zero-width matches correctly."""
+    """Test find_all handles zero-width matches correctly."""
     # This tests that we don't get infinite loops on zero-width matches
-    var matches = findall("^", "abc")
+    var matches = find_all("^", "abc")
     assert_equal(len(matches), 1)
     assert_equal(matches[0].start_idx, 0)
     assert_equal(matches[0].end_idx, 0)
@@ -1297,8 +1297,8 @@ def test_nfa_word_quantifiers() raises:
 
 
 def test_vertical_tab_is_a_space() raises:
-    assert_equal(len(findall("\\s", " \v\t")), 3)
-    assert_equal(len(findall("\\s+", "\v\v a")), 1)
+    assert_equal(len(find_all("\\s", " \v\t")), 3)
+    assert_equal(len(find_all("\\s+", "\v\v a")), 1)
 
 
 def main() raises:
