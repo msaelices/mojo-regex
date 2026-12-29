@@ -20,23 +20,32 @@ from concurrent.futures import ThreadPoolExecutor
 
 HANG_SECONDS = 5.0
 ATOMS = ["a", "b", "ab", "abc", "c", "1", "-", r"\.", "@", "}", ",", r"\n",
-         r"\t", r"\x41", r"\[", r"\\"]
+         r"\t", r"\x41", r"\[", r"\\", r"\u0061", r"\u00f1", r"\061", r"\142",
+         r"\0"]
 CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            "[a-zA-Z0-9]", "[abc]", "[^abc]", "[^0-9]", "[a-c1]",
            "[a-zA-Z0-9._%+-]", r"[\d-]", r"[^\d]", r"[\w.]", r"[\s,]", "[]a]",
            "[^]a]", "[a|b]", "[(]", "[a^]", r"[\^]", r"[\n-]", "[.]",
            r"\D", r"\W", r"\S", r"[\D]", r"[^\W]", r"[^\S\n]", r"[\Wa-c]",
-           r"[^\Da]", r"[\s\S]", r"[^\d\D]", r"[\S-]"]
+           r"[^\Da]", r"[\s\S]", r"[^\d\D]", r"[\S-]",
+           r"[\141-\143]", r"[\u0061-c]", r"[^\61]"]
 QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
                "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
 BOUNDARIES = [r"\b", r"\b", r"\B"]
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A",
-        "x", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
+        "x", "ñ", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
+
+
+def unicode_escape(found):
+    c = chr(int(found[1], 16))
+    return re.escape(c) if c.isascii() else "(?:%s)" % c
 
 
 def compile_re(pattern):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        # `re` has no `\\u` for bytes
+        pattern = re.sub(r"\\u([0-9a-f]{4})", unicode_escape, pattern)
         return re.compile(pattern.encode())
 
 
@@ -54,6 +63,8 @@ def gen_sequence(rng, depth):
     for _ in range(rng.randint(1, 4)):
         atom = gen_atom(rng, depth)
         parts.append(atom)
+        if rng.random() < 0.03:
+            parts.append("(?#a|b)")
         # `re` has its own rule to leave a loop whose body matched nothing
         body = re.sub(r"\\(.)", lambda m: "" if m[1] in "bB" else m[0], atom)
         nullable = atom[0] == "(" and compile_re(body).match(b"") is not None
@@ -89,9 +100,9 @@ def gen_cases(seed, count):
         else:
             pattern = gen_alternation(rng, 2)
         if rng.random() < 0.12:
-            pattern = "^" + pattern
+            pattern = rng.choice(["^", r"\A"]) + pattern
         if rng.random() < 0.12:
-            pattern += "$"
+            pattern += rng.choice(["$", r"\Z"])
         for _ in range(2):
             # `\B` does not match an empty text in `re` before Python 3.14
             shortest = 1 if r"\B" in pattern else 0

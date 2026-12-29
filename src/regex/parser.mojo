@@ -100,7 +100,12 @@ def check_for_quantifiers(
         case _:
             return
 
-    if i + 1 < len(tokens) and tokens[i + 1].type == .question_mark:
+    # A comment in between makes it another quantifier
+    if (
+        i + 1 < len(tokens)
+        and tokens[i + 1].type == .question_mark
+        and tokens[i + 1].start_pos == tokens[i].start_pos + 1
+    ):
         elem.lazy = True
         i += 1
 
@@ -451,6 +456,7 @@ def _parse_group(
     mut group_names: List[String],
 ) raises -> ASTNode:
     """Parse a parenthesized group. Moves `i` from its `(` to its `)`."""
+    var open = tokens[i].start_pos
     i += 1
     var is_capturing = True
     var name = String()
@@ -461,11 +467,13 @@ def _parse_group(
         and tokens[i].type == .question_mark
         and tokens[i + 1].type == .element
         and tokens[i + 1].char == char[":"]
+        # Without comments in between
+        and tokens[i + 1].start_pos == open + 2
     ):
         is_capturing = False
         i += 2  # Skip ? and :
     elif i < len(tokens) and tokens[i].type == .question_mark:
-        name = String(_group_name(pattern.as_bytes()[tokens[i].start_pos :]))
+        name = String(_group_name(pattern.as_bytes()[open + 1 :]))
         if name.byte_length() > 0:
             if name in group_names:
                 raise Error("Duplicate group name '", name, "'")

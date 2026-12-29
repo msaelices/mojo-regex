@@ -64,8 +64,8 @@ a split.
 them, so they are slower than the patterns that the eager DFA takes, and the
 compile-time API falls back to the runtime engine.
 
-**9. Smaller escapes.** `\A`, `\Z`, `\uXXXX`, octal escapes and comments
-`(?#...)`. They raise an error today.
+**9. Smaller escapes.** Done after 0.23.0: `\A`, `\Z`, `\uXXXX`, octal escapes
+and comments `(?#...)`.
 
 ### Missing functions
 
@@ -90,7 +90,7 @@ The versions are a guide, not a contract.
 | Version | Contents |
 |---|---|
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
-| 0.24.0 | Items 1, 2, 9 and 10: `captures()`, named groups and missing functions (done), smaller escapes |
+| 0.24.0 | Items 1, 2, 9 and 10: `captures()`, named groups, missing functions, smaller escapes (done) |
 | 0.25.0 | Items 3 and 4: flags, and bytes or characters |
 | 1.0.0 | API freeze, after the above have been in use for a cycle |
 

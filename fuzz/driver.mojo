@@ -17,6 +17,7 @@ from regex import (
     full_match,
     match_first,
     search,
+    split,
     sub,
     subn,
 )
@@ -79,12 +80,16 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         var wanted = String()
         var pos = 0
         for i in range(len(matches)):
-            wanted += text[byte = pos : matches[i].start_idx]
+            wanted += StringSpan(
+                unsafe_from_utf8=text.as_bytes()[pos : matches[i].start_idx]
+            )
             wanted += "#"
             pos = matches[i].end_idx
-        wanted += text[byte=pos:]
+        wanted += StringSpan(unsafe_from_utf8=text.as_bytes()[pos:])
         if sub(pattern, "#", text) != wanted:
             out += " sub() disagrees with find_all()"
+        if "#".join(split(pattern, text)) != wanted:
+            out += " split() disagrees with find_all()"
         if subn(pattern, "#", text)[1] != len(matches):
             out += " subn() disagrees with find_all()"
         if not _check_iterators(pattern, text):
