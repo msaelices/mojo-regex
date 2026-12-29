@@ -77,5 +77,12 @@ def test_split_char_class() raises:
     assert_equal(parts[3], "d")
 
 
+def test_split_inside_a_character() raises:
+    """A match of one byte can split a character. It used to abort."""
+    var parts = split("[^a]", "añb")
+    assert_equal(len(parts), 4)
+    assert_equal(parts[0], "a")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

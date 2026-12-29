@@ -1293,6 +1293,8 @@ def split[
         The list of substrings between matches.
     """
     var matches = find_all(pattern, text)
+    # Matches can split a character, and slicing the text there would abort
+    var bytes = text.as_bytes()
     var result = List[String]()
     var prev_end = 0
     var splits_done = 0
@@ -1300,10 +1302,12 @@ def split[
         if maxsplit != 0 and splits_done >= maxsplit:
             break
         ref m = matches[i]
-        result.append(String(text[byte = prev_end : m.start_idx]))
+        result.append(
+            String(StringSpan(unsafe_from_utf8=bytes[prev_end : m.start_idx]))
+        )
         prev_end = m.end_idx
         splits_done += 1
-    result.append(String(text[byte = prev_end : text.byte_length()]))
+    result.append(String(StringSpan(unsafe_from_utf8=bytes[prev_end:])))
     return result^
 
 
