@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The `flags` argument (PR #212)
+
+- **Every function takes `flags`**, as in `search("hello", text, flags=.IGNORE_CASE)`. `CompiledRegex` takes it too.
+- The flags are `Flags.IGNORE_CASE`, `Flags.MULTILINE` and `Flags.DOT_ALL`, and `|` joins them. They do the same as `(?i)`, `(?m)` and `(?s)`.
+- In the compile-time API it is a parameter: `search["hello", .IGNORE_CASE](text)`.
+
 ### Classes with non-ASCII characters (PR #211)
 
 - **`[áé]`, `[^ñ]` and ranges such as `[а-я]`** work, and mean the same as in Python. They used to raise an error.

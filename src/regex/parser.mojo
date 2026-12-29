@@ -1,4 +1,5 @@
 from regex.aliases import char, is_word_byte
+from regex.flags import Flags
 from regex.lexer import scan
 from regex.tokens import Token
 from regex.ast import (
@@ -26,22 +27,6 @@ comptime WORD_CLASS = "a-zA-Z0-9_"
 comptime SPACE_CLASS = " \t\n\r\f\v"
 
 
-struct Flags(TrivialRegisterPassable):
-    """The modes that `(?i)`, `(?m)` and `(?s)` turn on."""
-
-    var ignore_case: Bool
-    """Whether ASCII letters match in both cases."""
-    var multiline: Bool
-    """Whether `^` and `$` match at every line."""
-    var dot_all: Bool
-    """Whether `.` matches a newline."""
-
-    def __init__(out self):
-        self.ignore_case = False
-        self.multiline = False
-        self.dot_all = False
-
-
 def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
     """Read the flags of `(?im)` or `(?i-m:...)`, after its `(?`.
 
@@ -53,22 +38,27 @@ def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
         The number of bytes before the `)` or `:`, or 0 if it is other syntax.
     """
     var length = 0
-    var turned_on = Flags()
-    var turned_off = Flags()
+    var turned_on = Flags.NONE
+    var turned_off = Flags.NONE
     var is_off = False
     while length < len(syntax):
-        var c = Int(syntax[length])
-        ref changed = turned_off if is_off else turned_on
-        if c == char["i"]:
-            changed.ignore_case = True
-        elif c == char["m"]:
-            changed.multiline = True
-        elif c == char["s"]:
-            changed.dot_all = True
-        elif c == char["-"] and not is_off:
-            is_off = True
+        var flag: Flags
+        match Int(syntax[length]):
+            case == char["i"]:
+                flag = .IGNORE_CASE
+            case == char["m"]:
+                flag = .MULTILINE
+            case == char["s"]:
+                flag = .DOT_ALL
+            case == char["-"] if not is_off:
+                is_off = True
+                flag = .NONE
+            case _:
+                break
+        if is_off:
+            turned_off = turned_off | flag
         else:
-            break
+            turned_on = turned_on | flag
         length += 1
     if length == 0:
         return 0
@@ -76,20 +66,10 @@ def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
     if (
         (end != char[":"] and (end != char[")"] or is_off))
         or Int(syntax[length - 1]) == char["-"]
-        or (turned_on.ignore_case and turned_off.ignore_case)
-        or (turned_on.multiline and turned_off.multiline)
-        or (turned_on.dot_all and turned_off.dot_all)
+        or turned_on.bits & turned_off.bits != 0
     ):
         raise Error("Unsupported flags in the pattern")
-    flags.ignore_case = (
-        flags.ignore_case or turned_on.ignore_case
-    ) and not turned_off.ignore_case
-    flags.multiline = (
-        flags.multiline or turned_on.multiline
-    ) and not turned_off.multiline
-    flags.dot_all = (
-        flags.dot_all or turned_on.dot_all
-    ) and not turned_off.dot_all
+    flags = Flags((flags | turned_on).bits & ~turned_off.bits)
     return length
 
 
@@ -203,7 +183,7 @@ def _literal(token: Token) -> ASTNode:
 def _literal(token: Token, flags: Flags) -> ASTNode:
     """Create the node for a one-byte literal, in both cases if needed."""
     var lower = token.char | 0x20
-    if flags.ignore_case and char["a"] <= lower <= char["z"]:
+    if Flags.IGNORE_CASE in flags and char["a"] <= lower <= char["z"]:
         return RangeElement(String("[", chr(lower - 32), chr(lower), "]"))
     return _literal(token)
 
@@ -288,7 +268,7 @@ def parse_token_list(
                 else:
                     elem = _literal(token, flags)
             case .wildcard:
-                if flags.dot_all:
+                if Flags.DOT_ALL in flags:
                     elem = _negated_class("")
                 else:
                     elem = WildcardElement()
@@ -319,7 +299,7 @@ def parse_token_list(
                 match token.type:
                     case .end:
                         # `\\Z` gives the same kind of token
-                        if flags.multiline and token.char == char["$"]:
+                        if Flags.MULTILINE in flags and token.char == char["$"]:
                             elements.append(ASTNode(NodeKind.line_end))
                         else:
                             elements.append(EndElement())
@@ -328,7 +308,7 @@ def parse_token_list(
                     case .not_word_boundary:
                         elements.append(WordBoundaryElement(False))
                     case _:
-                        if flags.multiline and token.char == char["^"]:
+                        if Flags.MULTILINE in flags and token.char == char["^"]:
                             elements.append(ASTNode(NodeKind.line_start))
                         else:
                             elements.append(StartElement())
@@ -415,7 +395,7 @@ def _parse_bracket(
         positive_logic = False
         i += 1
 
-    # Bytes from 128 are only here for `\\D`, `\\W` and `\\S`, which have them all
+    # Bytes from 128 are only here for `\D`, `\W` and `\S`, which have them all
     var members = List[Bool](length=256, fill=False)
     var non_ascii = List[CharacterRange]()
     while i < len(tokens) and tokens[i].type != .right_bracket:
@@ -462,7 +442,7 @@ def _parse_bracket(
     if i >= len(tokens):
         raise Error("Missing closing ']'.")
 
-    if flags.ignore_case:
+    if Flags.IGNORE_CASE in flags:
         for c in range(char["a"], char["z"] + 1):
             var is_member = members[c] or members[c - 32]
             members[c] = is_member
@@ -669,7 +649,7 @@ def _parse_group(
     return group^
 
 
-def parse(pattern: String) raises -> ASTNode:
+def parse(pattern: String, flags: Flags = .NONE) raises -> ASTNode:
     """Parses a regular expression.
 
     Parses a regex and returns the corresponding AST.
@@ -677,13 +657,14 @@ def parse(pattern: String) raises -> ASTNode:
 
     Args:
         pattern: A regular expression pattern string.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The root node of the regular expression's AST.
     """
     var tokens = scan(pattern)
     var names: List[String] = [""]  # Group 0, the whole match
-    var flags = Flags()
+    var all_flags = flags
     var start = 0
     while (
         start + 3 < len(tokens)
@@ -692,13 +673,15 @@ def parse(pattern: String) raises -> ASTNode:
         and tokens[start + 1].start_pos == tokens[start].start_pos + 1
     ):
         # Flags for all the pattern
-        var with_these = flags
+        var with_these = all_flags
         var syntax = pattern.as_bytes()[tokens[start].start_pos + 2 :]
         var length = _read_flags(syntax, with_these)
         if length == 0 or Int(syntax[length]) != char[")"]:
             break
-        flags = with_these
+        all_flags = with_these
         start += 3 + length
-    var parsed = parse_token_list(pattern, Span(tokens)[start:], names, flags)
+    var parsed = parse_token_list(
+        pattern, Span(tokens)[start:], names, all_flags
+    )
     # The root is an RE node wrapping the parsed GROUP or OR
     return ASTNode(NodeKind.root, children=[parsed^], min=0, max=0)

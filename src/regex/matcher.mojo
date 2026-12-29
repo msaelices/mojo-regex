@@ -20,6 +20,7 @@ from regex.aliases import (
 from regex.ast import ASTNode, NodeKind, group_names, has_non_ascii
 from regex.matching import Captures, Match, MatchList, find_group
 from regex.dfa import DFAEngine, compile_dfa_pattern
+from regex.flags import Flags
 from regex.lazy_dfa import LazyDFA
 from regex.program import Program, compile_ast, match_groups
 from regex.simd_ops import simd_find_byte, simd_search
@@ -444,14 +445,17 @@ struct HybridMatcher(Copyable):
     """Literal to locate matches with in `match_all`: memchr finds it, and the
     lazy DFA only runs from the few starts at the right distance."""
 
-    def __init__(out self, pattern: String) raises:
+    def __init__(out self, pattern: String, flags: Flags = .NONE) raises:
         """Compile the pattern.
 
         Args:
             pattern: Regex pattern string to compile.
+            flags: The flags for all the pattern.
         """
         # Early optimization: Check for wildcard match any pattern (.*)
-        self.is_wildcard_match_any = _is_wildcard_match_any(pattern)
+        self.is_wildcard_match_any = (
+            _is_wildcard_match_any(pattern) and Flags.DOT_ALL not in flags
+        )
 
         # Fast path: Skip all expensive operations for .* pattern
         if self.is_wildcard_match_any:
@@ -466,7 +470,7 @@ struct HybridMatcher(Copyable):
             self.lazy_dfa_matcher = LazyDFAMatcher(dummy_ast)
             return
 
-        var ast = parse(pattern)
+        var ast = parse(pattern, flags)
 
         self.lazy_dfa_matcher = LazyDFAMatcher(ast)
         ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
@@ -651,6 +655,8 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     """The hybrid matcher instance for this compiled regex."""
     var pattern: String
     """The original regex pattern string."""
+    var flags: Flags
+    """The flags it was compiled with, besides those in the pattern."""
     var _fixed_sub_total_width: Int
     """For patterns matching a sequence of fixed-width `(\\d{N})`
     capture groups (with optional fixed-byte literal separators): the
@@ -669,14 +675,16 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
     validate-and-emit fast path in `sub()`. False patterns keep the
     DFA match_next + offset-slicing path."""
 
-    def __init__(out self, pattern: String) raises:
+    def __init__(out self, pattern: String, flags: Flags = .NONE) raises:
         """Compile a regex pattern with automatic optimization.
 
         Args:
             pattern: Regex pattern string.
+            flags: The flags for all the pattern.
         """
         self.pattern = pattern
-        self.matcher = HybridMatcher(pattern)
+        self.flags = flags
+        self.matcher = HybridMatcher(pattern, flags)
         self._fixed_sub_total_width = -1
         self._fixed_sub_num_groups = 0
         self._fixed_sub_offsets = Array[Int, 10](fill=0)
@@ -688,6 +696,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """Copy constructor, written by hand to allow implicit copies."""
         self.matcher = copy.matcher.copy()
         self.pattern = copy.pattern
+        self.flags = copy.flags
         self._fixed_sub_total_width = copy._fixed_sub_total_width
         self._fixed_sub_num_groups = copy._fixed_sub_num_groups
         self._fixed_sub_offsets = copy._fixed_sub_offsets.copy()
@@ -702,7 +711,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         literal separators, enabling an additional whole-text-match
         fast path that validates digits and emits the template
         without any engine dispatch."""
-        var ast = parse(self.pattern)
+        var ast = parse(self.pattern, self.flags)
         if ast.get_child(0).type != .group:
             return
 
@@ -1135,8 +1144,14 @@ def _get_last_sub_cache() -> Pointer[_LastSubCache, MutUntrackedOrigin]:
         abort[prefix="ERROR:"](String(e))
 
 
+@always_inline
+def _cache_key(pattern_hash: UInt64, flags: Flags) -> UInt64:
+    """Return the key of a pattern in the cache. The cache checks the flags."""
+    return pattern_hash ^ UInt64(flags.bits)
+
+
 def _compile_and_cache(
-    pattern: StringSpan,
+    pattern: StringSpan, flags: Flags = .NONE
 ) raises -> Pointer[CompiledRegex, MutUntrackedOrigin]:
     """Compile a regex pattern and return a pointer into the global cache.
 
@@ -1145,13 +1160,14 @@ def _compile_and_cache(
     must not store this pointer past the current call, as a hash collision
     or `clear_regex_cache()` can drop the pattern: see `_compile_shared`.
     """
-    return _compile_and_cache_with_key(pattern, hash(pattern))
+    return _compile_and_cache_with_key(pattern, hash(pattern), flags)
 
 
 @always_inline
 def _compile_and_cache_with_key(
     pattern: StringSpan,
-    key: UInt64,
+    pattern_hash: UInt64,
+    flags: Flags,
 ) raises -> Pointer[CompiledRegex, MutUntrackedOrigin]:
     """Variant of `_compile_and_cache` that takes a precomputed hash.
 
@@ -1159,16 +1175,17 @@ def _compile_and_cache_with_key(
     with the same `StaticString` pattern skip the `hash()` call
     entirely."""
     var regex_cache_ptr = _get_regex_cache()
+    var key = _cache_key(pattern_hash, flags)
 
     if key in regex_cache_ptr[]:
         try:
             ref cached = regex_cache_ptr[][key][]
-            if cached.pattern == pattern:
+            if cached.flags == flags and cached.pattern == pattern:
                 return Pointer(to=cached)
         except:
             pass
 
-    var compiled = CompiledRegex(String(pattern))
+    var compiled = CompiledRegex(String(pattern), flags)
     try:
         regex_cache_ptr[][key] = ArcPointer(compiled^)
         return Pointer(to=regex_cache_ptr[][key][])
@@ -1180,23 +1197,28 @@ def _compile_and_cache_with_key(
         raise e
 
 
-def compile_regex(pattern: StringSpan) raises -> CompiledRegex:
+def compile_regex(
+    pattern: StringSpan, flags: Flags = .NONE
+) raises -> CompiledRegex:
     """Compile a regex pattern with caching for repeated use.
 
     Args:
         pattern: Regex pattern.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         Compiled regex object ready for matching.
     """
-    return _compile_and_cache(pattern)[]
+    return _compile_and_cache(pattern, flags)[]
 
 
-def _compile_shared(pattern: StringSpan) raises -> ArcPointer[CompiledRegex]:
+def _compile_shared(
+    pattern: StringSpan, flags: Flags
+) raises -> ArcPointer[CompiledRegex]:
     """Like `_compile_and_cache`, for a use that outlives the cache entry."""
-    var key = hash(pattern)
-    _ = _compile_and_cache_with_key(pattern, key)
-    return _get_regex_cache()[][key]
+    var pattern_hash = hash(pattern)
+    _ = _compile_and_cache_with_key(pattern, pattern_hash, flags)
+    return _get_regex_cache()[][_cache_key(pattern_hash, flags)]
 
 
 def clear_regex_cache():
@@ -1208,40 +1230,46 @@ def clear_regex_cache():
 # High-level convenience functions that match Python's re module interface
 def search[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> Optional[Match[O]]:
     """Search for pattern in text (equivalent to re.search in Python).
 
     Args:
         pattern: Regex pattern.
         text: Text to search in.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         Optional Match if found.
     """
-    var compiled_ptr = _compile_and_cache(pattern)
+    var compiled_ptr = _compile_and_cache(pattern, flags)
     return compiled_ptr[].match_next(text)
 
 
 def full_match[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> Optional[Match[O]]:
     """Match the whole text (equivalent to re.fullmatch in Python).
 
     Args:
         pattern: The regex pattern to match.
         text: The text to match.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The match if the pattern can match all the text.
     """
-    return _compile_and_cache(pattern)[].full_match(text)
+    return _compile_and_cache(pattern, flags)[].full_match(text)
 
 
 def find_iter[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> MatchIterator[
-    ImmUntrackedOrigin, O
-]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> MatchIterator[ImmUntrackedOrigin, O]:
     """Iterate over the matches in text (equivalent to re.finditer).
 
     Every match is found when the iterator gets to it. `find_all` is faster to
@@ -1250,11 +1278,12 @@ def find_iter[
     Args:
         pattern: The regex pattern to search for.
         text: The text to search in.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         An iterator of `Match`.
     """
-    var regex = _compile_shared(pattern)
+    var regex = _compile_shared(pattern, flags)
     # SAFETY: the iterator keeps the pattern alive.
     var regex_ptr: ImmPointer[CompiledRegex, _] = Pointer(to=regex[])
     var untracked = regex_ptr.unsafe_origin_cast[ImmUntrackedOrigin]()
@@ -1263,24 +1292,27 @@ def find_iter[
 
 def captures_iter[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> CapturesIterator[
-    ImmUntrackedOrigin, O
-]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> CapturesIterator[ImmUntrackedOrigin, O]:
     """Iterate over the matches in text, with their capture groups.
 
     Args:
         pattern: The regex pattern to search for.
         text: The text to search in.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         An iterator of `Captures`.
     """
-    return CapturesIterator(find_iter(pattern, text))
+    return CapturesIterator(find_iter(pattern, text, flags))
 
 
 def captures[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Captures[O]]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> Optional[Captures[O]]:
     """Search for pattern in text, and get its capture groups.
 
     It is what `re.search` does in Python. `search` is much faster, but it
@@ -1289,34 +1321,41 @@ def captures[
     Args:
         pattern: The regex pattern to search for.
         text: The text to search in.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The groups of the first match, or None if there is no match.
     """
-    return _compile_and_cache(pattern)[].captures(text)
+    return _compile_and_cache(pattern, flags)[].captures(text)
 
 
 def find_all[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> MatchList[O]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> MatchList[O]:
     """Find all matches of pattern in text (equivalent to re.findall in Python).
 
     Args:
         pattern: Regex pattern.
         text: Text to search in.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         Matches container with all matches found.
     """
-    var compiled_ptr = _compile_and_cache(pattern)
+    var compiled_ptr = _compile_and_cache(pattern, flags)
     return compiled_ptr[].match_all(text)
 
 
 def split[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O], maxsplit: Int = 0) raises -> List[
-    String
-]:
+](
+    pattern: StringSpan,
+    text: StringSpan[O],
+    maxsplit: Int = 0,
+    flags: Flags = .NONE,
+) raises -> List[String]:
     """Split `text` by the occurrences of `pattern` (equivalent to re.split).
 
     The text between successive non-overlapping matches is returned as a
@@ -1332,12 +1371,13 @@ def split[
             text is returned unsplit as the final element. A negative
             value performs no split at all (matching Python's `re.split`),
             returning the whole text as a single element.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The list of substrings between matches.
     """
-    var matches = find_all(pattern, text)
-    # Matches can split a character, and slicing the text there would abort
+    var matches = find_all(pattern, text, flags)
+    # SAFETY: matches start and end at whole characters.
     var bytes = text.as_bytes()
     var result = List[String]()
     var prev_end = 0
@@ -1357,17 +1397,20 @@ def split[
 
 def match_first[
     O: ImmOrigin
-](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
+](
+    pattern: StringSpan, text: StringSpan[O], flags: Flags = .NONE
+) raises -> Optional[Match[O]]:
     """Match pattern at beginning of text (equivalent to re.match in Python).
 
     Args:
         pattern: Regex pattern.
         text: Text to match against.
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         Optional Match if pattern matches at start of text.
     """
-    var compiled_ptr = _compile_and_cache(pattern)
+    var compiled_ptr = _compile_and_cache(pattern, flags)
     var result = compiled_ptr[].match_first(text, 0)
 
     # Python's re.match only succeeds if match starts at position 0
@@ -1746,6 +1789,7 @@ def sub(
     repl: StringSpan,
     text: StringSpan,
     count: Int = 0,
+    flags: Flags = .NONE,
 ) raises -> String:
     """Replace occurrences of pattern in text with repl (equivalent to re.sub).
 
@@ -1757,6 +1801,7 @@ def sub(
         repl: Replacement string, which may have group references.
         text: Text to search and replace in.
         count: Maximum number of replacements (0 means replace all).
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         New string with replacements applied.
@@ -1777,7 +1822,7 @@ def sub(
         cache[].pattern_len = pattern_len
         cache[].pattern_hash = pattern_hash
 
-    var compiled_ptr = _compile_and_cache_with_key(pattern, pattern_hash)
+    var compiled_ptr = _compile_and_cache_with_key(pattern, pattern_hash, flags)
 
     if cache[].repl != repl:
         # Cache miss: parse into the cache slot directly so the template
@@ -1805,7 +1850,11 @@ def sub(
 def sub[
     F: def[O: ImmOrigin](Captures[O]) raises -> String
 ](
-    pattern: StringSpan, repl: F, text: StringSpan, count: Int = 0
+    pattern: StringSpan,
+    repl: F,
+    text: StringSpan,
+    count: Int = 0,
+    flags: Flags = .NONE,
 ) raises -> String:
     """Replace every match with what a function returns for it.
 
@@ -1814,15 +1863,20 @@ def sub[
         repl: Function that gets the `Captures` of the match.
         text: Text to search and replace in.
         count: Maximum number of replacements (0 means replace all).
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         New string with replacements applied.
     """
-    return subn(pattern, repl, text, count)[0]
+    return subn(pattern, repl, text, count, flags)[0]
 
 
 def subn(
-    pattern: StringSpan, repl: StringSpan, text: StringSpan, count: Int = 0
+    pattern: StringSpan,
+    repl: StringSpan,
+    text: StringSpan,
+    count: Int = 0,
+    flags: Flags = .NONE,
 ) raises -> Tuple[String, Int]:
     """Do the same as `sub`, and count the replacements.
 
@@ -1831,17 +1885,22 @@ def subn(
         repl: Replacement string, as in `sub`.
         text: Text to search and replace in.
         count: Maximum number of replacements (0 means replace all).
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The new string and the number of replacements.
     """
-    return _compile_and_cache(pattern)[].subn(repl, text, count)
+    return _compile_and_cache(pattern, flags)[].subn(repl, text, count)
 
 
 def subn[
     F: def[O: ImmOrigin](Captures[O]) raises -> String
 ](
-    pattern: StringSpan, repl: F, text: StringSpan, count: Int = 0
+    pattern: StringSpan,
+    repl: F,
+    text: StringSpan,
+    count: Int = 0,
+    flags: Flags = .NONE,
 ) raises -> Tuple[String, Int]:
     """Do the same as `sub`, and count the replacements.
 
@@ -1850,12 +1909,13 @@ def subn[
         repl: Function that gets the `Captures` of the match.
         text: Text to search and replace in.
         count: Maximum number of replacements (0 means replace all).
+        flags: The flags for all the pattern, besides those in it.
 
     Returns:
         The new string and the number of replacements.
     """
     # The function can use other patterns, or clear the cache
-    var regex = _compile_shared(pattern)
+    var regex = _compile_shared(pattern, flags)
     return regex[].subn(repl, text, count)
 
 

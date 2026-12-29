@@ -1,3 +1,4 @@
+from .flags import Flags
 from .matcher import (
     captures,
     captures_iter,
