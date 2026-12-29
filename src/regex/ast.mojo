@@ -22,6 +22,10 @@ enum NodeKind(Writable):
     """The `^` anchor."""
     case end
     """The `$` anchor."""
+    case line_start
+    """`^` in multiline mode."""
+    case line_end
+    """`$` in multiline mode."""
     case word_boundary
     """`\\b`, or `\\B` with negative logic."""
     case alternation

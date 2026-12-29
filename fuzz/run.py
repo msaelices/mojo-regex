@@ -31,8 +31,10 @@ CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            r"[\141-\143]", r"[\u0061-c]", r"[^\61]"]
 QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
                "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
-BOUNDARIES = [r"\b", r"\b", r"\B"]
-TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A",
+BOUNDARIES = [r"\b", r"\b", r"\B", "(?m:^)", "(?m:$)"]
+FLAGS = ["(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
+FLAG_GROUPS = ["(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
+TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A", "B", "C",
         "x", "ñ", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
 
@@ -52,6 +54,8 @@ def compile_re(pattern):
 def gen_atom(rng, depth):
     roll = rng.random()
     if depth and roll < 0.25:
+        if rng.random() < 0.2:
+            return rng.choice(FLAG_GROUPS) % gen_alternation(rng, depth - 1)
         group = rng.choice(["(%s)", "(%s)", "(?P<NAME>%s)", "(?:%s)", "(?:%s)"])
         group = group.replace("NAME", "g%08d" % rng.randrange(10**8))
         return group % gen_alternation(rng, depth - 1)
@@ -103,6 +107,8 @@ def gen_cases(seed, count):
             pattern = rng.choice(["^", r"\A"]) + pattern
         if rng.random() < 0.12:
             pattern += rng.choice(["$", r"\Z"])
+        if rng.random() < 0.2:
+            pattern = rng.choice(FLAGS) + pattern
         for _ in range(2):
             # `\B` does not match an empty text in `re` before Python 3.14
             shortest = 1 if r"\B" in pattern else 0
@@ -118,7 +124,8 @@ def expected(pattern, text):
     Two differences are intended: `$` only matches at the very end, like
     `\\Z`, and after an empty match the search resumes one byte later.
     """
-    if pattern.endswith("$"):
+    flags = re.match(r"(\(\?[ims]+\))*", pattern)[0]
+    if pattern.endswith("$") and "m" not in flags:
         pattern = pattern[:-1] + r"\Z"
     compiled = compile_re(pattern)
     data = text.encode()

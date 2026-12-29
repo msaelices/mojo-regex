@@ -217,7 +217,7 @@ def test_sub_with_groups() raises:
 def test_unsupported_syntax_raises() raises:
     var patterns: List[String] = [
         "(a)\\1",
-        "(?i)a",
+        "(?x)a",
         "(?P<>a)",
         "(?P<1n>a)",
         "(?P<a-b>a)",

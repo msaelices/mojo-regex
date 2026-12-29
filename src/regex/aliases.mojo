@@ -23,6 +23,22 @@ def is_word_byte(c: Int) -> Bool:
     )
 
 
+comptime OTHER_BYTE = 0
+"""The kind of a byte that is not one of the next two."""
+comptime WORD_BYTE = 1
+"""The kind of a byte that `\\w` matches."""
+comptime NEWLINE_BYTE = 2
+"""The kind of a newline."""
+
+
+@always_inline
+def byte_kind(c: Int) -> Int:
+    """Classify a byte by what `\\b` and the multiline `^` and `$` look at."""
+    if is_word_byte(c):
+        return WORD_BYTE
+    return NEWLINE_BYTE if c == char["\n"] else OTHER_BYTE
+
+
 @always_inline
 def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
     """Check if `\\b` matches at a position of the text."""
