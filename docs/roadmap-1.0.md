@@ -29,13 +29,13 @@ without changing the result of any pattern that works today.
 
 These have to be settled before the freeze.
 
-**1. Capture groups.** Done after 0.23.0, with `captures()`. It is a separate
+**1. Capture groups.** Done in 0.24.0, with `captures()`. It is a separate
 function because finding the groups takes about 20 times longer than finding
 the match, so `search` would be slower for everybody. `Match` can't find them
 on demand either: it would need a pointer to the compiled pattern, which lives
 in a cache that can move it or drop it.
 
-**2. Named groups.** Done after 0.23.0, as `(?P<name>...)` and `(?<name>...)`.
+**2. Named groups.** Done in 0.24.0, as `(?P<name>...)` and `(?<name>...)`.
 
 **3. Flags.** There is no mechanism for them.
 
@@ -64,12 +64,12 @@ a split.
 them, so they are slower than the patterns that the eager DFA takes, and the
 compile-time API falls back to the runtime engine.
 
-**9. Smaller escapes.** Done after 0.23.0: `\A`, `\Z`, `\uXXXX`, octal escapes
+**9. Smaller escapes.** Done in 0.24.0: `\A`, `\Z`, `\uXXXX`, octal escapes
 and comments `(?#...)`.
 
 ### Missing functions
 
-**10. The rest of the functions of `re`.** Done after 0.23.0: `full_match`,
+**10. The rest of the functions of `re`.** Done in 0.24.0: `full_match`,
 `find_iter`, `captures_iter`, `escape`, `subn`, and `sub` with a function as the
 replacement, which gets a `Captures`.
 

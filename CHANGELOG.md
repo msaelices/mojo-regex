@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.24.0 (2026-12-29)
 
 ### Smaller escapes, and a crash in `split` (PR #207)
 
