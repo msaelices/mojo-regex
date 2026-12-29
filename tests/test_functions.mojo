@@ -11,15 +11,15 @@ from regex import (
     captures_iter,
     escape,
     findall,
-    finditer,
-    fullmatch,
+    find_iter,
+    full_match,
     sub,
     subn,
 )
 from regex.matcher import CompiledRegex, clear_regex_cache
 
 
-def test_fullmatch() raises:
+def test_full_match() raises:
     var cases: List[Tuple[String, String, Bool]] = [
         ("\\d+", "123", True),
         ("\\d+", "123a", False),
@@ -42,50 +42,50 @@ def test_fullmatch() raises:
     for case_ in cases:
         # The second time, everything is already compiled
         for _ in range(2):
-            var found = fullmatch(case_[0], case_[1])
+            var found = full_match(case_[0], case_[1])
             assert_equal(Bool(found), case_[2], case_[0])
             if case .some(m) = found:
                 assert_equal(m.get_match_text(), case_[1])
 
 
-def test_fullmatch_from_a_position() raises:
+def test_full_match_from_a_position() raises:
     var regex = CompiledRegex("a|ab")
-    assert_true(regex.fullmatch("xab", 1))
-    assert_false(regex.fullmatch("xab"))
-    assert_false(regex.fullmatch("xab", 4))
-    assert_false(CompiledRegex("a*").fullmatch("a", 2))
+    assert_true(regex.full_match("xab", 1))
+    assert_false(regex.full_match("xab"))
+    assert_false(regex.full_match("xab", 4))
+    assert_false(CompiledRegex("a*").full_match("a", 2))
 
 
-def test_fullmatch_in_a_copy() raises:
+def test_full_match_in_a_copy() raises:
     var regex = CompiledRegex("a|ab")
-    assert_true(regex.fullmatch("ab"))
+    assert_true(regex.full_match("ab"))
     var copy = regex
-    assert_true(copy.fullmatch("ab"))
-    assert_false(copy.fullmatch("abc"))
+    assert_true(copy.full_match("ab"))
+    assert_false(copy.full_match("abc"))
 
 
-def test_finditer() raises:
+def test_find_iter() raises:
     var words = List[String]()
-    for m in finditer("[a-z]+", "one, two three"):
+    for m in find_iter("[a-z]+", "one, two three"):
         words.append(String(m.get_match_text()))
     assert_equal(words, ["one", "two", "three"])
 
 
-def test_finditer_is_findall() raises:
+def test_find_iter_is_findall() raises:
     for pattern in ["a*", "", ".*", "a", "^a", "b$", "\\b", "x", "a.*", ".*b"]:
         for text in ["", "a", "aab ab\nba", "ñab"]:
             var matches = findall(pattern, text)
             var count = 0
-            for m in finditer(pattern, text):
+            for m in find_iter(pattern, text):
                 assert_equal(m.start_idx, matches[count].start_idx)
                 assert_equal(m.end_idx, matches[count].end_idx)
                 count += 1
             assert_equal(count, len(matches), pattern)
 
 
-def test_finditer_while_the_cache_changes() raises:
+def test_find_iter_while_the_cache_changes() raises:
     var count = 0
-    for m in finditer("(\\w)\\w*", "one two three"):
+    for m in find_iter("(\\w)\\w*", "one two three"):
         clear_regex_cache()
         for i in range(20):
             _ = findall(String(m.get_match_text(), i), "x")
@@ -93,10 +93,10 @@ def test_finditer_while_the_cache_changes() raises:
     assert_equal(count, 3)
 
 
-def test_finditer_of_a_compiled_regex() raises:
+def test_find_iter_of_a_compiled_regex() raises:
     var regex = CompiledRegex("\\d")
     var total = 0
-    for m in regex.finditer("1a2b3"):
+    for m in regex.find_iter("1a2b3"):
         total += Int(m.get_match_text())
     assert_equal(total, 6)
 
@@ -185,7 +185,7 @@ def test_escape() raises:
     assert_equal(escape(""), "")
     var special = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"
     assert_equal(escape(special).byte_length(), 2 * special.byte_length())
-    assert_true(fullmatch(escape(special), special))
+    assert_true(full_match(escape(special), special))
 
 
 def main() raises:

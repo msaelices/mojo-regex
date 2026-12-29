@@ -737,10 +737,10 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         return self.matcher.match_next(text, start)
 
-    def fullmatch[
+    def full_match[
         O: ImmOrigin
     ](self, text: StringSpan[O], start: Int = 0) -> Optional[Match[O]]:
-        """Match the whole text. This is equivalent to re.fullmatch in Python.
+        """Match the whole text. This is equivalent to re.full_match in Python.
 
         Args:
             text: Input text to match.
@@ -751,7 +751,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         return self.matcher.match_full(text, start)
 
-    def finditer[
+    def find_iter[
         O: ImmOrigin
     ](self, text: StringSpan[O]) -> MatchIterator[origin_of(self), O]:
         """Iterate over the matches in text, finding each one when needed.
@@ -775,7 +775,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         Returns:
             An iterator of `Captures`.
         """
-        return CapturesIterator(self.finditer(text))
+        return CapturesIterator(self.find_iter(text))
 
     def match_all[
         O: ImmOrigin
@@ -1178,10 +1178,10 @@ def search[
     return compiled_ptr[].match_next(text)
 
 
-def fullmatch[
+def full_match[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> Optional[Match[O]]:
-    """Match the whole text (equivalent to re.fullmatch in Python).
+    """Match the whole text (equivalent to re.full_match in Python).
 
     Args:
         pattern: The regex pattern to match.
@@ -1190,15 +1190,15 @@ def fullmatch[
     Returns:
         The match if the pattern can match all the text.
     """
-    return _compile_and_cache(pattern)[].fullmatch(text)
+    return _compile_and_cache(pattern)[].full_match(text)
 
 
-def finditer[
+def find_iter[
     O: ImmOrigin
 ](pattern: StringSpan, text: StringSpan[O]) raises -> MatchIterator[
     ImmUntrackedOrigin, O
 ]:
-    """Iterate over the matches in text (equivalent to re.finditer).
+    """Iterate over the matches in text (equivalent to re.find_iter).
 
     Every match is found when the iterator gets to it. `findall` is faster to
     get all of them.
@@ -1231,7 +1231,7 @@ def captures_iter[
     Returns:
         An iterator of `Captures`.
     """
-    return CapturesIterator(finditer(pattern, text))
+    return CapturesIterator(find_iter(pattern, text))
 
 
 def captures[

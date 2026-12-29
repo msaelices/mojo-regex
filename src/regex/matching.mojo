@@ -96,7 +96,7 @@ struct Captures[origin: ImmOrigin](Copyable, Movable):
         """Return the text of every group, from group 1."""
         return [self.group(i) for i in range(1, len(self._names[]))]
 
-    def groupdict(
+    def group_dict(
         self,
     ) raises -> Dict[String, Optional[StringSpan[Self.origin]]]:
         """Return the text of the groups that have a name."""

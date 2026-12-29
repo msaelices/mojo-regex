@@ -130,12 +130,12 @@ print(m.span(2))           # (8, 10)
 print(sub("(?P<year>\\d{4})-(\\d{2})", "\\2/\\g<year>", "2026-12"))  # 12/2026
 ```
 
-`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `groupdict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
+`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `group_dict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
 
 ## More functions of `re`
 
-- `fullmatch(pattern, text)` only matches if the pattern takes the whole text.
-- `finditer(pattern, text)` finds the matches one by one, as a `for` loop asks for them. `captures_iter` does the same with their groups. `findall` is faster to get all of them.
+- `full_match(pattern, text)` only matches if the pattern takes the whole text.
+- `find_iter(pattern, text)` finds the matches one by one, as a `for` loop asks for them. `captures_iter` does the same with their groups. `findall` is faster to get all of them.
 - `subn` does the same as `sub`, and returns the number of replacements too.
 - `escape(text)` returns a pattern that matches exactly that text.
 

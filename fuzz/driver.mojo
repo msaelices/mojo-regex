@@ -13,8 +13,8 @@ from regex import (
     captures_iter,
     escape,
     findall,
-    finditer,
-    fullmatch,
+    find_iter,
+    full_match,
     match_first,
     search,
     sub,
@@ -49,7 +49,7 @@ def _check_iterators(pattern: String, text: String) raises -> Bool:
     """Check that the iterators find the same as `findall`."""
     var matches = findall(pattern, text)
     var count = 0
-    for m in finditer(pattern, text):
+    for m in find_iter(pattern, text):
         if (
             count == len(matches)
             or m.start_idx != matches[count].start_idx
@@ -88,10 +88,10 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         if subn(pattern, "#", text)[1] != len(matches):
             out += " subn() disagrees with findall()"
         if not _check_iterators(pattern, text):
-            out += " finditer() disagrees with findall()"
-        if not CompiledRegex(escape(text)).fullmatch(text):
+            out += " find_iter() disagrees with findall()"
+        if not CompiledRegex(escape(text)).full_match(text):
             out += " escape() is wrong"
-        if case .some(m) = fullmatch(pattern, text):
+        if case .some(m) = full_match(pattern, text):
             out.write(" U", m.end_idx)
         var first = match_first(pattern, text)
         if case .some(m) = first:
@@ -101,7 +101,7 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
                 out += " C"
                 for i in range(len(groups.groups()) + 1):
                     out.write(groups.start(i), ",", groups.end(i), ";")
-                for entry in groups.groupdict().items():
+                for entry in groups.group_dict().items():
                     var length = -1
                     if case .some(value) = entry.value:
                         length = value.byte_length()

@@ -69,8 +69,8 @@ compile-time API falls back to the runtime engine.
 
 ### Missing functions
 
-**10. The rest of the functions of `re`.** Done after 0.23.0: `fullmatch`,
-`finditer`, `captures_iter`, `escape`, `subn`, and `sub` with a function as the
+**10. The rest of the functions of `re`.** Done after 0.23.0: `full_match`,
+`find_iter`, `captures_iter`, `escape`, `subn`, and `sub` with a function as the
 replacement, which gets a `Captures`.
 
 ### Packaging
