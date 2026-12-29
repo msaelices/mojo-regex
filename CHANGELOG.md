@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.25.0 (2026-12-29)
 
 ### The `flags` argument (PR #212)
 

@@ -84,7 +84,7 @@ The versions are a guide, not a contract.
 |---|---|
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
 | 0.24.0 | Items 1, 2, 9 and 10: `captures()`, named groups, missing functions, smaller escapes (done) |
-| 0.25.0 | Items 3 and 4: flags, and bytes or characters |
+| 0.25.0 | Items 3 and 4: flags, characters instead of bytes, and non-ASCII classes (done) |
 | 1.0.0 | API freeze, after the above have been in use for a cycle |
 
 `regex.comptime_regex` has to be declared stable or experimental at the freeze.
