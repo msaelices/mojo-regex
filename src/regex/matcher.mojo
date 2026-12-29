@@ -126,9 +126,12 @@ def _match_width(node: ASTNode) -> Tuple[Int, Int]:
             )
         case .start | .end | .line_start | .line_end | .word_boundary:
             return (0, 0)
+        case .wildcard:
+            lo = 1
+            hi = 4  # The longest character in UTF-8
         case _:
             lo = 1
-            hi = 1
+            hi = 1 if node.positive_logic else 4
     if hi == 0:
         return (0, 0)
     return (lo * node.min, -1 if hi == -1 or node.max == -1 else hi * node.max)

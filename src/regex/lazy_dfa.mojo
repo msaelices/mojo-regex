@@ -10,6 +10,7 @@ from std.sys import size_of
 
 from regex.aliases import (
     byte_kind,
+    is_inside_character,
     NEWLINE_BYTE,
     OTHER_BYTE,
     slice_from_ptr,
@@ -295,6 +296,8 @@ struct LazyDFA(Copyable, Movable):
             return None
 
         for try_pos in range(start, text_len + 1):
+            if is_inside_character(text, try_pos):
+                continue
             var result = self._run_lazy(text, try_pos)
             if result:
                 return result
@@ -330,6 +333,9 @@ struct LazyDFA(Copyable, Movable):
             return matches^
 
         while pos <= text_len:
+            if is_inside_character(text, pos):
+                pos += 1
+                continue
             var result = self._run_lazy(text, pos)
             if case .some(m) = result:
                 matches.append(m)

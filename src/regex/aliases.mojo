@@ -40,6 +40,15 @@ def byte_kind(c: Int) -> Int:
 
 
 @always_inline
+def is_inside_character(text: StringSpan, pos: Int) -> Bool:
+    """Check if a position splits a UTF-8 character, so no match starts there.
+    """
+    return pos < text.byte_length() and (
+        Int(text.unsafe_ptr()[unsafe_offset=pos]) & 0xC0 == 0x80
+    )
+
+
+@always_inline
 def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
     """Check if `\\b` matches at a position of the text."""
     var bytes = text.unsafe_ptr()
