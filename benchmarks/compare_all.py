@@ -5,8 +5,9 @@ Usage, from the root of the repository, with `cargo` and `pixi` in the PATH:
 
     python3 benchmarks/compare_all.py
 
-It takes about 8 minutes. The languages take turns for ROUNDS rounds, and each
-benchmark keeps its median.
+It takes about 16 minutes. The languages take turns for ROUNDS rounds, and each
+benchmark keeps its best one. A laptop that gets hot slows down for some
+seconds, by up to 3 times, so there is also a pause before each run.
 """
 
 import json
@@ -18,10 +19,12 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
-ROUNDS = 3
+ROUNDS = 5
+COOLING_SECONDS = 20
 RESULTS = Path("benchmarks/results")
 PYTHON_BENCH = "benchmarks/python/bench_engine.py"
 # Closer than this counts as equal
@@ -55,13 +58,16 @@ def measure():
         rounds = {"Python": [], "Mojo": [], "Rust": []}
         for i in range(ROUNDS):
             print(f"round {i + 1} of {ROUNDS}", flush=True)
+            time.sleep(COOLING_SECONDS)
             rounds["Mojo"].append(table_times(run(mojo)))
+            time.sleep(COOLING_SECONDS)
             rounds["Python"].append(table_times(run(sys.executable, PYTHON_BENCH)))
+            time.sleep(COOLING_SECONDS)
             run(*rust, env=env)
             timings = json.loads(Path(rust_out).read_text())["results"]
             rounds["Rust"].append({n: t["time_ns"] for n, t in timings.items()})
     return {
-        language: {n: statistics.median(r[n] for r in runs) for n in runs[0]}
+        language: {n: min(r[n] for r in runs) for n in runs[0]}
         for language, runs in rounds.items()
     }
 
@@ -96,11 +102,11 @@ def report(times):
         f"- **Mojo**: mojo-regex {version}, Mojo {mojo}",
         f"- **Python**: CPython {platform.python_version()}, `re` module",
         f"- **Rust**: `regex` {crate}, `--release` with `-C target-cpu=native`",
-        "- **Methodology**: compiled regex, 500ms per benchmark, median of"
+        "- **Methodology**: compiled regex, 500ms per benchmark, best of"
         f" {ROUNDS} alternating rounds. The three run the same operation,"
         " pattern and text, and get the same number of matches.",
-        "- Mojo matches bytes. `re` and `regex` run with their defaults, which"
-        " support Unicode. With ASCII classes Rust is faster at `\\d` and `\\w`.",
+        "- In Mojo `\\d` and `\\w` are ASCII. `re` and `regex` run with their"
+        " defaults, which support Unicode. With ASCII classes Rust is faster at `\\d` and `\\w`.",
         "",
         "## Aggregate",
         "",
