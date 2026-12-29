@@ -116,6 +116,17 @@ struct Program(Copyable, Movable, Sized):
             self.has_splits = True
         return idx
 
+    def repeat(mut self, first: Int, length: Int):
+        """Emit again the instructions of a node, which only jump inside it."""
+        var shift = len(self) - first
+        for pc in range(first, first + length):
+            var inst = self.instructions[pc]
+            if inst.opcode == .split:
+                inst.arg1 += shift
+            if inst.opcode == .split or inst.opcode == .jump:
+                inst.arg0 += shift
+            self.instructions.append(inst)
+
     def add_class_table(mut self, table: SIMD[DType.uint8, 256]) -> Int:
         """Add a character class lookup table, deduplicating identical tables.
         """
@@ -233,6 +244,17 @@ def _patch_repeat(mut program: Program, split: Int, after: Int, lazy: Bool):
         program.patch(split, arg0=split + 1, arg1=after)
 
 
+def _compile_copies(node: ASTNode, count: Int, mut program: Program):
+    """Compile a node `count` times in a row."""
+    if count == 0:
+        return
+    var first = len(program)
+    _compile_node(node, program)
+    var length = len(program) - first
+    for _ in range(count - 1):
+        program.repeat(first, length)
+
+
 def _compile_quantified(node: ASTNode, mut program: Program):
     """Compile a node with quantifier (min/max repetition)."""
     var min_rep = node.min
@@ -252,21 +274,25 @@ def _compile_quantified(node: ASTNode, mut program: Program):
 
     # {n} = exact repetition
     if min_rep == max_rep and min_rep > 1:
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         return
 
     # {n,m} = bounded repetition
     if max_rep > 0:
         # Emit min required copies
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         # Emit (max - min) optional copies
         var splits = List[Int](capacity=max_rep - min_rep)
+        var first = len(program) + 1
+        var length = 0
         for _ in range(max_rep - min_rep):
             var split_pc = program.emit(Opcode.split, 0, 0)
             splits.append(split_pc)
-            _compile_node(node, program)
+            if length == 0:
+                _compile_node(node, program)
+                length = len(program) - first
+            else:
+                program.repeat(first, length)
         # Patch all splits to jump past the optional parts
         var after = len(program)
         for split in splits:
@@ -276,8 +302,7 @@ def _compile_quantified(node: ASTNode, mut program: Program):
     # {n,} = unbounded repetition (min then loop)
     if max_rep == -1:
         # Emit min required copies
-        for _ in range(min_rep):
-            _compile_node(node, program)
+        _compile_copies(node, min_rep, program)
         # Loop: SPLIT(body, after); body; JUMP(split)
         var split_pc = program.emit(Opcode.split, 0, 0)
         if (
