@@ -132,6 +132,32 @@ print(sub("(?P<year>\\d{4})-(\\d{2})", "\\2/\\g<year>", "2026-12"))  # 12/2026
 
 `group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `groupdict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
 
+## More functions of `re`
+
+- `fullmatch(pattern, text)` only matches if the pattern takes the whole text.
+- `finditer(pattern, text)` finds the matches one by one, as a `for` loop asks for them. `captures_iter` does the same with their groups. `findall` is faster to get all of them.
+- `subn` does the same as `sub`, and returns the number of replacements too.
+- `escape(text)` returns a pattern that matches exactly that text.
+
+`sub` and `subn` also take a function, which gets the `Captures` of each match:
+
+```mojo
+from regex import Captures, captures_iter, sub
+
+def double(m: Captures) raises -> String:
+    return String(2 * Int(m.get_match_text()))
+
+def main() raises:
+    print(sub("\\d+", double, "3 and 4"))  # 6 and 8
+
+    for m in captures_iter("(?P<key>\\w+)=(\\w+)", "a=1, b=2"):
+        print(m.group("key"), m.group(2))  # a 1, then b 2
+```
+
+The function can be a closure with captures, but not a `lambda`: Mojo 1.3 does not accept one here.
+
+`CompiledRegex` has all of them as methods, except `escape`.
+
 ## Missing Features
 
 Patterns using any of these raise an error instead of matching something else:

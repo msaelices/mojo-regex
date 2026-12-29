@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The rest of the functions of `re` (PR #206)
+
+- **`fullmatch`**, **`finditer`**, **`subn`** and **`escape`**, as in Python, and **`captures_iter`**, which is `finditer` with the capture groups. `CompiledRegex` has them as methods, except `escape`.
+- **`sub` and `subn` take a function** as the replacement. It gets the `Captures` of each match and returns the text to insert.
+- The cache of patterns shares them with `ArcPointer`, so an iterator, or a function that `sub` calls, can go on while the cache changes. **`RegexCache` has another type**: `Dict[UInt64, ArcPointer[CompiledRegex]]`.
+- The fuzzer checks all of them.
+
 ### Capture groups (PR #205)
 
 - **`captures(pattern, text)`** finds the first match with its groups, and `CompiledRegex.captures()` does the same. The result has `group()`, `groups()`, `groupdict()`, `start()`, `end()` and `span()`, as in Python, by number or by name. It is a new function because finding the groups takes about 20 times longer than finding the match. `search`, `findall` and `Match` do not change.
