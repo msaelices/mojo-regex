@@ -142,7 +142,37 @@ def find_group(names: List[String], name: StringSpan) raises -> Int:
     raise Error("No such group: '", name, "'")
 
 
-struct MatchList[origin: ImmOrigin](Copyable, Movable, Sized):
+struct MatchListIterator[list_origin: ImmOrigin, origin: ImmOrigin](
+    Copyable, Iterable, Iterator
+):
+    """The matches of a `MatchList`, one by one."""
+
+    comptime Element = Match[Self.origin]
+    comptime IteratorType[
+        iterable_mut: Bool, //, iterable_origin: Origin[mut=iterable_mut]
+    ]: Iterator = Self
+
+    var _matches: Pointer[MatchList[Self.origin], Self.list_origin]
+    var _next: Int
+
+    def __init__(
+        out self, matches: Pointer[MatchList[Self.origin], Self.list_origin]
+    ):
+        self._matches = matches
+        self._next = 0
+
+    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+        return self.copy()
+
+    @always_inline
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self._next >= len(self._matches[]):
+            raise StopIteration()
+        self._next += 1
+        return self._matches[][self._next - 1]
+
+
+struct MatchList[origin: ImmOrigin](Copyable, Iterable, Movable, Sized):
     """Smart container for regex matches with lazy allocation and optimal reservation.
 
     This struct provides zero allocation until the first match is added, then
@@ -152,6 +182,10 @@ struct MatchList[origin: ImmOrigin](Copyable, Movable, Sized):
     Parameterized on the backing-text origin it shares with the `Match`
     elements it stores.
     """
+
+    comptime IteratorType[
+        iterable_mut: Bool, //, iterable_origin: Origin[mut=iterable_mut]
+    ]: Iterator = MatchListIterator[ImmOrigin(iterable_origin), Self.origin]
 
     comptime DEFAULT_RESERVE_SIZE = 8
     """Default number of matches to reserve on first allocation."""
@@ -206,6 +240,12 @@ struct MatchList[origin: ImmOrigin](Copyable, Movable, Sized):
     def __len__(self) -> Int:
         """Return the number of matches."""
         return self._len
+
+    def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
+        """Iterate over the matches."""
+        return MatchListIterator[ImmOrigin(origin_of(self)), Self.origin](
+            Pointer(to=self)
+        )
 
     def __getitem__[
         I: Indexer

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Loops over `find_all` (PR #216)
+
+- **`for m in find_all("\\d+", text)`** works. It needed an index before.
+
 ### Faster searches of long runs and far bytes (PR #215)
 
 - **Patterns that start with 5 or more characters of a class**, such as `[A-Z]{10,20}[0-9]{15,25}`, skip the shorter runs without trying to match them. That one takes less than a third of the time.

@@ -51,8 +51,8 @@ result = match_first("[a-z]+\\d+", "item42")
 
 # Find all matches
 var numbers = find_all("\\d+", "Price: $123, Quantity: 456")
-for i in range(len(numbers)):
-    print("Number:", numbers[i].get_match_text())
+for number in numbers:
+    print("Number:", number.get_match_text())
 
 # Pattern substitution (re.sub equivalent)
 var cleaned = sub("\\s+", " ", "hello   world")

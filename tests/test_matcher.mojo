@@ -6,6 +6,7 @@ from std.testing import (
     TestSuite,
 )
 
+from regex import comptime_regex
 from regex.matcher import (
     HybridMatcher,
     CompiledRegex,
@@ -1903,8 +1904,8 @@ def test_long_leading_run() raises:
     def spans(pattern: String, text: String) raises -> String:
         var out = String()
         var matches = find_all(pattern, text)
-        for i in range(len(matches)):
-            out.write(matches[i].start_idx, "-", matches[i].end_idx, " ")
+        for m in matches:
+            out.write(m.start_idx, "-", m.end_idx, " ")
         var first = search(pattern, text)
         assert_equal(Bool(first), len(matches) > 0)
         if first:
@@ -1935,6 +1936,25 @@ def test_search_for_a_far_byte() raises:
             var m = search("@[a-z]", text)
             assert_equal(m.value().start_idx, distance)
             assert_false(search("#[a-z]", text))
+
+
+def test_iterate_over_find_all() raises:
+    var out = String()
+    for m in find_all("\\d+", "a1 b22 c333"):
+        out.write(m.get_match_text(), "|")
+    assert_equal(out, "1|22|333|")
+    for _ in find_all("x", "abc"):
+        raise Error("there are no matches")
+    # The list can be used again
+    var matches = find_all("[ab]", "abc")
+    var total = 0
+    for _ in range(2):
+        for m in matches:
+            total += m.end_idx
+    assert_equal(total, 6)
+    assert_equal(len(matches), 2)
+    for m in comptime_regex.find_all["b+"]("abb"):
+        assert_equal(m.start_idx, 1)
 
 
 def main() raises:
