@@ -2,6 +2,8 @@
 
 ## v0.24.0 (2026-12-29)
 
+Matching takes 3% less time than in 0.23.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 63. Finding a short match with `search` and a pattern of the cache takes 3 to 8 ns more. The notes of PR #204 list the other benchmarks that are slower.
+
 ### Smaller escapes, and a crash in `split` (PR #207)
 
 - **`\A` and `\Z`**, the start and the end of the text.
