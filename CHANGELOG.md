@@ -2,6 +2,10 @@
 
 ## v0.25.0 (2026-12-29)
 
+Matching takes 3% less time than in 0.24.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 65. Finding `hello.*` in a long text takes 25% more, 0.26 us, and `match_first` of `a+` 27% more, 1.6 ns. The table now has the best of five rounds with pauses, instead of the median of three, as the processor got too hot and slowed down some of them.
+
+**The results change in texts that are not ASCII**: see "Characters instead of bytes".
+
 ### The `flags` argument (PR #212)
 
 - **Every function takes `flags`**, as in `search("hello", text, flags=.IGNORE_CASE)`. `CompiledRegex` takes it too.
