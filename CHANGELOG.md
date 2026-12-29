@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.26.0 (2026-12-29)
 
 ### Loops over `find_all` (PR #216)
 
