@@ -45,6 +45,7 @@ def test_negated_classes() raises:
 def test_empty_matches() raises:
     assert_equal(sub("", "-", "ñ€"), "-ñ-€-")
     assert_equal(sub("b*", "-", "ñb€"), "-ñ--€-")
+    assert_equal(sub("(b*)", "<\\1>", "ñb€"), "<>ñ<b><>€<>")
     assert_equal(sub("\\B", "-", "ñ€"), "-ñ-€-")
     assert_equal(len(split("", "ñ€")), 4)
 
@@ -63,6 +64,9 @@ def test_required_byte_after_a_character() raises:
     """The search for the literal knows how long a character can be."""
     assert_equal(_all("[0-9].@", "1€@ 2a@ 3😀@"), "1€@|2a@|3😀@|")
     assert_equal(_all("[0-9][^x]{2}@", "1€😀@"), "1€😀@|")
+    # Far from the start of the text, and with more characters than it needs
+    assert_equal(_all("[0-9].@", "abcdefghij 1€@ ñ€😀2ñ@"), "1€@|2ñ@|")
+    assert_equal(_all("[0-9].?@", "€€€€€1@ 1€€@"), "1@|")
 
 
 def test_full_match() raises:
