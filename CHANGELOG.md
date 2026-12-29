@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Faster searches of long runs and far bytes (PR #215)
+
+- **Patterns that start with 5 or more characters of a class**, such as `[A-Z]{10,20}[0-9]{15,25}`, skip the shorter runs without trying to match them. That one takes less than a third of the time.
+- **`search` of a pattern that starts with a byte**, such as `\(\d{3}\)`, takes about half the time if the match is far.
+
 ## v0.25.0 (2026-12-29)
 
 Matching takes 3% less time than in 0.24.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 65. Finding `hello.*` in a long text takes 25% more, 0.26 us, and `match_first` of `a+` 27% more, 1.6 ns. The table now has the best of five rounds with pauses, instead of the median of three, as the processor got too hot and slowed down some of them.
