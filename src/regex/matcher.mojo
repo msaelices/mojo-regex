@@ -1408,10 +1408,9 @@ def split[
     var result = List[String]()
     var prev_end = 0
     var splits_done = 0
-    for i in range(len(matches)):
+    for m in matches:
         if maxsplit != 0 and splits_done >= maxsplit:
             break
-        ref m = matches[i]
         result.append(
             String(StringSpan(unsafe_from_utf8=bytes[prev_end : m.start_idx]))
         )
