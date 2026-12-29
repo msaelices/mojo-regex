@@ -22,7 +22,7 @@ Dispatch happens at compile time:
 
 Materialization strategy: `materialize[...]()` copies per call, so the
 comptime-built `DFAEngine` is materialized exactly once per pattern per
-process into a `_Global` slot (named `__ctregex__:<pattern>`), and every
+process into a `_Global` slot (named after the pattern and the flags), and every
 call goes through the returned pointer. See the proposal's
 "Materialization strategy" section for the static-data alternative.
 """
@@ -31,6 +31,7 @@ from std.ffi import _Global
 from std.os import abort
 
 from regex.dfa import DFAEngine, compile_dfa_pattern
+from regex.flags import Flags
 from regex.matching import Match, MatchList
 from regex.matcher import (
     search as _runtime_search,
@@ -55,7 +56,7 @@ struct _CtProbe(Copyable, Movable):
     """True when the full comptime DFA pipeline is available."""
 
 
-def _probe(pattern: StaticString) -> _CtProbe:
+def _probe(pattern: StaticString, flags: Flags) -> _CtProbe:
     """Classify a pattern at comptime.
 
     Runs the real parser and the real DFA compiler inside the comptime
@@ -69,12 +70,13 @@ def _probe(pattern: StaticString) -> _CtProbe:
 
     Args:
         pattern: The regex pattern (comptime value).
+        flags: The flags for all the pattern.
 
     Returns:
         The probe flags driving `comptime assert` / `comptime if`.
     """
     try:
-        var ast = parse(String(pattern))
+        var ast = parse(String(pattern), flags)
         try:
             _ = compile_dfa_pattern[use_matcher_cache=False](ast)
             return _CtProbe(parse_ok=True, dfa_ok=True)
@@ -86,21 +88,22 @@ def _probe(pattern: StaticString) -> _CtProbe:
         return _CtProbe(parse_ok=False, dfa_ok=False)
 
 
-def _build_engine(pattern: StaticString) -> DFAEngine:
+def _build_engine(pattern: StaticString, flags: Flags) -> DFAEngine:
     """Build the DFA engine at comptime.
 
-    Only reachable when `_probe(pattern).dfa_ok` held, so the raising
+    Only reachable when `_probe(pattern, flags).dfa_ok` held, so the raising
     paths are dead; they are mapped to `abort` to keep this callable
     from a `comptime` initializer.
 
     Args:
         pattern: The regex pattern (comptime value).
+        flags: The flags for all the pattern.
 
     Returns:
         The compiled engine, as a plain comptime value.
     """
     try:
-        var ast = parse(String(pattern))
+        var ast = parse(String(pattern), flags)
         return compile_dfa_pattern[use_matcher_cache=False](ast)
     except e:
         abort(String(e))
@@ -111,14 +114,14 @@ def _build_engine(pattern: StaticString) -> DFAEngine:
 # ===----------------------------------------------------------------=== #
 
 
-def _init_ct_engine[pattern: StaticString]() -> DFAEngine:
+def _init_ct_engine[pattern: StaticString, flags: Flags]() -> DFAEngine:
     """Materialize the comptime-built engine (runs once per process)."""
-    comptime ENGINE = _build_engine(pattern)
+    comptime ENGINE = _build_engine(pattern, flags)
     return materialize[ENGINE]()
 
 
 def _get_ct_engine[
-    pattern: StaticString
+    pattern: StaticString, flags: Flags
 ]() -> Pointer[DFAEngine, MutUntrackedOrigin]:
     """Return the process-global engine for `pattern`.
 
@@ -130,10 +133,15 @@ def _get_ct_engine[
     # (`get_static_string` was removed from the public stdlib API in
     # 1.0.0; a type-annotated comptime concatenation interns the same
     # static string.)
-    comptime slot_name: StaticString = "__ctregex__:" + pattern
+    comptime ignore_case = "i" if Flags.IGNORE_CASE in flags else ""
+    comptime multiline = "m" if Flags.MULTILINE in flags else ""
+    comptime dot_all = "s" if Flags.DOT_ALL in flags else ""
+    comptime slot_name: StaticString = (
+        "__ctregex__" + ignore_case + multiline + dot_all + ":" + pattern
+    )
     comptime ENGINE_GLOBAL = _Global[
         slot_name,
-        _init_ct_engine[pattern],
+        _init_ct_engine[pattern, flags],
     ]
     try:
         return ENGINE_GLOBAL.get_or_create_ptr()
@@ -147,7 +155,7 @@ def _get_ct_engine[
 
 
 def search[
-    O: ImmOrigin, //, pattern: StaticString
+    O: ImmOrigin, //, pattern: StaticString, flags: Flags = .NONE
 ](text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Search for `pattern` in `text` (equivalent to `re.search`).
 
@@ -157,6 +165,7 @@ def search[
     Parameters:
         O: Origin of the text.
         pattern: Regex pattern (comptime).
+        flags: The flags for all the pattern.
 
     Args:
         text: Text to search in.
@@ -164,22 +173,23 @@ def search[
     Returns:
         Optional Match if found.
     """
-    comptime probe = _probe(pattern)
+    comptime probe = _probe(pattern, flags)
     comptime assert probe.parse_ok, "invalid regex pattern (parse error)"
     comptime if probe.dfa_ok:
-        return _get_ct_engine[pattern]()[].match_next(text)
+        return _get_ct_engine[pattern, flags]()[].match_next(text)
     else:
-        return _runtime_search(pattern, text)
+        return _runtime_search(pattern, text, flags)
 
 
 def match_first[
-    O: ImmOrigin, //, pattern: StaticString
+    O: ImmOrigin, //, pattern: StaticString, flags: Flags = .NONE
 ](text: StringSpan[O]) raises -> Optional[Match[O]]:
     """Match `pattern` at the beginning of `text` (like `re.match`).
 
     Parameters:
         O: Origin of the text.
         pattern: Regex pattern (comptime).
+        flags: The flags for all the pattern.
 
     Args:
         text: Text to match against.
@@ -187,10 +197,10 @@ def match_first[
     Returns:
         Optional Match if the pattern matches at position 0.
     """
-    comptime probe = _probe(pattern)
+    comptime probe = _probe(pattern, flags)
     comptime assert probe.parse_ok, "invalid regex pattern (parse error)"
     comptime if probe.dfa_ok:
-        var result = _get_ct_engine[pattern]()[].match_first(text, 0)
+        var result = _get_ct_engine[pattern, flags]()[].match_first(text, 0)
         # Mirror `regex.matcher.match_first`: Python's re.match only
         # succeeds when the match starts at position 0.
         if result and result.value().start_idx == 0:
@@ -198,17 +208,18 @@ def match_first[
         else:
             return None
     else:
-        return _runtime_match_first(pattern, text)
+        return _runtime_match_first(pattern, text, flags)
 
 
 def find_all[
-    O: ImmOrigin, //, pattern: StaticString
+    O: ImmOrigin, //, pattern: StaticString, flags: Flags = .NONE
 ](text: StringSpan[O]) raises -> MatchList[O]:
     """Find all matches of `pattern` in `text` (like `re.findall`).
 
     Parameters:
         O: Origin of the text.
         pattern: Regex pattern (comptime).
+        flags: The flags for all the pattern.
 
     Args:
         text: Text to search in.
@@ -216,9 +227,9 @@ def find_all[
     Returns:
         MatchList with all non-overlapping matches.
     """
-    comptime probe = _probe(pattern)
+    comptime probe = _probe(pattern, flags)
     comptime assert probe.parse_ok, "invalid regex pattern (parse error)"
     comptime if probe.dfa_ok:
-        return _get_ct_engine[pattern]()[].match_all(text)
+        return _get_ct_engine[pattern, flags]()[].match_all(text)
     else:
-        return _runtime_find_all(pattern, text)
+        return _runtime_find_all(pattern, text, flags)

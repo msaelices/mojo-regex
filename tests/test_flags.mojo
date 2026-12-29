@@ -1,6 +1,27 @@
-from std.testing import assert_equal, assert_raises, TestSuite
+from std.testing import (
+    assert_equal,
+    assert_false,
+    assert_raises,
+    assert_true,
+    TestSuite,
+)
 
-from regex import captures, comptime_regex, find_iter, full_match, search, sub
+from regex import (
+    captures,
+    captures_iter,
+    Captures,
+    comptime_regex,
+    find_all,
+    find_iter,
+    Flags,
+    full_match,
+    match_first,
+    search,
+    split,
+    sub,
+    subn,
+)
+from regex.matcher import CompiledRegex, clear_regex_cache
 
 
 def _all(pattern: String, text: String) raises -> String:
@@ -104,6 +125,61 @@ def test_bad_flags_raise() raises:
     for pattern in patterns:
         with assert_raises():
             _ = search(pattern, "a")
+
+
+def _brackets(m: Captures) raises -> String:
+    return String("[", m.get_match_text(), "]")
+
+
+def test_flags_argument() raises:
+    assert_equal(search("b", "aB", flags=.IGNORE_CASE).value().start_idx, 1)
+    assert_true(full_match("ab", "aB", flags=.IGNORE_CASE))
+    assert_true(match_first("a", "AB", flags=.IGNORE_CASE))
+    assert_true(captures("(b)", "aB", flags=.IGNORE_CASE))
+    assert_equal(len(find_all("^a$", "a\nb\na", flags=.MULTILINE)), 2)
+    assert_equal(len(find_all("a.", "a\n", flags=.DOT_ALL)), 1)
+    assert_equal(len(split("x", "aXbxc", flags=.IGNORE_CASE)), 3)
+    assert_equal(sub("a", "-", "aA", flags=.IGNORE_CASE), "--")
+    assert_equal(sub("a", "-", "aAa", 2, .IGNORE_CASE), "--a")
+    assert_equal(sub("a", _brackets, "bA", flags=.IGNORE_CASE), "b[A]")
+    assert_equal(subn("a", "-", "aA", flags=.IGNORE_CASE)[1], 2)
+    assert_equal(subn("a", _brackets, "aA", flags=.IGNORE_CASE)[1], 2)
+    var count = 0
+    for _ in find_iter("a", "aA", flags=.IGNORE_CASE):
+        count += 1
+    for _ in captures_iter("(a)", "aA", flags=.IGNORE_CASE):
+        count += 1
+    assert_equal(count, 4)
+    # `.*` has its own path, for each line
+    assert_equal(len(find_all(".*", "a\nb")), 4)
+    assert_equal(find_all(".*", "a\nb", flags=.DOT_ALL)[0].end_idx, 3)
+    assert_equal(len(CompiledRegex("a", .IGNORE_CASE).match_all("aA")), 2)
+
+
+def test_flags_together() raises:
+    var both = Flags.IGNORE_CASE | Flags.MULTILINE
+    assert_equal(len(find_all("^a", "a\nA\nb", flags=both)), 2)
+    # With the ones in the pattern, which can turn them off for a part
+    assert_equal(len(find_all("(?m)^a", "a\nA", flags=.IGNORE_CASE)), 2)
+    assert_equal(len(find_all("(?-i:a)b", "aB AB", flags=.IGNORE_CASE)), 1)
+
+
+def test_cache_tells_flags_apart() raises:
+    clear_regex_cache()
+    for _ in range(2):
+        assert_equal(len(find_all("a", "aA")), 1)
+        assert_equal(len(find_all("a", "aA", flags=.IGNORE_CASE)), 2)
+        assert_equal(sub("a", "-", "aA"), "-A")
+        assert_equal(sub("a", "-", "aA", flags=.IGNORE_CASE), "--")
+
+
+def test_compile_time_flags() raises:
+    assert_true(comptime_regex.search["hello", .IGNORE_CASE]("HeLLo"))
+    assert_false(comptime_regex.search["hello"]("HeLLo"))
+    assert_true(comptime_regex.match_first["a.b", .DOT_ALL]("a\nb"))
+    # The runtime engine runs this one
+    assert_equal(len(comptime_regex.find_all["^a", .MULTILINE]("a\na")), 2)
+    assert_equal(len(comptime_regex.find_all["^a"]("a\na")), 1)
 
 
 def main() raises:

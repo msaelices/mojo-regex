@@ -14,6 +14,7 @@ from regex import (
     escape,
     find_all,
     find_iter,
+    Flags,
     full_match,
     match_first,
     search,
@@ -66,6 +67,27 @@ def _check_iterators(pattern: String, text: String) raises -> Bool:
     return count == len(matches) and with_groups == count
 
 
+def _check_flags(pattern: String, text: String) raises -> Bool:
+    """Check that `flags` does the same as `(?im)` at the start."""
+    var bytes = pattern.as_bytes()
+    if not pattern.startswith("(?"):
+        return True
+    var flags = Flags.NONE
+    var i = 2
+    while i < len(bytes) and Int(bytes[i]) != char[")"]:
+        if Int(bytes[i]) == char["i"]:
+            flags = flags | .IGNORE_CASE
+        elif Int(bytes[i]) == char["m"]:
+            flags = flags | .MULTILINE
+        elif Int(bytes[i]) == char["s"]:
+            flags = flags | .DOT_ALL
+        else:
+            return True  # Another kind of group
+        i += 1
+    var rest = String(StringSpan(unsafe_from_utf8=bytes[i + 1 :]))
+    return sub(rest, "#", text, flags=flags) == sub(pattern, "#", text)
+
+
 def _run(pattern: String, text: String, has_groups: Bool) -> String:
     try:
         var out = String("S")
@@ -94,6 +116,8 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
             out += " subn() disagrees with find_all()"
         if not _check_iterators(pattern, text):
             out += " find_iter() disagrees with find_all()"
+        if not _check_flags(pattern, text):
+            out += " flags disagrees with the flags of the pattern"
         if not CompiledRegex(escape(text)).full_match(text):
             out += " escape() is wrong"
         if case .some(m) = full_match(pattern, text):
