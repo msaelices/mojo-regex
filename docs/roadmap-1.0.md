@@ -43,9 +43,9 @@ for a group. They are pattern syntax and do not change the API.
 A `flags` argument is missing. It touches every function, and becomes a
 parameter in the compile-time API: `search[pattern, flags]`.
 
-**4. Bytes or characters.** Matching works on bytes, so `.` and negated classes
-can split a non-ASCII character. Changing that after 1.0 would break code.
-Either keep bytes and document it as final, or match whole UTF-8 characters.
+**4. Bytes or characters.** Matches take whole characters since 0.25.0, and
+positions are in bytes. Classes with non-ASCII characters, such as `[áé]`, are
+missing and raise an error.
 
 ### Syntax without API impact
 

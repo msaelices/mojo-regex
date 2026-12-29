@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Characters instead of bytes (PR #210)
+
+- **`.`, `[^a]`, `\S`, `\D` and `\W` match a whole character**, as in Python. They used to match one byte, so `.` found two matches in `ñ`, and neither was valid text. **This changes the results in texts that are not ASCII.** The rest are the same.
+- Empty matches, as in `b*`, are never inside a character.
+- Positions are still in bytes.
+- The fuzzer compares with `re` on text instead of on `bytes`.
+
 ### Flags in the pattern (PR #209)
 
 - **`(?i)`**, **`(?m)`** and **`(?s)`** at the start of the pattern: ignore the case of ASCII letters, match `^` and `$` at every line, and match newlines with `.`. They can go together, as in `(?im)`.
