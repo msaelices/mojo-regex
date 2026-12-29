@@ -197,6 +197,25 @@ def simd_find_byte(
     return -1
 
 
+@no_inline
+def simd_find_rare_byte(
+    text_ptr: Pointer[Byte, _], start: Int, text_len: Int, needle: UInt8
+) -> Int:
+    """Do the same as `simd_find_byte`, faster if the byte is far."""
+    var pos = start
+    var splat = SIMD[DType.uint8, SIMD_WIDTH](needle)
+    while pos + 4 * SIMD_WIDTH <= text_len:
+        var found = SIMD[DType.bool, SIMD_WIDTH](fill=False)
+        comptime for i in range(4):
+            found |= text_ptr.unsafe_load[width=SIMD_WIDTH](
+                pos + i * SIMD_WIDTH
+            ).eq(splat)
+        if found.reduce_or():
+            break
+        pos += 4 * SIMD_WIDTH
+    return simd_find_byte(text_ptr, pos, text_len, needle)
+
+
 @always_inline
 def _first_false_in_two(
     r1: SIMD[DType.bool, SIMD_WIDTH],

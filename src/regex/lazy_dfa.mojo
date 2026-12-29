@@ -29,9 +29,13 @@ from regex.program import (
 )
 from regex.simd_ops import (
     CharacterClassSIMD,
+    simd_find_rare_byte,
     simd_search,
 )
 
+
+comptime MIN_LEADING_RUN = 5
+"""Looking for shorter runs takes as long as trying to match them."""
 
 comptime MAX_CACHED_STATES_BYTES = 64 * 1024 * 1024
 """Memory for the states of a lazy DFA. It starts over when they need more."""
@@ -132,17 +136,28 @@ struct LazyDFA(Copyable, Movable):
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
+    var leading_run: Int
+    """How many bytes of `first_bytes` every match starts with, at least. It is
+    10 in `[a-z]{10,20}-`. Only set from `MIN_LEADING_RUN`, or else 1."""
+    var _first_byte: Int
+    """The byte that every match starts with, or -1 if there are several or
+    there is a `literal_prefix`."""
     var _full: List[Self]
     """The same pattern anchored to the end, for `match_full`. Empty until it
     is needed."""
 
     def __init__(
-        out self, var program: Program, var literal_prefix: String = ""
+        out self,
+        var program: Program,
+        var literal_prefix: String = "",
+        leading_run: Int = 1,
     ):
         self.program = program^
         self.first_bytes = CharacterClassSIMD("")
         self.has_filter = False
         self.literal_prefix = literal_prefix^
+        self.leading_run = leading_run if leading_run >= MIN_LEADING_RUN else 1
+        self._first_byte = -1
         self._full = []
         self.states = List[CachedState](capacity=16)
         self._state_ids = {}
@@ -234,6 +249,12 @@ struct LazyDFA(Copyable, Movable):
         )
         if self.has_filter:
             self.first_bytes = CharacterClassSIMD(lookup_table=table)
+            if (
+                self.first_bytes.num_ranges == 1
+                and self.first_bytes.range_start == self.first_bytes.range_end
+                and self.literal_prefix.byte_length() == 0
+            ):
+                self._first_byte = self.first_bytes.range_start
 
     @always_inline
     def _find_first_candidate(
@@ -288,8 +309,16 @@ struct LazyDFA(Copyable, Movable):
 
         var text_len = text.byte_length()
         if self.has_filter:
+            if self.leading_run > 1:
+                return self._match_next_run(text, start)
             var text_ptr = text.unsafe_ptr()
             var pos = start
+            if self._first_byte >= 0:
+                pos = simd_find_rare_byte(
+                    text_ptr, start, text_len, UInt8(self._first_byte)
+                )
+                if pos == -1:
+                    return None
             while pos < text_len:
                 pos = self._find_first_candidate(text_ptr, pos, text_len)
                 if pos == -1:
@@ -307,6 +336,34 @@ struct LazyDFA(Copyable, Movable):
             if result:
                 return result
         return None
+
+    @no_inline
+    def _match_next_run[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Search where there are `leading_run` bytes that can start a match."""
+        var text_ptr = text.unsafe_ptr()
+        var text_len = text.byte_length()
+        var pos = start
+        while True:
+            pos = self.first_bytes.find_first_nibble_match(
+                text_ptr, pos, text_len
+            )
+            var i = pos + self.leading_run - 1
+            if pos == -1 or i >= text_len:
+                return None
+            # Going back, the first byte that is not valid rules out the starts
+            # before it, and there is no need to look at them
+            ref table = self.first_bytes.lookup_table
+            while i >= pos and table[Int(text_ptr[unsafe_offset=i])] != 0:
+                i -= 1
+            if i >= pos:
+                pos = i + 1
+                continue
+            var result = self._run_lazy(text, pos)
+            if result:
+                return result
+            pos += 1
 
     def _match_next_character[
         O: ImmOrigin
@@ -341,6 +398,13 @@ struct LazyDFA(Copyable, Movable):
             return matches^
 
         if self.has_filter:
+            if self.leading_run > 1:
+                while pos < text_len:
+                    guard case .some(m) = self._match_next_run(text, pos) else:
+                        break
+                    matches.append(m)
+                    pos = m.end_idx
+                return matches^
             var text_ptr = text.unsafe_ptr()
             while pos < text_len:
                 pos = self._find_first_candidate(text_ptr, pos, text_len)

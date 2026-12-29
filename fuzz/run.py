@@ -97,6 +97,15 @@ def gen_cases(seed, count):
                 + rng.choice(["-", "", "1"])
                 for _ in range(3)
             )
+        elif roll < 0.2:
+            # Long runs, which have their own search
+            pattern = (
+                rng.choice(["", "", r"\b", "(?m:^)"])
+                + rng.choice(["%s", "%s", "(%s)", "(?:%s)"])
+                % (rng.choice(["[a-z]", r"\w", "[ab]", "[a-zñ]", "[^a]"])
+                   + rng.choice(["{5}", "{5,7}", "{6,}", "{5,7}?", "{4,}"]))
+                + rng.choice(["", "", "-", r"\d", "[ab]{2}", "$", r"\b"])
+            )
         else:
             pattern = gen_alternation(rng, 2)
         if rng.random() < 0.12:
@@ -108,7 +117,8 @@ def gen_cases(seed, count):
         for _ in range(2):
             # `\B` does not match an empty text in `re` before Python 3.14
             shortest = 1 if r"\B" in pattern else 0
-            text = "".join(rng.choice(TEXT)
+            pieces = TEXT if rng.random() < 0.8 else ["ab", "abc", "1", "ñ", "-"]
+            text = "".join(rng.choice(pieces)
                            for _ in range(rng.randint(shortest, 14)))
             cases.append((pattern, text))
     return cases[:count]

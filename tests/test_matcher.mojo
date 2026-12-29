@@ -1897,5 +1897,45 @@ def test_sub_with_reused_buffers() raises:
     assert_equal(run(), "a--<c>")
 
 
+def test_long_leading_run() raises:
+    """The search skips the runs that are shorter than the pattern needs."""
+
+    def spans(pattern: String, text: String) raises -> String:
+        var out = String()
+        var matches = find_all(pattern, text)
+        for i in range(len(matches)):
+            out.write(matches[i].start_idx, "-", matches[i].end_idx, " ")
+        var first = search(pattern, text)
+        assert_equal(Bool(first), len(matches) > 0)
+        if first:
+            assert_equal(first.value().start_idx, matches[0].start_idx)
+        return out^
+
+    assert_equal(
+        spans("[a-z]{5}", "abcd abcde abcdefghijk"), "5-10 11-16 16-21 "
+    )
+    assert_equal(
+        spans("[a-z]{5,7}[0-9]", "abcdefghi1 abcd1 abcde1"), "2-10 17-23 "
+    )
+    assert_equal(spans("[a-z]{5}", "abcd"), "")
+    assert_equal(spans("[a-z]{5}", "-abcd"), "")
+    assert_equal(spans("(?:([a-z]{5,}))-", "ab-abcdef-"), "3-10 ")
+    assert_equal(spans("\\b[a-z]{5}\\b", "abcdef abcde"), "7-12 ")
+    assert_equal(spans("(?m)^[a-z]{5}", "abcd\nabcde"), "5-10 ")
+    # It is optional, or not the only start
+    assert_equal(spans("(?:[a-z]{5})?1", "abc1 abcde1"), "3-4 5-11 ")
+    assert_equal(spans("[a-z]{5}|1", "ab1 abcde"), "2-3 4-9 ")
+
+
+def test_search_for_a_far_byte() raises:
+    """It is searched in blocks of several vectors."""
+    for distance in [0, 1, 31, 32, 33, 127, 128, 129, 255, 256, 300]:
+        for after in [0, 1, 40, 200]:
+            var text = String("a" * distance, "@b", "c" * after)
+            var m = search("@[a-z]", text)
+            assert_equal(m.value().start_idx, distance)
+            assert_false(search("#[a-z]", text))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

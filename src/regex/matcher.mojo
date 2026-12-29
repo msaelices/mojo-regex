@@ -48,6 +48,30 @@ def _leading_literal(ast: ASTNode) -> String:
     return literal^
 
 
+def _leading_run(ast: ASTNode) -> Int:
+    """Return how many bytes of the same class every match starts with, or 1 if
+    the pattern does not start with a repeated class of ASCII characters."""
+    if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
+        return 1
+    return _leading_run_of_group(ast.get_child(0))
+
+
+def _leading_run_of_group(group: ASTNode) -> Int:
+    for ref child in group.children:
+        match child.type:
+            case .word_boundary | .line_start:
+                continue  # It has no width, so the match starts there too
+            case .group if child.min == 1 and child.max == 1:
+                return _leading_run_of_group(child)
+            case .digit | .word | .space | .range:
+                if child.positive_logic and not has_non_ascii(child):
+                    return max(child.min, 1)
+                return 1
+            case _:
+                return 1
+    return 1
+
+
 enum _DotstarShape:
     """Patterns made of a literal and `.*`, solved by searching the literal."""
 
@@ -317,7 +341,9 @@ struct LazyDFAMatcher(Copyable):
         if prefix.byte_length() < 2:
             prefix = ""  # The first byte filter does it
         self._lazy_dfa_ptr = unsafe_alloc[LazyDFA](1)
-        self._lazy_dfa_ptr.unsafe_write(LazyDFA(compile_ast(ast), prefix^))
+        self._lazy_dfa_ptr.unsafe_write(
+            LazyDFA(compile_ast(ast), prefix^, _leading_run(ast))
+        )
 
     def __init__(out self, *, copy: Self):
         """Copy constructor. Deep-copies owned engines."""
