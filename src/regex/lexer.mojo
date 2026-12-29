@@ -58,8 +58,6 @@ def _escaped_token(c: Int, pos: Int) raises -> Token:
             return Token(.element, char["\v"], pos - 1)
         case == char["a"]:
             return Token(.element, char["\a"], pos - 1)
-        case == char["0"]:
-            return Token(.element, 0, pos - 1)
         case == char["s"]:
             return Token(.space, c, pos - 1)
         case == char["d"]:
@@ -76,6 +74,10 @@ def _escaped_token(c: Int, pos: Int) raises -> Token:
             return Token(.word_boundary, c, pos - 1)
         case == char["B"]:
             return Token(.not_word_boundary, c, pos - 1)
+        case == char["A"]:
+            return Token(.start, c, pos - 1)
+        case == char["Z"]:
+            return Token(.end, c, pos - 1)
         case _:
             pass
     # Punctuation is escaped to be literal, but a letter or a digit asks for
@@ -97,6 +99,45 @@ def _hex_digit(c: Int) -> Int:
     if char["a"] <= lower <= char["f"]:
         return lower - char["a"] + 10
     return -1
+
+
+def _octal_length(digits: Span[Byte, _], in_class: Bool) -> Int:
+    """Count the digits of an octal escape, or return 0 if it is not one.
+
+    Follows Python: `\\0` takes up to two more digits. The rest need three, as
+    they would be references to groups, except in a class.
+    """
+    var length = 0
+    while length < min(3, len(digits)) and (
+        char["0"] <= Int(digits[length]) <= char["7"]
+    ):
+        length += 1
+    if in_class or length == 3 or (length > 0 and Int(digits[0]) == char["0"]):
+        return length
+    return 0
+
+
+def _scan_unicode_escape(
+    bytes: Span[Byte, _], slash: Int, mut tokens: List[Token]
+) raises -> Int:
+    """Scan the `\\uXXXX` or `\\UXXXXXXXX` whose backslash is at `slash`.
+
+    Returns:
+        The position of the last byte of the sequence.
+    """
+    var end = slash + (6 if Int(bytes[slash + 1]) == char["u"] else 10)
+    var value = 0
+    for i in range(slash + 2, end):
+        var digit = _hex_digit(Int(bytes[i])) if i < len(bytes) else -1
+        if digit < 0:
+            raise Error("Incomplete unicode escape at index ", slash)
+        value = value * 16 + digit
+    guard case .some(codepoint) = Codepoint.from_u32(UInt32(value)) else:
+        raise Error("Bad character in the escape at index ", slash)
+    # The text is matched byte by byte
+    for byte in String(codepoint).as_bytes():
+        tokens.append(Token(.element, Int(byte), slash))
+    return end - 1
 
 
 def _scan_escape(
@@ -122,12 +163,18 @@ def _scan_escape(
         tokens.append(Token(.element, hi * 16 + lo, slash))
         return pos + 2
 
-    if (
-        c == char["0"]
-        and pos + 1 < len(bytes)
-        and _is_digit(Int(bytes[pos + 1]))
-    ):
-        raise Error("Unsupported octal escape at index ", slash)
+    if c == char["u"] or c == char["U"]:
+        return _scan_unicode_escape(bytes, slash, tokens)
+
+    var octal_length = _octal_length(bytes[pos:], in_class)
+    if octal_length > 0:
+        var value = 0
+        for digit in bytes[pos : pos + octal_length]:
+            value = value * 8 + Int(digit) - char["0"]
+        if value >= 128:
+            raise Error("Non-ASCII octal escape at index ", slash)
+        tokens.append(Token(.element, value, slash))
+        return pos + octal_length - 1
 
     if in_class and c == char["b"]:
         tokens.append(Token(.element, char["\b"], slash))
@@ -186,6 +233,17 @@ def scan(regex: String) raises -> List[Token]:
 
         if c == char["\\"]:
             i = _scan_escape(regex_bytes, i, tokens, in_class=False)
+        elif (
+            c == char["("]
+            and i + 2 < len(regex_bytes)
+            and Int(regex_bytes[i + 1]) == char["?"]
+            and Int(regex_bytes[i + 2]) == char["#"]
+        ):
+            var start = i
+            while i < len(regex_bytes) and Int(regex_bytes[i]) != char[")"]:
+                i += 1
+            if i == len(regex_bytes):
+                raise Error("Missing ')' of the comment at index ", start)
         elif c == char["^"] and i == 0:
             tokens.append(Token(.start, c, i))
         else:

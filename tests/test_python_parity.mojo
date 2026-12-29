@@ -21,6 +21,39 @@ def test_escapes() raises:
     assert_equal(_all("\\s", "\v"), "\v|")
 
 
+def test_unicode_escapes() raises:
+    assert_equal(_all("\\u0061+", "aab"), "aa|")
+    assert_equal(_all("\\u00f1+", "xññ"), "ññ|")
+    assert_equal(_all("\\u20ac", "5€"), "€|")
+    assert_equal(_all("\\U0001F600{2}", "😀😀😀"), "😀😀|")
+    assert_equal(_all("\\u002e", "a."), ".|")
+    assert_equal(_all("[\\u0061-\\u0063]+", "xabcd"), "abc|")
+
+
+def test_octal_escapes() raises:
+    assert_equal(_all("\\101+", "xAA"), "AA|")
+    assert_equal(_all("\\0601", "01"), "01|")
+    assert_equal(_all("\\08", "\08"), "\08|")
+    assert_equal(_all("\\1011", "A1"), "A1|")
+    assert_equal(_all("[\\101-\\103]+", "xABCD"), "ABC|")
+    assert_equal(_all("[\\60\\7]", "0"), "0|")
+
+
+def test_text_anchors() raises:
+    assert_equal(_all("\\Aa", "aa"), "a|")
+    assert_equal(_all("a\\Z", "aa"), "a|")
+    assert_equal(_all("a\\Z", "a\n"), "")
+    assert_equal(_all("\\Aa|b\\Z", "aabb"), "a|b|")
+
+
+def test_comments() raises:
+    assert_equal(_all("a(?#one)b", "ab"), "ab|")
+    assert_equal(_all("a(?#(|[)+", "aa"), "aa|")
+    assert_equal(_all("(?#x)", "a"), "||")
+    assert_equal(_all("[(?#]", "#"), "#|")
+    assert_equal(_all("\\(?#a", "(#a #a"), "(#a|#a|")
+
+
 def test_escapes_in_class() raises:
     assert_equal(_all("[^\\d]+", "ab12cd"), "ab|cd|")
     assert_equal(_all("[\\d-]+", "1-2 a"), "1-2|")
@@ -207,6 +240,25 @@ def test_unsupported_syntax_raises() raises:
 def test_invalid_patterns_raise() raises:
     var patterns: List[String] = [
         "*a",
+        "\\A*",
+        "\\Z+",
+        "[\\A]",
+        "[\\Z]",
+        "[\\8]",
+        "\\u12",
+        "\\u12g4",
+        "\\U0001F60",
+        "\\ud800",
+        "\\U00110000",
+        "\\400",
+        "[\\200]",
+        "[\\u00f1]",
+        "a(?#x",
+        "(?#x)*",
+        "a+(?#x)?",
+        "((?#x)?:a)",
+        "((?#x)?P<n>a)",
+        "(?(?#x):a)",
         "(?P<n>a",
         "(?P<n>*a)",
         "(?P<n>a)(?P<n>b)",
