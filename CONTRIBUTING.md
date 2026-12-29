@@ -139,10 +139,10 @@ mojo benchmarks/bench_engine.mojo
 ### Running Specific Tests
 ```bash
 # Test a specific module
-mojo test -I src/ tests/test_lexer.mojo
-mojo test -I src/ tests/test_parser.mojo
-mojo test -I src/ tests/test_matcher.mojo
-mojo test -I src/ tests/test_nfa.mojo
+pixi run mojo run -I src tests/test_lexer.mojo
+pixi run mojo run -I src tests/test_parser.mojo
+pixi run mojo run -I src tests/test_matcher.mojo
+pixi run mojo run -I src tests/test_nfa.mojo
 
 # Test all
 ./tools/run-tests.sh
@@ -156,7 +156,7 @@ When contributing new features:
 4. Add performance benchmarks if applicable
 
 ## Contribution Areas
-Check the TO-DO section in the README for current feature requests and improvements. Contributions are welcome.
+See `docs/roadmap-1.0.md` for what is missing before 1.0. Contributions are welcome.
 
 ## Code Style Guidelines
 
