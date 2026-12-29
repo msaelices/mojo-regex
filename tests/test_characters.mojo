@@ -1,6 +1,11 @@
 """Matches never split a UTF-8 character."""
 
-from std.testing import assert_equal, assert_false, TestSuite
+from std.testing import (
+    assert_equal,
+    assert_false,
+    assert_raises,
+    TestSuite,
+)
 
 from regex import (
     captures,
@@ -42,6 +47,49 @@ def test_negated_classes() raises:
     assert_equal(_all("[^a]+b", "ñ€b"), "ñ€b|")
 
 
+def test_non_ascii_classes() raises:
+    assert_equal(_all("[áé]", "aáeé€"), "á|é|")
+    assert_equal(_all("[^áé]", "aáeé€"), "a|e|€|")
+    assert_equal(_all("[a-zñ]+", "año €b"), "año|b|")
+    assert_equal(_all("[^ñ]+", "añ€b"), "a|€b|")
+    assert_equal(_all("[áéí]{2}", "áéíáé"), "áé|íá|")
+    assert_equal(_all("[€]", "€¬"), "€|")
+    assert_equal(_all("[ñ-]+", "-ñ--"), "-ñ--|")
+    assert_equal(_all("[\\Wñ]", "añ€"), "ñ|€|")
+    assert_equal(_all("[^\\Wñ]", "añ€"), "a|")
+
+
+def test_non_ascii_ranges() raises:
+    assert_equal(_all("[а-я]+", "Привет мир"), "ривет|мир|")
+    assert_equal(_all("[一-龥]+", "ab漢字c"), "漢字|")
+    assert_equal(_all("[a-é]+", "Zazéñ"), "azé|")
+    assert_equal(_all("[😀-😂]", "😀😁😂😃"), "😀|😁|😂|")
+    # The ends of each length in UTF-8, and next to the surrogates
+    var text = "\x7f\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff"
+    assert_equal(len(find_all("[\\x80-\\U0010ffff]", text)), 8)
+    assert_equal(len(find_all("[\\u07ff-\\u0800]", text)), 2)
+    assert_equal(len(find_all("[\\ud7ff-\\ue000]", text)), 2)
+    assert_equal(len(find_all("[\\uffff-\\U00010000]", text)), 2)
+    assert_equal(len(find_all("[^\\ue000-\\U0010ffff]", text)), 5)
+    assert_equal(len(find_all("[^\\0-\\U0010ffff]", text)), 0)
+    with assert_raises(contains="Bad character range"):
+        _ = find_all("[é-a]", "")
+
+
+def test_escapes_of_characters() raises:
+    assert_equal(_all("\\xe9", "eé"), "é|")
+    assert_equal(_all("\\351+", "eéé"), "éé|")
+    assert_equal(_all("[\\xe0-\\xff]", "eéñ"), "é|ñ|")
+    assert_equal(_all("[\\u00f1\\351]", "eéñ"), "é|ñ|")
+    with assert_raises(contains="Octal escape"):
+        _ = find_all("\\777", "")
+
+
+def test_run_of_a_class_before_a_literal() raises:
+    assert_equal(_all("[a-zñ]+@", "año@ ò€ñ@ @"), "año@|ñ@|")
+    assert_equal(_all("[ñ]{1,3}@", "ññññ@"), "ñññ@|")
+
+
 def test_empty_matches() raises:
     assert_equal(sub("", "-", "ñ€"), "-ñ-€-")
     assert_equal(sub("b*", "-", "ñb€"), "-ñ--€-")
@@ -79,6 +127,7 @@ def test_compile_time() raises:
     assert_equal(len(comptime_regex.find_all["."]("ñ€a")), 3)
     assert_equal(len(comptime_regex.find_all["[^a]"]("ñ€a")), 2)
     assert_equal(len(comptime_regex.find_all["b*"]("ñ€")), 3)
+    assert_equal(len(comptime_regex.find_all["[á-ú]+"]("ñ€éí")), 2)
     assert_equal(
         comptime_regex.search["a.c"]("xa€c").value().get_match_text(), "a€c"
     )

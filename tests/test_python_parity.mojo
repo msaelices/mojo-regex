@@ -227,13 +227,9 @@ def test_unsupported_syntax_raises() raises:
         "a(?=b)",
         "(?<=a)b",
         "a++",
-        "[áé]",
-        "\\xe9",
     ]
     for pattern in patterns:
-        with assert_raises(
-            contains="Unsupported" if pattern != "\\xe9" else "Non-ASCII"
-        ):
+        with assert_raises(contains="Unsupported"):
             _ = find_all(pattern, "a")
 
 
@@ -251,8 +247,6 @@ def test_invalid_patterns_raise() raises:
         "\\ud800",
         "\\U00110000",
         "\\400",
-        "[\\200]",
-        "[\\u00f1]",
         "a(?#x",
         "(?#x)*",
         "a+(?#x)?",

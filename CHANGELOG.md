@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Classes with non-ASCII characters (PR #211)
+
+- **`[áé]`, `[^ñ]` and ranges such as `[а-я]`** work, and mean the same as in Python. They used to raise an error.
+- **`\xe9` and `\351`** match the character `é`, in a class or out of it. They used to raise an error too.
+- `(?i)` still only knows about ASCII letters, so `(?i)[é]` does not match `É`.
+
 ### Characters instead of bytes (PR #210)
 
 - **`.`, `[^a]`, `\S`, `\D` and `\W` match a whole character**, as in Python. They used to match one byte, so `.` found two matches in `ñ`, and neither was valid text. **This changes the results in texts that are not ASCII.** The rest are the same.
