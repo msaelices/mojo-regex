@@ -39,7 +39,7 @@ regex = { git = "https://github.com/msaelices/mojo-regex.git", branch = "main" }
 ## Example Usage
 
 ```mojo
-from regex import match_first, findall, search, sub
+from regex import match_first, findall, search, split, sub
 
 # Basic matching
 var result = match_first("hello", "hello world")
@@ -130,7 +130,7 @@ print(m.span(2))           # (8, 10)
 print(sub("(?P<year>\\d{4})-(\\d{2})", "\\2/\\g<year>", "2026-12"))  # 12/2026
 ```
 
-`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `groupdict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match.
+`group()` returns an `Optional`, which is `None` for a group that took no part in the match. `groups()` and `groupdict()` return all of them. Finding the groups takes much longer than finding the match, so `search` does not do it: use it if you only need the whole match. The compile-time API does not have `captures` yet.
 
 ## Missing Features
 

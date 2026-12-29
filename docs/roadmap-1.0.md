@@ -12,11 +12,11 @@ incomplete API or force a fast 2.0.
 
 What a freeze would lock:
 
-- `search`, `match_first`, `findall`, `split` and `sub`, exported by `regex`.
+- `search`, `captures`, `match_first`, `findall`, `split` and `sub`, exported by `regex`.
 - `compile_regex` and `CompiledRegex`, in `regex.matcher`.
 - The compile-time `search`, `match_first` and `findall`, in
   `regex.comptime_regex`.
-- `Match` and `MatchList`.
+- `Match`, `MatchList` and `Captures`.
 - What a pattern means. Changing the result of a valid pattern is a breaking
   change too.
 
