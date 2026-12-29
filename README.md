@@ -181,7 +181,7 @@ Matching works on UTF-8 bytes, like `re` with `bytes` patterns:
 
 - `.` and negated classes, `\S`, `\D` and `\W` included, match one byte, so
   they can split a non-ASCII character. `\w`, `\s` and `\b` are ASCII only.
-- `$` matches at the very end only, not before a trailing newline.
+- `$` matches at the very end only, like `\Z`, not before a trailing newline.
 - After an empty match, `find_all` resumes one byte later. `re` first tries a
   non-empty match at the same position.
 - A repeated group whose body can match nothing, like `(a?)*`, may match more

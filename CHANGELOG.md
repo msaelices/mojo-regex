@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Smaller escapes, and a crash in `split` (PR #207)
+
+- **`\A` and `\Z`**, the start and the end of the text.
+- **`\uXXXX` and `\UXXXXXXXX`**, also for non-ASCII characters outside a class, and **octal escapes** such as `\101`, with the rules of Python to tell them from references to groups.
+- **Comments `(?#...)`**.
+- All of them used to raise an error.
+- **`split` aborted the program when a match split a non-ASCII character**, as in `split("[^a]", "añb")`. Now it returns the bytes on each side.
+- The fuzzer covers all of this, and its texts have non-ASCII characters.
+
 ### The rest of the functions of `re` (PR #206)
 
 - **`full_match`**, **`find_iter`**, **`subn`** and **`escape`**, as in Python, and **`captures_iter`**, which is `find_iter` with the capture groups. `CompiledRegex` has them as methods, except `escape`.
