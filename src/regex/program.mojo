@@ -424,8 +424,8 @@ def close_thread(
     lower priority threads cannot win anymore, which is what makes a DFA over
     these lists agree with a backtracking engine such as Python's `re`.
 
-    A `$`, `\\b` or multiline `^` that depends on what comes next is kept as a thread, for
-    `resolve_threads` to try when that is known.
+    A `$`, `\\b` or multiline `^` that depends on what comes next is kept as a
+    thread, for `resolve_threads` to try when that is known.
 
     Args:
         program: The compiled pattern.

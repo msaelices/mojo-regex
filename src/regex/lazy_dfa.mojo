@@ -10,7 +10,6 @@ from std.sys import size_of
 
 from regex.aliases import (
     byte_kind,
-    is_word_byte,
     NEWLINE_BYTE,
     OTHER_BYTE,
     slice_from_ptr,
