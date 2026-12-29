@@ -7,7 +7,7 @@ caller can tell which case crashed or hung.
 
 from std.sys import argv
 
-from regex import findall, match_first, search, sub
+from regex import captures, findall, match_first, search, sub
 from regex.aliases import char
 
 
@@ -50,6 +50,15 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
         if case .some(m) = first:
             out.write(" M", m.end_idx)
         if has_groups:
+            if case .some(groups) = captures(pattern, text):
+                out += " C"
+                for i in range(len(groups.groups()) + 1):
+                    out.write(groups.start(i), ",", groups.end(i), ";")
+                for entry in groups.groupdict().items():
+                    var length = -1
+                    if case .some(value) = entry.value:
+                        length = value.byte_length()
+                    out.write(entry.key, "=", length, ";")
             out += " G"
             for b in sub(pattern, "<\\1>", text).as_bytes():
                 out.write(Int(b), ".")

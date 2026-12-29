@@ -43,7 +43,9 @@ def compile_re(pattern):
 def gen_atom(rng, depth):
     roll = rng.random()
     if depth and roll < 0.25:
-        return rng.choice(["(%s)", "(?:%s)"]) % gen_alternation(rng, depth - 1)
+        group = rng.choice(["(%s)", "(%s)", "(?P<NAME>%s)", "(?:%s)", "(?:%s)"])
+        group = group.replace("NAME", "g%08d" % rng.randrange(10**8))
+        return group % gen_alternation(rng, depth - 1)
     return rng.choice(ATOMS if roll < 0.65 else CLASSES)
 
 
@@ -129,6 +131,12 @@ def expected(pattern, text):
     if first:
         out += " M%d" % first.end()
     if compiled.groups:
+        found = compiled.search(data)
+        if found:
+            out += " C" + "".join("%d,%d;" % found.span(i)
+                                  for i in range(compiled.groups + 1))
+            out += "".join("%s=%d;" % (name, -1 if value is None else len(value))
+                           for name, value in found.groupdict().items())
         replaced += data[copied:]
         out += " G" + "".join("%d." % b for b in replaced)
     return out

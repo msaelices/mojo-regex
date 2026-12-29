@@ -1,4 +1,4 @@
-from std.memory import Pointer, unsafe_memcpy
+from std.memory import ArcPointer, Pointer, unsafe_memcpy
 from std.memory.alloc import unsafe_alloc
 
 
@@ -44,6 +44,102 @@ struct Match[origin: ImmOrigin](Copyable, Movable, TrivialRegisterPassable):
                 length=self.end_idx - self.start_idx,
             )
         )
+
+
+struct Captures[origin: ImmOrigin](Copyable, Movable):
+    """A match with its capture groups, by number or by name.
+
+    Group 0 is the whole match. A group that took no part in it, such as the
+    second one of `(a)|(b)` when it matches "a", is `None`. Asking for a group
+    that the pattern does not have raises an error.
+    """
+
+    var _text: StringSpan[Self.origin]
+    """The text that was searched."""
+    var _slots: List[Int]
+    """The start and the end of every group, or -1."""
+    var _names: ArcPointer[List[String]]
+    """The name of every group, as in `group_names()`."""
+
+    def __init__(
+        out self,
+        text: StringSpan[Self.origin],
+        var slots: List[Int],
+        names: ArcPointer[List[String]],
+    ):
+        self._text = text
+        self._slots = slots^
+        self._names = names
+
+    def get_match_text(self) -> StringSpan[Self.origin]:
+        """Return the text of the whole match."""
+        return self._slice(self._slots[0], self._slots[1])
+
+    def _slice(self, start: Int, end: Int) -> StringSpan[Self.origin]:
+        # Matching works on bytes, so it can split a character
+        return StringSpan(unsafe_from_utf8=self._text.as_bytes()[start:end])
+
+    def group(self, group: Int = 0) raises -> Optional[StringSpan[Self.origin]]:
+        """Return the text of a group."""
+        var span = self.span(group)
+        if span[0] == -1:
+            return None
+        return self._slice(span[0], span[1])
+
+    def group(
+        self, name: StringSpan
+    ) raises -> Optional[StringSpan[Self.origin]]:
+        """Return the text of a group."""
+        return self.group(find_group(self._names[], name))
+
+    def groups(self) raises -> List[Optional[StringSpan[Self.origin]]]:
+        """Return the text of every group, from group 1."""
+        return [self.group(i) for i in range(1, len(self._names[]))]
+
+    def groupdict(
+        self,
+    ) raises -> Dict[String, Optional[StringSpan[Self.origin]]]:
+        """Return the text of the groups that have a name."""
+        var result = Dict[String, Optional[StringSpan[Self.origin]]]()
+        for i in range(1, len(self._names[])):
+            ref name = self._names[][i]
+            if name.byte_length() > 0:
+                result[name] = self.group(i)
+        return result^
+
+    def span(self, group: Int = 0) raises -> Tuple[Int, Int]:
+        """Return the start and the end of a group, or -1 and -1."""
+        if not 0 <= group < len(self._names[]):
+            raise Error("No such group: ", group)
+        return (self._slots[2 * group], self._slots[2 * group + 1])
+
+    def span(self, name: StringSpan) raises -> Tuple[Int, Int]:
+        """Return the start and the end of a group, or -1 and -1."""
+        return self.span(find_group(self._names[], name))
+
+    def start(self, group: Int = 0) raises -> Int:
+        """Return the position where a group starts, or -1."""
+        return self.span(group)[0]
+
+    def start(self, name: StringSpan) raises -> Int:
+        """Return the position where a group starts, or -1."""
+        return self.span(name)[0]
+
+    def end(self, group: Int = 0) raises -> Int:
+        """Return the position where a group ends, or -1."""
+        return self.span(group)[1]
+
+    def end(self, name: StringSpan) raises -> Int:
+        """Return the position where a group ends, or -1."""
+        return self.span(name)[1]
+
+
+def find_group(names: List[String], name: StringSpan) raises -> Int:
+    """Return the number of the group called `name`."""
+    for i in range(1, len(names)):
+        if names[i] == name and name.byte_length() > 0:
+            return i
+    raise Error("No such group: '", name, "'")
 
 
 struct MatchList[origin: ImmOrigin](Copyable, Movable, Sized):

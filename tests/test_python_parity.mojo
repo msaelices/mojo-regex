@@ -185,7 +185,12 @@ def test_unsupported_syntax_raises() raises:
     var patterns: List[String] = [
         "(a)\\1",
         "(?i)a",
-        "(?P<n>a)",
+        "(?P<>a)",
+        "(?P<1n>a)",
+        "(?P<a-b>a)",
+        "(?P<\\x41>a)",
+        "(?P=n)",
+        "(?<!a)b",
         "a(?=b)",
         "(?<=a)b",
         "a++",
@@ -202,6 +207,12 @@ def test_unsupported_syntax_raises() raises:
 def test_invalid_patterns_raise() raises:
     var patterns: List[String] = [
         "*a",
+        "(?P<n>a",
+        "(?P<n>*a)",
+        "(?P<n>a)(?P<n>b)",
+        "(?P",
+        "(?",
+        "(?<",
         "a**",
         "a+??",
         "a*?+",

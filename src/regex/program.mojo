@@ -10,8 +10,7 @@ Both DFAs (`dfa.mojo` and `lazy_dfa.mojo`) get their states from here, and
 """
 
 from regex.aliases import char, is_word_boundary
-from regex.ast import ASTNode, add_class_members
-from regex.matching import Match
+from regex.ast import ASTNode, add_class_members, group_names
 
 
 # ===-----------------------------------------------------------------------===#
@@ -77,14 +76,18 @@ struct Program(Copyable, Movable, Sized):
     var captures: Bool
     """Whether groups emit Opcode.save. The DFAs need programs without them."""
     var num_slots: Int
-    """Number of capture slots: a start and an end per group, from slot 2."""
+    """Number of capture slots: a start and an end per group. The first two are
+    for the whole match."""
     var has_boundaries: Bool
     """Whether there is any Opcode.word_boundary."""
+    var has_splits: Bool
+    """Whether there is any Opcode.split."""
 
     def __init__(out self, captures: Bool = False):
         self.captures = captures
         self.num_slots = 0
         self.has_boundaries = False
+        self.has_splits = False
         self.instructions = List[Instruction]()
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
 
@@ -95,6 +98,8 @@ struct Program(Copyable, Movable, Sized):
         """Emit an instruction and return its index."""
         var idx = len(self.instructions)
         self.instructions.append(Instruction(opcode, arg0, arg1))
+        if opcode == .split:
+            self.has_splits = True
         return idx
 
     def add_class_table(mut self, table: SIMD[DType.uint8, 256]) -> Int:
@@ -131,6 +136,8 @@ def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
         Compiled Program ready for execution.
     """
     var program = Program(captures)
+    if captures:
+        program.num_slots = 2 * len(group_names(ast))
 
     if ast.type == .root and ast.get_children_len() > 0:
         _compile_node(ast.get_child(0), program)
@@ -174,7 +181,6 @@ def _compile_group(node: ASTNode, mut program: Program):
     """Compile a GROUP node (sequence of children)."""
     var saves = program.captures and node.group_id > 0
     if saves:
-        program.num_slots = max(program.num_slots, 2 * node.group_id + 2)
         _ = program.emit(Opcode.save, 2 * node.group_id)
     for i in range(node.get_children_len()):
         ref child = node.get_child(i)
@@ -530,11 +536,13 @@ def accepts_at_end(
 # ===-----------------------------------------------------------------------===#
 
 
-def match_groups[
-    O: ImmOrigin
-](program: Program, text: StringSpan[O], start: Int, end: Int) -> List[
-    Match[O]
-]:
+def match_groups(
+    program: Program,
+    text: StringSpan,
+    start: Int,
+    end: Int,
+    mut slots: List[Int],
+):
     """Find the capture groups of a match already located by a DFA.
 
     Backtracks in priority order, so it takes the same path as the DFA, and
@@ -546,17 +554,19 @@ def match_groups[
         text: The text that was searched.
         start: Start of the match.
         end: End of the match.
-
-    Returns:
-        A `Match` per group that took part, with its number as `group_id`.
+        slots: Gets the start and the end of every group, from group 0, or -1
+            if it took no part in the match.
     """
+    slots.clear()
+    slots.resize(program.num_slots, -1)
     var text_ptr = text.unsafe_ptr()
     var text_len = text.byte_length()
     var code = program.instructions.unsafe_ptr()
     var width = end - start + 1
     # Only a split can lead to the same place twice, so only those are marked
-    var visited = List[Bool](length=len(program) * width, fill=False)
-    var slots = List[Int](length=program.num_slots, fill=-1)
+    var visited = List[Bool](
+        length=len(program) * width if program.has_splits else 0, fill=False
+    )
     # Pending (pc, position) pairs. A negative pc restores a slot instead.
     var stack = List[Tuple[Int, Int]](capacity=width + program.num_slots)
     var pc = 0
@@ -610,8 +620,5 @@ def match_groups[
         if not alive:
             break
 
-    var groups = List[Match[O]]()
-    for slot in range(2, len(slots), 2):
-        if slots[slot] != -1 and slots[slot + 1] != -1:
-            groups.append(Match(slot // 2, slots[slot], slots[slot + 1], text))
-    return groups^
+    slots[0] = start
+    slots[1] = end

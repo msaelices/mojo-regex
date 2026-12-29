@@ -22,7 +22,7 @@ A pure-Mojo regex library with three dispatch paths:
 
 `src/regex/program.mojo` compiles the AST to the program that both DFAs are
 built from, and has `match_groups`, which finds the capture groups of a match
-for `sub()`. SIMD primitives
+for `captures()` and `sub()`. SIMD primitives
 (nibble scans, character class matchers) live in `src/regex/simd_ops.mojo`.
 
 ## Commands

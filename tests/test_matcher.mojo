@@ -1,4 +1,10 @@
-from std.testing import assert_equal, assert_true, assert_false, TestSuite
+from std.testing import (
+    assert_equal,
+    assert_false,
+    assert_raises,
+    assert_true,
+    TestSuite,
+)
 
 from regex.matcher import (
     HybridMatcher,
@@ -1747,14 +1753,9 @@ def test_sub_group_adjacent_refs() raises:
 
 
 def test_sub_group_no_groups_in_pattern() raises:
-    """Test sub with \\1 in repl but no groups in pattern."""
-    var result = sub(
-        "\\d+",
-        "\\1",
-        "abc 123 def",
-    )
-    # No group 1 exists, \\1 resolves to empty string
-    assert_equal(result, "abc  def")
+    """A reference to a group that does not exist is an error, as in Python."""
+    with assert_raises(contains="No such group: 1"):
+        _ = sub("\\d+", "\\1", "abc 123 def")
 
 
 def test_sub_group_three_groups_phone() raises:

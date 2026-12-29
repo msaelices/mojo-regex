@@ -40,7 +40,8 @@ struct ASTNode(Copyable, Equatable, Writable):
     var type: NodeKind
     """The type of AST node (e.g., ELEMENT, GROUP, RANGE, etc.)."""
     var value: String
-    """Pattern text of a leaf node. Empty for GROUP, OR and RE."""
+    """Pattern text of a leaf node, or the name of a GROUP. Empty for the
+    rest."""
     var children: List[Self]
     """Child nodes, in pattern order."""
     var capturing_group: Bool
@@ -118,6 +119,25 @@ struct ASTNode(Copyable, Equatable, Writable):
         if self.value.byte_length() == 0:
             return None
         return StringSpan(self.value)
+
+
+def group_names(ast: ASTNode) -> List[String]:
+    """Return the name of every capture group by its number.
+
+    Groups without a name have an empty one. So has the first element, which
+    is group 0, the whole match.
+    """
+    var names: List[String] = [""]
+    _add_group_names(ast, names)
+    return names^
+
+
+def _add_group_names(node: ASTNode, mut names: List[String]):
+    # Groups are numbered by their opening parenthesis, which is this order
+    if node.group_id > 0:
+        names.append(node.value)
+    for ref child in node.children:
+        _add_group_names(child, names)
 
 
 def add_class_members(syntax: StringSpan, mut members: List[Bool]):

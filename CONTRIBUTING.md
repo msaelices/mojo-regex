@@ -54,7 +54,7 @@ The regex library runs patterns with DFAs, and searches with SIMD when it can:
 
 #### 5. **Program** (`src/regex/program.mojo`)
 - **Purpose**: Compiles the AST to the instructions that both DFAs are built from
-- **Also**: Finds the capture groups of a match, for `sub()`
+- **Also**: Finds the capture groups of a match, for `captures()` and `sub()`
 
 #### 6. **Hybrid Matcher** (`src/regex/matcher.mojo`)
 - **Purpose**: Chooses the engine of a pattern, and has the public functions
