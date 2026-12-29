@@ -44,13 +44,12 @@ A `flags` argument is missing. It touches every function, and becomes a
 parameter in the compile-time API: `search[pattern, flags]`.
 
 **4. Bytes or characters.** Matches take whole characters since 0.25.0, and
-positions are in bytes. Classes with non-ASCII characters, such as `[áé]`, are
-missing and raise an error.
+positions are in bytes. Classes can have non-ASCII characters, such as `[áé]`.
 
 ### Syntax without API impact
 
 **5. Negated predefined classes** `\S`, `\D`, `\W`. Done in 0.23.0. They
-match one byte, like the other negated classes, so item 4 affects them.
+match a whole character, like the other negated classes.
 
 **6. Non-greedy quantifiers** `*?`, `+?`, `??`, `{n,m}?`. Done in 0.23.0. The
 DFA keeps its threads in priority order, so they only swap the two branches of

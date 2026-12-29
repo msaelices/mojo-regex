@@ -178,7 +178,6 @@ Patterns using any of these raise an error instead of matching something else:
 - Lookahead / lookbehind
 - Backreferences in the pattern (`(a)\1`)
 - Possessive quantifiers (`a++`)
-- Non-ASCII characters inside a class (`[áé]`)
 
 See [docs/roadmap-1.0.md](docs/roadmap-1.0.md) for which of these gate a
 stable 1.0 release and in what order they are planned.
