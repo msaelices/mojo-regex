@@ -48,9 +48,9 @@ committing benchmark deltas or updating `benchmarks/results/`.
 
 ## Performance change workflow
 
-1. Identify the hot path (see `docs/optimization-opportunities-v2.md` /
-   `v3.md` for open items; `docs/optimization-opportunities.md` for the
-   history of what's already been tried).
+1. Identify the hot path. The benchmarks that are slower than Rust in
+   `benchmarks/results/comparison.md` are good candidates, and the PRs in
+   `CHANGELOG.md` tell what has been tried.
 2. Edit, run `pixi run test` — must be green before benchmarking.
 3. Get a directional signal: `-- --dev --filter=<relevant>`.
 4. If the signal is positive, run the full stable bench and compare
@@ -65,13 +65,6 @@ committing benchmark deltas or updating `benchmarks/results/`.
    with `benchmarks/compare_revisions.py`.
 
 ## Optimization audits
-
-The authoritative list of open performance work is in
-`docs/optimization-opportunities-v3.md`. When asked to find new
-opportunities, read v1/v2/v3 first to avoid duplicating analysis, then
-scrutinize the code directly — several v1/v2 items have been fixed or
-were re-evaluated as not worth pursuing. See the "Items re-evaluated"
-sections at the bottom of each doc for what was tried and dropped.
 
 Be skeptical of agent-reported findings: verify each claim by reading
 the cited lines before writing anything down. Common false positives

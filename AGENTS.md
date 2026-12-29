@@ -11,8 +11,6 @@
 * Read the src/regex/*.mojo files.
 * List the tests/ tree.
 
-Notes: for testing the implementation, place the files in the playground/ directory
-
 ## Build/Test Commands
 
 ### Building
@@ -27,10 +25,10 @@ mojo precompile src/regex -o mojo-regex.mojoc
 # Run all tests
 ./tools/run-tests.sh
 # or
-mojo test -I src/ tests/
+pixi run test
 
 # Run single test file
-mojo test -I src/ tests/test_matcher.mojo
+pixi run mojo run -I src tests/test_matcher.mojo
 # or any specific test: test_lexer.mojo, test_parser.mojo, test_nfa.mojo, etc.
 ```
 
