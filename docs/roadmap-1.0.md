@@ -37,15 +37,11 @@ in a cache that can move it or drop it.
 
 **2. Named groups.** Done in 0.24.0, as `(?P<name>...)` and `(?<name>...)`.
 
-**3. Flags.** There is no mechanism for them.
+**3. Flags.** `(?i)`, `(?m)` and `(?s)` work since 0.25.0, for all the pattern or
+for a group. They are pattern syntax and do not change the API.
 
-- Inline flags such as `(?i)` are pattern syntax and do not change the API.
-  They go first.
-- A `flags` argument touches every function, and becomes a parameter in the
-  compile-time API: `search[pattern, flags]`.
-- Case-insensitive matching can expand the byte sets when the pattern is
-  parsed, so the engines need no change. The literals searched to skip to a match do need care.
-- Multiline and dot-all use the same mechanism.
+A `flags` argument is missing. It touches every function, and becomes a
+parameter in the compile-time API: `search[pattern, flags]`.
 
 **4. Bytes or characters.** Matching works on bytes, so `.` and negated classes
 can split a non-ASCII character. Changing that after 1.0 would break code.

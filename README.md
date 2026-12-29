@@ -160,13 +160,21 @@ The function can be a closure with captures, but not a `lambda`: Mojo 1.3 does n
 
 `CompiledRegex` has all of them as methods, except `escape`.
 
+## Flags
+
+They go at the start of the pattern, as in `(?i)hello`, or only for a part of it, as in `a(?i:b)c`. `(?-i:...)` turns one off.
+
+| Flag | Meaning |
+|---|---|
+| `i` | ASCII letters match in both cases |
+| `m` | `^` and `$` match at the start and the end of every line |
+| `s` | `.` matches a newline too |
+
 ## Missing Features
 
 Patterns using any of these raise an error instead of matching something else:
 
-- Case insensitive matching
 - Unicode character classes (`\p{L}`, `\p{N}`)
-- Multiline mode, dot-all mode
 - Lookahead / lookbehind
 - Backreferences in the pattern (`(a)\1`)
 - Possessive quantifiers (`a++`)

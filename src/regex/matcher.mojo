@@ -33,7 +33,7 @@ def _leading_literal(ast: ASTNode) -> String:
     if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
         return literal^
     for ref child in ast.get_child(0).children:
-        if child.type == .word_boundary:
+        if child.type == .word_boundary or child.type == .line_start:
             continue  # It has no width, so the match starts there too
         if child.type != .element or child.min != 1 or child.max != 1:
             break
@@ -124,7 +124,7 @@ def _match_width(node: ASTNode) -> Tuple[Int, Int]:
             hi = -1 if left[1] == -1 or right[1] == -1 else max(
                 left[1], right[1]
             )
-        case .start | .end | .word_boundary:
+        case .start | .end | .line_start | .line_end | .word_boundary:
             return (0, 0)
         case _:
             lo = 1

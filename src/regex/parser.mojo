@@ -24,6 +24,73 @@ comptime WORD_CLASS = "a-zA-Z0-9_"
 comptime SPACE_CLASS = " \t\n\r\f\v"
 
 
+struct Flags(TrivialRegisterPassable):
+    """The modes that `(?i)`, `(?m)` and `(?s)` turn on."""
+
+    var ignore_case: Bool
+    """Whether ASCII letters match in both cases."""
+    var multiline: Bool
+    """Whether `^` and `$` match at every line."""
+    var dot_all: Bool
+    """Whether `.` matches a newline."""
+
+    def __init__(out self):
+        self.ignore_case = False
+        self.multiline = False
+        self.dot_all = False
+
+
+def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
+    """Read the flags of `(?im)` or `(?i-m:...)`, after its `(?`.
+
+    Args:
+        syntax: The pattern from the first flag.
+        flags: The flags to change.
+
+    Returns:
+        The number of bytes before the `)` or `:`, or 0 if it is other syntax.
+    """
+    var length = 0
+    var turned_on = Flags()
+    var turned_off = Flags()
+    var is_off = False
+    while length < len(syntax):
+        var c = Int(syntax[length])
+        ref changed = turned_off if is_off else turned_on
+        if c == char["i"]:
+            changed.ignore_case = True
+        elif c == char["m"]:
+            changed.multiline = True
+        elif c == char["s"]:
+            changed.dot_all = True
+        elif c == char["-"] and not is_off:
+            is_off = True
+        else:
+            break
+        length += 1
+    if length == 0:
+        return 0
+    var end = Int(syntax[length]) if length < len(syntax) else -1
+    if (
+        (end != char[":"] and (end != char[")"] or is_off))
+        or Int(syntax[length - 1]) == char["-"]
+        or (turned_on.ignore_case and turned_off.ignore_case)
+        or (turned_on.multiline and turned_off.multiline)
+        or (turned_on.dot_all and turned_off.dot_all)
+    ):
+        raise Error("Unsupported flags in the pattern")
+    flags.ignore_case = (
+        flags.ignore_case or turned_on.ignore_case
+    ) and not turned_off.ignore_case
+    flags.multiline = (
+        flags.multiline or turned_on.multiline
+    ) and not turned_off.multiline
+    flags.dot_all = (
+        flags.dot_all or turned_on.dot_all
+    ) and not turned_off.dot_all
+    return length
+
+
 def _is_quantifier(token: Token) -> Bool:
     """Check if a token starts a quantifier."""
     match token.type:
@@ -131,10 +198,19 @@ def _literal(token: Token) -> ASTNode:
     return Element(String(StringSpan(unsafe_from_utf8=byte)))
 
 
+def _literal(token: Token, flags: Flags) -> ASTNode:
+    """Create the node for a one-byte literal, in both cases if needed."""
+    var lower = token.char | 0x20
+    if flags.ignore_case and char["a"] <= lower <= char["z"]:
+        return RangeElement(String("[", chr(lower - 32), chr(lower), "]"))
+    return _literal(token)
+
+
 def parse_token_list(
     pattern: StringSpan,
     tokens: Span[Token, _],
     mut group_names: List[String],
+    flags: Flags,
 ) raises -> ASTNode:
     """Parse a run of tokens into a GROUP or OR node.
 
@@ -142,6 +218,7 @@ def parse_token_list(
         pattern: The whole pattern, which token positions refer to.
         tokens: The tokens to parse. Groups recurse on a sub-span.
         group_names: Names of the groups seen so far, as in `group_names()`.
+        flags: The flags that are on.
 
     Returns:
         The node for the parsed tokens.
@@ -157,8 +234,10 @@ def parse_token_list(
         elif tokens[k].type == .right_parenthesis:
             paren_depth -= 1
         elif tokens[k].type == .vertical_bar and paren_depth == 0:
-            var left = parse_token_list(pattern, tokens[:k], group_names)
-            var right = parse_token_list(pattern, tokens[k + 1 :], group_names)
+            var left = parse_token_list(pattern, tokens[:k], group_names, flags)
+            var right = parse_token_list(
+                pattern, tokens[k + 1 :], group_names, flags
+            )
             return OrNode(left^, right^)
 
     # Validate tokens for unescaped closing brackets and parentheses
@@ -205,9 +284,12 @@ def parse_token_list(
                     )
                     i += length - 1
                 else:
-                    elem = _literal(token)
+                    elem = _literal(token, flags)
             case .wildcard:
-                elem = WildcardElement()
+                if flags.dot_all:
+                    elem = _negated_class("")
+                else:
+                    elem = WildcardElement()
             case .space:
                 elem = SpaceElement()
             case .digit:
@@ -234,19 +316,26 @@ def parse_token_list(
                     )
                 match token.type:
                     case .end:
-                        elements.append(EndElement())
+                        # `\\Z` gives the same kind of token
+                        if flags.multiline and token.char == char["$"]:
+                            elements.append(ASTNode(NodeKind.line_end))
+                        else:
+                            elements.append(EndElement())
                     case .word_boundary:
                         elements.append(WordBoundaryElement())
                     case .not_word_boundary:
                         elements.append(WordBoundaryElement(False))
                     case _:
-                        elements.append(StartElement())
+                        if flags.multiline and token.char == char["^"]:
+                            elements.append(ASTNode(NodeKind.line_start))
+                        else:
+                            elements.append(StartElement())
                 i += 1
                 continue
             case .left_bracket:
-                elem = _parse_bracket(pattern, tokens, i)
+                elem = _parse_bracket(pattern, tokens, i, flags)
             case .left_parenthesis:
-                elem = _parse_group(pattern, tokens, i, group_names)
+                elem = _parse_group(pattern, tokens, i, group_names, flags)
             case _:
                 # Quantifiers are consumed with the element they follow
                 raise Error("Nothing to repeat at index ", token.start_pos)
@@ -308,7 +397,7 @@ def _class_member(token: Token) raises -> Int:
 
 
 def _parse_bracket(
-    pattern: StringSpan, tokens: Span[Token, _], mut i: Int
+    pattern: StringSpan, tokens: Span[Token, _], mut i: Int, flags: Flags
 ) raises -> ASTNode:
     """Parse a character class. Moves `i` from its `[` to its `]`."""
     var start = tokens[i].start_pos
@@ -354,6 +443,12 @@ def _parse_bracket(
 
     if i >= len(tokens):
         raise Error("Missing closing ']'.")
+
+    if flags.ignore_case:
+        for c in range(char["a"], char["z"] + 1):
+            var is_member = members[c] or members[c - 32]
+            members[c] = is_member
+            members[c - 32] = is_member
 
     # Class text is ASCII. Only `\D`, `\W` and `\S` add the other bytes, and
     # they add them all, so the opposite class can always be written.
@@ -454,12 +549,14 @@ def _parse_group(
     tokens: Span[Token, _],
     mut i: Int,
     mut group_names: List[String],
+    flags: Flags,
 ) raises -> ASTNode:
     """Parse a parenthesized group. Moves `i` from its `(` to its `)`."""
     var open = tokens[i].start_pos
     i += 1
     var is_capturing = True
     var name = String()
+    var inner = flags
 
     # Check if this is a non-capturing group (?:...)
     if (
@@ -474,7 +571,23 @@ def _parse_group(
         i += 2  # Skip ? and :
     elif i < len(tokens) and tokens[i].type == .question_mark:
         name = String(_group_name(pattern.as_bytes()[open + 1 :]))
-        if name.byte_length() > 0:
+        var flags_length = 0
+        if tokens[i].start_pos == open + 1:
+            flags_length = _read_flags(pattern.as_bytes()[open + 2 :], inner)
+        if flags_length > 0:
+            is_capturing = False
+            i += 1 + flags_length  # There is a token per byte
+            if tokens[i].type == .right_parenthesis:
+                raise Error(
+                    "Unsupported flags at index ",
+                    open,
+                    (
+                        ": (?i) has to be at the start of the pattern. For a"
+                        " part of it, use (?i:...)"
+                    ),
+                )
+            i += 1
+        elif name.byte_length() > 0:
             if name in group_names:
                 raise Error("Duplicate group name '", name, "'")
             # There is a token per byte
@@ -507,7 +620,7 @@ def _parse_group(
         group_id = len(group_names)
         group_names.append(name)
 
-    var content = parse_token_list(pattern, tokens[start:i], group_names)
+    var content = parse_token_list(pattern, tokens[start:i], group_names, inner)
     if content.type == .group:
         # A plain sequence is already a group, so relabel it
         content.capturing_group = is_capturing
@@ -535,6 +648,22 @@ def parse(pattern: String) raises -> ASTNode:
     """
     var tokens = scan(pattern)
     var names: List[String] = [""]  # Group 0, the whole match
-    var parsed = parse_token_list(pattern, tokens, names)
+    var flags = Flags()
+    var start = 0
+    while (
+        start + 3 < len(tokens)
+        and tokens[start].type == .left_parenthesis
+        and tokens[start + 1].type == .question_mark
+        and tokens[start + 1].start_pos == tokens[start].start_pos + 1
+    ):
+        # Flags for all the pattern
+        var with_these = flags
+        var syntax = pattern.as_bytes()[tokens[start].start_pos + 2 :]
+        var length = _read_flags(syntax, with_these)
+        if length == 0 or Int(syntax[length]) != char[")"]:
+            break
+        flags = with_these
+        start += 3 + length
+    var parsed = parse_token_list(pattern, Span(tokens)[start:], names, flags)
     # The root is an RE node wrapping the parsed GROUP or OR
     return ASTNode(NodeKind.root, children=[parsed^], min=0, max=0)

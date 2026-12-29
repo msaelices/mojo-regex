@@ -9,7 +9,13 @@ Both DFAs (`dfa.mojo` and `lazy_dfa.mojo`) get their states from here, and
 `match_groups()` finds the capture groups of a match.
 """
 
-from regex.aliases import char, is_word_boundary
+from regex.aliases import (
+    char,
+    is_word_boundary,
+    NEWLINE_BYTE,
+    OTHER_BYTE,
+    WORD_BYTE,
+)
 from regex.ast import ASTNode, add_class_members, group_names
 
 
@@ -39,6 +45,10 @@ enum Opcode(Writable):
     """Match only at start of text."""
     case end_anchor
     """Match only at end of text."""
+    case line_start
+    """Match at the start of the text or after a newline."""
+    case line_end
+    """Match at the end of the text or before a newline."""
     case word_boundary
     """`\\b`, or `\\B` if arg0 is 0."""
     case save
@@ -79,7 +89,8 @@ struct Program(Copyable, Movable, Sized):
     """Number of capture slots: a start and an end per group. The first two are
     for the whole match."""
     var has_boundaries: Bool
-    """Whether there is any Opcode.word_boundary."""
+    """Whether any instruction depends on the bytes on both sides of a position:
+    word_boundary, line_start or line_end."""
     var has_splits: Bool
     """Whether there is any Opcode.split."""
 
@@ -170,6 +181,12 @@ def _compile_node(node: ASTNode, mut program: Program):
             _ = program.emit(Opcode.start_anchor)
         case .end:
             _ = program.emit(Opcode.end_anchor)
+        case .line_start:
+            _ = program.emit(Opcode.line_start)
+            program.has_boundaries = True
+        case .line_end:
+            _ = program.emit(Opcode.line_end)
+            program.has_boundaries = True
         case .word_boundary:
             _ = program.emit(Opcode.word_boundary, Int(node.positive_logic))
             program.has_boundaries = True
@@ -337,23 +354,23 @@ struct Surroundings(TrivialRegisterPassable):
     """Whether `^` matches here."""
     var at_end: Bool
     """Whether `$` matches here."""
-    var after_word: Bool
-    """Whether the previous byte is a word one."""
-    var before_word: Int
-    """Whether the next byte is a word one, or -1 if it is not known yet."""
+    var after: Int
+    """The `byte_kind` of the previous byte."""
+    var before: Int
+    """The `byte_kind` of the next byte, or -1 if it is not known yet."""
 
     def __init__(
         out self,
         *,
         at_start: Bool = False,
         at_end: Bool = False,
-        after_word: Bool = False,
-        before_word: Int = -1,
+        after: Int = OTHER_BYTE,
+        before: Int = -1,
     ):
         self.at_start = at_start
         self.at_end = at_end
-        self.after_word = after_word
-        self.before_word = before_word
+        self.after = after
+        self.before = before
 
 
 struct SeenSet(Copyable, Movable):
@@ -381,6 +398,19 @@ struct SeenSet(Copyable, Movable):
         return True
 
 
+def _boundary_matches(inst: Instruction, around: Surroundings) -> Bool:
+    """Check an instruction that depends on the bytes on both sides."""
+    match inst.opcode:
+        case .line_start:
+            return around.at_start or around.after == NEWLINE_BYTE
+        case .line_end:
+            return around.at_end or around.before == NEWLINE_BYTE
+        case _:
+            var after_word = around.after == WORD_BYTE
+            var before_word = around.before == WORD_BYTE
+            return (after_word != before_word) == Bool(inst.arg0)
+
+
 def close_thread(
     program: Program,
     pc: Int,
@@ -394,8 +424,8 @@ def close_thread(
     lower priority threads cannot win anymore, which is what makes a DFA over
     these lists agree with a backtracking engine such as Python's `re`.
 
-    A `$` or `\\b` that depends on what comes next is kept as a thread, for
-    `resolve_threads` to try when that is known.
+    A `$`, `\\b` or multiline `^` that depends on what comes next is kept as a
+    thread, for `resolve_threads` to try when that is known.
 
     Args:
         program: The compiled pattern.
@@ -429,12 +459,10 @@ def close_thread(
                         next = at + 1
                     else:
                         threads.append(at)
-                case .word_boundary:
-                    if around.before_word == -1:
+                case .word_boundary | .line_start | .line_end:
+                    if around.before == -1:
                         threads.append(at)
-                    elif (around.after_word != Bool(around.before_word)) == (
-                        Bool(inst.arg0)
-                    ):
+                    elif _boundary_matches(inst, around):
                         next = at + 1
                 case .save:
                     next = at + 1
@@ -593,6 +621,16 @@ def match_groups(
                 pc += 1
             case .end_anchor:
                 alive = pos == text_len
+                pc += 1
+            case .line_start:
+                alive = pos == 0 or (
+                    Int(text_ptr[unsafe_offset=pos - 1]) == char["\n"]
+                )
+                pc += 1
+            case .line_end:
+                alive = pos == text_len or (
+                    Int(text_ptr[unsafe_offset=pos]) == char["\n"]
+                )
                 pc += 1
             case .word_boundary:
                 alive = is_word_boundary(text, pos) == Bool(inst.arg0)

@@ -8,7 +8,13 @@ of any size work.
 
 from std.sys import size_of
 
-from regex.aliases import is_word_byte, slice_from_ptr
+from regex.aliases import (
+    byte_kind,
+    NEWLINE_BYTE,
+    OTHER_BYTE,
+    slice_from_ptr,
+    WORD_BYTE,
+)
 from regex.matching import Match, MatchList
 from regex.program import (
     Program,
@@ -46,10 +52,10 @@ struct CachedState(Copyable, Movable):
     var is_match_at_end: Bool
     """Whether a match can end here if the text does too."""
     var boundary_matches: Int
-    """Whether a match can end here before a word byte (bit 1) or before any
-    other (bit 0). Only set in patterns with word boundaries."""
-    var after_word: Bool
-    """Whether the last byte is a word one. Only set if a thread needs it."""
+    """Whether a match can end here before each `byte_kind`, as a bit mask.
+    Only set in patterns with `has_boundaries`."""
+    var after: Int
+    """The `byte_kind` of the last byte. Only set if a thread needs it."""
     var at_start: Bool
     """Whether this is the start of the text. Only set if a thread needs it."""
     var transitions: Array[Int, 256]
@@ -59,30 +65,30 @@ struct CachedState(Copyable, Movable):
         out self,
         program: Program,
         var threads: List[Int],
-        after_word: Bool,
+        after: Int,
         at_start: Bool,
         mut seen: SeenSet,
     ):
-        self.after_word = after_word
+        self.after = after
         self.at_start = at_start
         self.is_match = accepts(program, threads)
         self.boundary_matches = 0
         if program.has_boundaries:
             var resolved = List[Int]()
-            for word in range(2):
+            for kind in range(3):
                 var around = Surroundings(
-                    at_start=at_start, after_word=after_word, before_word=word
+                    at_start=at_start, after=after, before=kind
                 )
                 if resolve_threads(program, threads, around, seen, resolved):
-                    self.boundary_matches |= 1 << word
+                    self.boundary_matches |= 1 << kind
             self.is_match_at_end = resolve_threads(
                 program,
                 threads,
                 Surroundings(
                     at_start=at_start,
                     at_end=True,
-                    after_word=after_word,
-                    before_word=0,
+                    after=after,
+                    before=OTHER_BYTE,
                 ),
                 seen,
                 resolved,
@@ -120,6 +126,8 @@ struct LazyDFA(Copyable, Movable):
     LAZY_DFA_DEAD if the pattern can only match at the beginning."""
     var word_start_state_id: Int
     """Like `mid_start_state_id`, for a match that starts after a word byte."""
+    var line_start_state_id: Int
+    """Like `mid_start_state_id`, for a match that starts after a newline."""
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
@@ -142,6 +150,7 @@ struct LazyDFA(Copyable, Movable):
         self.start_state_id = LAZY_DFA_DEAD
         self.mid_start_state_id = LAZY_DFA_DEAD
         self.word_start_state_id = LAZY_DFA_DEAD
+        self.line_start_state_id = LAZY_DFA_DEAD
         self._add_start_states()
         self._build_first_byte_filter()
 
@@ -155,7 +164,11 @@ struct LazyDFA(Copyable, Movable):
         )
         self.word_start_state_id = self._find_or_create_state(
             start_threads(self.program, False, self._seen),
-            after_word=True,
+            after=WORD_BYTE,
+        )
+        self.line_start_state_id = self._find_or_create_state(
+            start_threads(self.program, False, self._seen),
+            after=NEWLINE_BYTE,
         )
 
     def _build_first_byte_filter(mut self):
@@ -201,7 +214,14 @@ struct LazyDFA(Copyable, Movable):
                     stack.append(inst.arg1)
                 case .jump:
                     stack.append(inst.arg0)
-                case .start_anchor | .end_anchor | .word_boundary | .save:
+                case (
+                    .start_anchor
+                    | .end_anchor
+                    | .line_start
+                    | .line_end
+                    | .word_boundary
+                    | .save
+                ):
                     stack.append(pc + 1)
 
         # Filter is useful if it excludes at least half the byte values
@@ -345,10 +365,12 @@ struct LazyDFA(Copyable, Movable):
             self.start_state_id if start == 0 else self.mid_start_state_id
         )
         comptime if has_boundaries:
-            if start > 0 and is_word_byte(
-                Int(text_ptr[unsafe_offset=start - 1])
-            ):
-                state_id = self.word_start_state_id
+            if start > 0:
+                var before = byte_kind(Int(text_ptr[unsafe_offset=start - 1]))
+                if before == WORD_BYTE:
+                    state_id = self.word_start_state_id
+                elif before == NEWLINE_BYTE:
+                    state_id = self.line_start_state_id
         var match_end = -1
 
         if state_id == LAZY_DFA_DEAD:
@@ -367,7 +389,7 @@ struct LazyDFA(Copyable, Movable):
 
             comptime if has_boundaries:
                 var ends = states_ptr[unsafe_offset=state_id].boundary_matches
-                if ends != 0 and (ends >> Int(is_word_byte(ch))) & 1:
+                if ends != 0 and (ends >> byte_kind(ch)) & 1:
                     match_end = pos
 
             # Look up cached transition
@@ -401,18 +423,18 @@ struct LazyDFA(Copyable, Movable):
         """
         ref program = self.program
         ref state = self.states[state_id]
-        var is_word = False
+        var kind = OTHER_BYTE
         var threads: List[Int]
         if program.has_boundaries:
-            is_word = is_word_byte(ch)
+            kind = byte_kind(ch)
             var resolved = List[Int]()
             _ = resolve_threads(
                 program,
                 state.threads,
                 Surroundings(
                     at_start=state.at_start,
-                    after_word=state.after_word,
-                    before_word=Int(is_word),
+                    after=state.after,
+                    before=kind,
                 ),
                 self._seen,
                 resolved,
@@ -426,16 +448,16 @@ struct LazyDFA(Copyable, Movable):
             self._state_ids.clear()
             self._states_bytes = 0
             self._add_start_states()
-            return self._find_or_create_state(threads^, after_word=is_word)
+            return self._find_or_create_state(threads^, after=kind)
 
-        var next_id = self._find_or_create_state(threads^, after_word=is_word)
+        var next_id = self._find_or_create_state(threads^, after=kind)
         self.states[state_id].transitions[ch] = next_id
         return next_id
 
     def _find_or_create_state(
         mut self,
         var threads: List[Int],
-        after_word: Bool = False,
+        after: Int = OTHER_BYTE,
         at_start: Bool = False,
     ) -> Int:
         """Find existing cached state or create a new one."""
@@ -447,14 +469,14 @@ struct LazyDFA(Copyable, Movable):
         if self.program.has_boundaries:
             for pc in threads:
                 match self.program.instructions[pc].opcode:
-                    case .word_boundary | .end_anchor:
+                    case .word_boundary | .line_start | .line_end | .end_anchor:
                         is_pending = True
                     case _:
                         pass
-        var needs_word = is_pending and after_word
+        var needed_after = after if is_pending else OTHER_BYTE
         var needs_start = is_pending and at_start
 
-        var key = UInt64(needs_word) | UInt64(needs_start) << 1
+        var key = UInt64(needed_after) | UInt64(needs_start) << 2
         for pc in threads:
             key = (key ^ UInt64(pc)) * 0x9E3779B97F4A7C15
             key ^= key >> 32
@@ -464,7 +486,7 @@ struct LazyDFA(Copyable, Movable):
             ref state = self.states[i]
             if (
                 state.threads == threads
-                and state.after_word == needs_word
+                and state.after == needed_after
                 and state.at_start == needs_start
             ):
                 return i
@@ -479,7 +501,7 @@ struct LazyDFA(Copyable, Movable):
             CachedState(
                 self.program,
                 threads^,
-                needs_word,
+                needed_after,
                 needs_start,
                 self._seen,
             )

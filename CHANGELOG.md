@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Flags in the pattern (PR #209)
+
+- **`(?i)`**, **`(?m)`** and **`(?s)`** at the start of the pattern: ignore the case of ASCII letters, match `^` and `$` at every line, and match newlines with `.`. They can go together, as in `(?im)`.
+- **`(?i:...)` and `(?-i:...)`** turn them on or off for a part of the pattern.
+- They used to raise an error. `(?i)` in the middle of a pattern still does, as in Python.
+- The fuzzer covers all of them.
+
 ## v0.24.0 (2026-12-29)
 
 Matching takes 3% less time than in 0.23.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 63. Finding a short match with `search` and a pattern of the cache takes 3 to 8 ns more. The notes of PR #204 list the other benchmarks that are slower.
