@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.28.0 (2026-12-30)
+
+**The results of `\w` and `\b` change** in texts with non-ASCII letters. Use the flag `ASCII` for the previous ones.
+
+Matching takes 1% less time than in the table of 0.27.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 68, with 1 equal. `optimize_range_quantifier` takes 25% more in the table, but it runs 1% more instructions: it depends on where the compiler places the code.
 
 ### `\w` and `\b` with all letters (PR #221)
 
