@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.26.0 (2026-12-30)
+
+Matching takes 7% less time than in the table of 0.25.0 on average, mostly from three benchmarks that take between 2.5 and 5 times less. Faster than Python on all 76 shared benchmarks, and than Rust on 66, with 5 equal. The search of a short text for a class at compile time, `ct_char_class_short`, takes 21% more, 7 ns.
 
 ### Loops over `find_all` (PR #216)
 
