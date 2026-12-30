@@ -70,6 +70,16 @@ its speed by up to 30%, always in the same direction for a given binary, so
 repeating a run or taking medians does not remove it. The script compares the
 best time of several placements of the code.
 
+### Counting allocations
+
+```bash
+pixi run allocations                   # heap allocations per call of each function
+pixi run allocations compile_simple    # and the lines they come from
+```
+
+Unlike times, the counts are exact, so a single run is enough. Only for Linux,
+and it needs `cc` and `addr2line`.
+
 ### Verifying regressions with 3x medians
 
 Single-run prod bench numbers on sub-microsecond benchmarks can vary
