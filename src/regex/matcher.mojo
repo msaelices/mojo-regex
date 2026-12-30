@@ -1316,8 +1316,10 @@ def _compile_and_cache(
     must not store this pointer past the current call, as a hash collision
     or `clear_regex_cache()` can drop the pattern: see `_compile_shared`.
     """
+    # The CPU can finish the hash while it finds the caches, but not after
+    var pattern_hash = hash(pattern)
     return _compile_and_cache_with_key(
-        _get_caches(), pattern, hash(pattern), flags
+        _get_caches(), pattern, pattern_hash, flags
     )
 
 
