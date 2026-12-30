@@ -10,9 +10,13 @@ Both DFAs (`dfa.mojo` and `lazy_dfa.mojo`) get their states from here, and
 """
 
 from regex.aliases import (
+    byte_kind,
     char,
-    is_word_boundary,
+    INSIDE_CHARACTER,
+    is_inside_character,
+    is_word_byte,
     NEWLINE_BYTE,
+    NON_ASCII_WORD,
     OTHER_BYTE,
     WORD_BYTE,
 )
@@ -25,7 +29,9 @@ from regex.ast import (
     has_non_ascii,
     non_ascii_ranges,
     non_ascii_start,
+    OtherMembers,
 )
+from regex.words import character_start, is_word_character
 
 
 # ===-----------------------------------------------------------------------===#
@@ -44,6 +50,10 @@ enum Opcode(Writable):
     """Match byte using a 256-bit lookup table (index into class_tables)."""
     case any_char
     """Match any byte except newline."""
+    case first_byte
+    """Match the first byte of a character by its symbol, with the table that
+    starts at arg0.
+    After an ASCII one, go to arg1."""
     case split
     """Fork: add both targets to active states."""
     case jump
@@ -62,6 +72,37 @@ enum Opcode(Writable):
     """`\\b`, or `\\B` if arg0 is 0."""
     case save
     """Record the position in capture slot arg0. Only in capture programs."""
+
+
+comptime NUM_SYMBOLS = 512
+"""A program with `has_words` reads symbols instead of bytes. An ASCII byte is
+the same symbol. A byte of any other character has `WORD_SYMBOL` added if `\\w`
+matches the character, or else `OTHER_SYMBOL`."""
+
+comptime OTHER_SYMBOL = 128
+comptime WORD_SYMBOL = 256
+
+
+@always_inline
+def symbol_byte(symbol: Int) -> Int:
+    """Return the byte of a symbol."""
+    return symbol if symbol < 256 else 128 + (symbol & 127)
+
+
+@always_inline
+def kind_after(symbol: Int) -> Int:
+    """Return the kind of a symbol for what comes after it."""
+    if symbol < 128:
+        return byte_kind(symbol)
+    return NON_ASCII_WORD if symbol >= 128 + WORD_SYMBOL else OTHER_BYTE
+
+
+@always_inline
+def kind_before(symbol: Int) -> Int:
+    """Return the kind of a symbol for what comes before it."""
+    if symbol >= 128 and is_inside_character(symbol_byte(symbol)):
+        return INSIDE_CHARACTER
+    return kind_after(symbol)
 
 
 struct Instruction(Copyable, Movable, TrivialRegisterPassable):
@@ -92,6 +133,11 @@ struct Program(Copyable, Movable, Sized):
     """Flat instruction array, pre-allocated to avoid reallocs during compilation."""
     var class_tables: List[SIMD[DType.uint8, 256]]
     """Lookup tables for Opcode.char_class instructions."""
+    var symbol_tables: List[Bool]
+    """Tables of the symbols for Opcode.first_byte instructions, joined."""
+    var has_words: Bool
+    """Whether some `\\w` or `\\b` knows about non-ASCII letters. Then the
+    program reads symbols instead of bytes."""
     var captures: Bool
     """Whether groups emit Opcode.save. The DFAs need programs without them."""
     var num_slots: Int
@@ -106,6 +152,8 @@ struct Program(Copyable, Movable, Sized):
     """Whether loops like `.*` can read non-ASCII characters byte by byte."""
 
     def __init__(out self, captures: Bool = False):
+        self.symbol_tables = List[Bool]()
+        self.has_words = False
         self.captures = captures
         self.num_slots = 0
         self.has_boundaries = False
@@ -130,7 +178,7 @@ struct Program(Copyable, Movable, Sized):
         var shift = len(self) - first
         for pc in range(first, first + length):
             var inst = self.instructions[pc]
-            if inst.opcode == .split:
+            if inst.opcode == .split or inst.opcode == .first_byte:
                 inst.arg1 += shift
             if inst.opcode == .split or inst.opcode == .jump:
                 inst.arg0 += shift
@@ -145,6 +193,19 @@ struct Program(Copyable, Movable, Sized):
         var idx = len(self.class_tables)
         self.class_tables.append(table)
         return idx
+
+    def emit_first_byte(mut self, table: List[Bool]) -> Int:
+        """Emit a `first_byte`, and return its index."""
+        self.has_words = True
+        var start = 0
+        while (
+            start < len(self.symbol_tables)
+            and self.symbol_tables[start : start + NUM_SYMBOLS] != table[:]
+        ):
+            start += NUM_SYMBOLS
+        if start == len(self.symbol_tables):
+            self.symbol_tables.extend(table.copy())
+        return self.emit(Opcode.first_byte, start, len(self) + 1)
 
     def patch(mut self, idx: Int, arg0: Int = -1, arg1: Int = -1):
         """Patch an instruction's arguments (for forward references)."""
@@ -224,7 +285,11 @@ def _compile_node(node: ASTNode, mut program: Program):
             _ = program.emit(Opcode.line_end)
             program.has_boundaries = True
         case .word_boundary:
-            _ = program.emit(Opcode.word_boundary, Int(node.positive_logic))
+            var has_words = node.others == .words
+            _ = program.emit(
+                Opcode.word_boundary, Int(node.positive_logic), Int(has_words)
+            )
+            program.has_words = program.has_words or has_words
             program.has_boundaries = True
         case .root:
             pass
@@ -415,8 +480,13 @@ def _emit_class(mut program: Program, table: SIMD[DType.uint8, 256]):
 def _compile_class(node: ASTNode, mut program: Program):
     """Compile a class to match a whole character."""
     var table = _class_table(node)
+    if node.others != .nothing:
+        _compile_word_class(node, table, program)
+        return
     if has_non_ascii(node):
-        _compile_non_ascii_class(node, table, program)
+        for c in range(128, 256):
+            table[c] = 0
+        _compile_ranges(non_ascii_ranges(node), table, program)
         return
     if table[128] == 0:
         _emit_class(program, table)
@@ -444,13 +514,60 @@ def _compile_class(node: ASTNode, mut program: Program):
         _ = program.emit(Opcode.range, 0x80, 0xBF)
 
 
-def _compile_non_ascii_class(
+def _compile_word_class(
     node: ASTNode, table: SIMD[DType.uint8, 256], mut program: Program
 ):
-    """Compile a class such as `[a-zñ]` as an alternation of byte sequences."""
+    """Compile a class with `\\w` or `\\W`."""
+    var ranges = non_ascii_ranges(node)
+    var has_words = (node.others == .words) == node.positive_logic
+    if not node.positive_logic and len(ranges) > 0:
+        # Not in the ranges, and also a word or not
+        var ascii = table
+        for c in range(128, 256):
+            ascii[c] = 0
+        _compile_ranges(ranges^, ascii, program, 1 if has_words else 0)
+        return
+
+    var split = -1
+    if len(ranges) > 0:
+        split = program.emit(Opcode.split, len(program) + 1)
+    var symbols = List[Bool](length=NUM_SYMBOLS, fill=False)
+    for c in range(128):
+        symbols[c] = table[c] != 0
+    # No word starts with the bytes that are not valid in UTF-8. The other
+    # classes have them, as in `_compile_class`.
+    for c in range(0xC2 if has_words else 0xC0, 0xF5 if has_words else 0xF8):
+        symbols[c + (WORD_SYMBOL if has_words else OTHER_SYMBOL)] = True
+    # The first byte, and the others until there are no more. An end before
+    # that never wins, as reading more has priority.
+    var first = program.emit_first_byte(symbols)
+    _ = program.emit(Opcode.range, 0x80, 0xBF)
+    _ = program.emit(Opcode.split, first + 1, first + 3)
+    program.patch(first, arg1=first + 3)
+    if split >= 0:
+        var jump = program.emit(Opcode.jump)
+        program.patch(split, arg1=len(program))
+        _compile_ranges(ranges^, SIMD[DType.uint8, 256](0), program)
+        program.patch(jump, arg0=len(program))
+
+
+def _compile_ranges(
+    var pending: List[CharacterRange],
+    ascii: SIMD[DType.uint8, 256],
+    mut program: Program,
+    only_words: Int = -1,
+):
+    """Compile a class such as `[a-zñ]` as an alternation of byte sequences.
+
+    Args:
+        pending: The non-ASCII ranges.
+        ascii: Table of the ASCII bytes.
+        program: The program to add it to.
+        only_words: 1 to match only the characters of the ranges that are in
+            `\\w`, 0 for only the others, or -1 for all.
+    """
     # Split the ranges until each is a sequence of independent byte ranges, as
     # `[E1-EC][80-BF][80-BF]`
-    var pending = non_ascii_ranges(node)
     var sequences = List[CharacterRange]()
     while len(pending) > 0:
         var lo, hi = pending.pop()
@@ -461,9 +578,6 @@ def _compile_non_ascii_class(
         elif not 0xD800 <= lo <= 0xDFFF:  # The surrogates have no UTF-8
             sequences.append((lo, hi))
 
-    var ascii = table
-    for c in range(128, 256):
-        ascii[c] = 0
     if len(sequences) == 0:
         _emit_class(program, ascii)
         return
@@ -482,11 +596,17 @@ def _compile_non_ascii_class(
         var first = String(chr(sequences[i][0]))
         var last = String(chr(sequences[i][1]))
         for byte in range(first.byte_length()):
-            _ = program.emit(
-                Opcode.range,
-                Int(first.as_bytes()[byte]),
-                Int(last.as_bytes()[byte]),
-            )
+            var lo = Int(first.as_bytes()[byte])
+            var hi = Int(last.as_bytes()[byte])
+            if byte == 0 and only_words != -1:
+                var symbols = List[Bool](length=NUM_SYMBOLS, fill=False)
+                for c in range(lo, hi + 1):
+                    symbols[
+                        c + (WORD_SYMBOL if only_words == 1 else OTHER_SYMBOL)
+                    ] = True
+                _ = program.emit_first_byte(symbols)
+            else:
+                _ = program.emit(Opcode.range, lo, hi)
         if not is_last:
             jumps.append(program.emit(Opcode.jump))
             program.patch(split, arg1=len(program))
@@ -577,8 +697,13 @@ def _boundary_matches(inst: Instruction, around: Surroundings) -> Bool:
         case .line_end:
             return around.at_end or around.before == NEWLINE_BYTE
         case _:
+            if around.before == INSIDE_CHARACTER:
+                return False
             var after_word = around.after == WORD_BYTE
             var before_word = around.before == WORD_BYTE
+            if inst.arg1 != 0:
+                after_word = after_word or around.after == NON_ASCII_WORD
+                before_word = before_word or around.before == NON_ASCII_WORD
             return (after_word != before_word) == Bool(inst.arg0)
 
 
@@ -640,7 +765,7 @@ def close_thread(
                 case .accept:
                     threads.append(at)
                     return True
-                case .byte | .range | .char_class | .any_char:
+                case .byte | .range | .char_class | .any_char | .first_byte:
                     threads.append(at)
         if next == -1:
             if len(pending) == 0:
@@ -696,18 +821,26 @@ def consumes(program: Program, pc: Int, byte: Int) -> Bool:
 
 
 def step_threads(
-    program: Program, threads: List[Int], byte: Int, mut seen: SeenSet
+    program: Program, threads: List[Int], symbol: Int, mut seen: SeenSet
 ) -> List[Int]:
-    """Return the threads after reading `byte`.
+    """Return the threads after reading a byte, or a symbol with `has_words`.
 
     With word boundaries, `threads` must come from `resolve_threads`.
     """
     seen.clear()
     var result = List[Int]()
+    var byte = symbol_byte(symbol)
     for pc in threads:
-        if consumes(program, pc, byte) and close_thread(
-            program, pc + 1, Surroundings(), seen, result
-        ):
+        var next = pc + 1
+        ref inst = program.instructions[pc]
+        if inst.opcode == .first_byte:
+            if not program.symbol_tables[inst.arg0 + symbol]:
+                continue
+            if symbol < 128:
+                next = inst.arg1
+        elif not consumes(program, pc, byte):
+            continue
+        if close_thread(program, next, Surroundings(), seen, result):
             break
     return result^
 
@@ -733,6 +866,25 @@ def accepts_at_end(
 # ===-----------------------------------------------------------------------===#
 # Capture groups
 # ===-----------------------------------------------------------------------===#
+
+
+def _is_word_boundary(text: StringSpan, pos: Int, inst: Instruction) -> Bool:
+    """Check if `\\b` or `\\B` matches at a position of the text."""
+    var bytes = text.unsafe_ptr()
+    var after = Int(bytes[unsafe_offset=pos - 1]) if pos > 0 else 0
+    var before = (
+        Int(bytes[unsafe_offset=pos]) if pos < text.byte_length() else 0
+    )
+    if is_inside_character(before):
+        return False
+    var after_word = is_word_byte(after)
+    var before_word = is_word_byte(before)
+    if inst.arg1 != 0:
+        if after >= 128:
+            after_word = is_word_character(text, character_start(text, pos - 1))
+        if before >= 128:
+            before_word = is_word_character(text, pos)
+    return (after_word != before_word) == Bool(inst.arg0)
 
 
 def match_groups(
@@ -804,12 +956,25 @@ def match_groups(
                 )
                 pc += 1
             case .word_boundary:
-                alive = is_word_boundary(text, pos) == Bool(inst.arg0)
+                alive = _is_word_boundary(text, pos, inst)
                 pc += 1
             case .accept:
                 if pos == end:
                     break
                 alive = False
+            case .first_byte:
+                alive = pos < end
+                if alive:
+                    var symbol = Int(text_ptr[unsafe_offset=pos])
+                    pc += 1
+                    if symbol < 128:
+                        pc = inst.arg1
+                    elif is_word_character(text, pos):
+                        symbol += WORD_SYMBOL
+                    else:
+                        symbol += OTHER_SYMBOL
+                    alive = program.symbol_tables.unsafe_get(inst.arg0 + symbol)
+                    pos += 1
             case .byte | .range | .char_class | .any_char:
                 alive = pos < end and consumes(
                     program, pc, Int(text_ptr[unsafe_offset=pos])

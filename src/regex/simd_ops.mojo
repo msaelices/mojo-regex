@@ -207,6 +207,28 @@ def simd_find_byte(
 
 
 @no_inline
+def has_non_ascii_byte(text: StringSpan) -> Bool:
+    """Check if some character of the text is not ASCII."""
+    var text_ptr = text.unsafe_ptr()
+    var text_len = text.byte_length()
+    var pos = 0
+    while pos + 4 * SIMD_WIDTH <= text_len:
+        var bytes = SIMD[DType.uint8, SIMD_WIDTH](0)
+        comptime for i in range(4):
+            bytes |= text_ptr.unsafe_load[width=SIMD_WIDTH](
+                pos + i * SIMD_WIDTH
+            )
+        if bytes.reduce_or() >= 128:
+            return True
+        pos += 4 * SIMD_WIDTH
+    while pos < text_len:
+        if text_ptr[unsafe_offset=pos] >= 128:
+            return True
+        pos += 1
+    return False
+
+
+@no_inline
 def simd_find_rare_byte(
     text_ptr: Pointer[Byte, _], start: Int, text_len: Int, needle: UInt8
 ) -> Int:

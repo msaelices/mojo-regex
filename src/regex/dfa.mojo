@@ -190,8 +190,8 @@ struct DFAEngine(Movable):
             If the pattern needs more than `max_states` states or has word
             boundaries.
         """
-        if program.has_boundaries:
-            raise Error("Word boundaries need the lazy DFA")
+        if program.has_boundaries or program.has_words:
+            raise Error("Boundaries and non-ASCII words need the lazy DFA")
         if len(program) > max_states * MAX_INSTRUCTIONS_PER_STATE:
             raise Error("Pattern too complex for current DFA implementation")
 

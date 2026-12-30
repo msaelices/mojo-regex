@@ -35,6 +35,17 @@ enum NodeKind(Writable):
     """A sequence, capturing or not."""
 
 
+enum OtherMembers(Equatable, TrivialRegisterPassable, Writable):
+    """The non-ASCII characters of a class, besides those in its text."""
+
+    case nothing
+    """None."""
+    case words
+    """Those of `\\w`."""
+    case not_words
+    """Those of `\\W`."""
+
+
 struct ASTNode(Copyable, Equatable, Writable):
     """A node of the regex AST.
 
@@ -60,6 +71,9 @@ struct ASTNode(Copyable, Equatable, Writable):
     var positive_logic: Bool
     """For character ranges: True for [abc], False for [^abc]. For word
     boundaries: True for `\\b`, False for `\\B`."""
+    var others: OtherMembers
+    """More members of a class, before negating it. For word boundaries, whether
+    they know about non-ASCII letters."""
     var group_id: Int
     """1-based capturing group ID for GROUP nodes (-1 if non-capturing)."""
 
@@ -74,6 +88,7 @@ struct ASTNode(Copyable, Equatable, Writable):
         max: Int = 1,
         lazy: Bool = False,
         positive_logic: Bool = True,
+        others: OtherMembers = .nothing,
         group_id: Int = -1,
     ):
         """Initialize a node. It matches exactly once by default."""
@@ -85,6 +100,7 @@ struct ASTNode(Copyable, Equatable, Writable):
         self.max = max
         self.lazy = lazy
         self.positive_logic = positive_logic
+        self.others = others
         self.group_id = group_id
 
     @no_inline
@@ -259,10 +275,34 @@ def non_ascii_ranges(node: ASTNode) -> List[CharacterRange]:
 
 
 def has_non_ascii(node: ASTNode) -> Bool:
-    """Check if a RANGE node has non-ASCII characters in its text."""
+    """Check if a class has some non-ASCII characters, but not all."""
     guard case .some(text) = node.get_value() else:
         return False
-    return node.type == .range and non_ascii_start(text) < text.byte_length()
+    match node.type:
+        case .word:
+            return node.others != .nothing
+        case .range:
+            return (
+                node.others != .nothing
+                or non_ascii_start(text) < text.byte_length()
+            )
+        case _:
+            return False
+
+
+def is_word_class(node: ASTNode) -> Bool:
+    """Check if a node is `\\w`, maybe with ASCII characters, as `[\\w.-]`."""
+    match node.type:
+        case .word:
+            return node.others == .words
+        case .range:
+            return (
+                node.others == .words
+                and node.positive_logic
+                and non_ascii_start(node.value) == node.value.byte_length()
+            )
+        case _:
+            return False
 
 
 def Element(var value: String) -> ASTNode:
@@ -285,14 +325,23 @@ def DigitElement() -> ASTNode:
     return ASTNode(NodeKind.digit, "\\d")
 
 
-def WordElement() -> ASTNode:
-    """Create a `\\w` node."""
-    return ASTNode(NodeKind.word, "\\w")
+def WordElement(others: OtherMembers = .nothing) -> ASTNode:
+    """Create a `\\w` node. It is ASCII without `.words`."""
+    return ASTNode(NodeKind.word, "\\w", others=others)
 
 
-def RangeElement(var value: String, is_positive_logic: Bool = True) -> ASTNode:
+def RangeElement(
+    var value: String,
+    is_positive_logic: Bool = True,
+    others: OtherMembers = .nothing,
+) -> ASTNode:
     """Create a character class node."""
-    return ASTNode(NodeKind.range, value^, positive_logic=is_positive_logic)
+    return ASTNode(
+        NodeKind.range,
+        value^,
+        positive_logic=is_positive_logic,
+        others=others,
+    )
 
 
 def StartElement() -> ASTNode:
@@ -305,12 +354,15 @@ def EndElement() -> ASTNode:
     return ASTNode(NodeKind.end, "$")
 
 
-def WordBoundaryElement(is_positive_logic: Bool = True) -> ASTNode:
-    """Create a `\\b` node, or a `\\B` one."""
+def WordBoundaryElement(
+    is_positive_logic: Bool = True, others: OtherMembers = .nothing
+) -> ASTNode:
+    """Create a `\\b` node, or a `\\B` one. It is ASCII without `.words`."""
     return ASTNode(
         NodeKind.word_boundary,
         "\\b" if is_positive_logic else "\\B",
         positive_logic=is_positive_logic,
+        others=others,
     )
 
 

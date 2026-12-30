@@ -20,7 +20,9 @@ from regex.ast import (
     add_other_cases,
     CharacterRange,
     merge_ranges,
+    OtherMembers,
 )
+from regex.words import is_word_codepoint
 
 
 comptime DIGIT_CLASS = "0-9"
@@ -51,6 +53,8 @@ def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
                 flag = .MULTILINE
             case == char["s"]:
                 flag = .DOT_ALL
+            case == char["a"]:
+                flag = .ASCII
             case == char["-"] if not is_off:
                 is_off = True
                 flag = .NONE
@@ -68,6 +72,7 @@ def _read_flags(syntax: Span[Byte, _], mut flags: Flags) raises -> Int:
         (end != char[":"] and (end != char[")"] or is_off))
         or Int(syntax[length - 1]) == char["-"]
         or turned_on.bits & turned_off.bits != 0
+        or Flags.ASCII in turned_off
     ):
         raise Error("Unsupported flags in the pattern")
     flags = Flags((flags | turned_on).bits & ~turned_off.bits)
@@ -251,6 +256,7 @@ def parse_token_list(
 
     # No OR found, parse elements sequentially
     var elements = List[ASTNode](capacity=len(tokens))
+    var words: OtherMembers = .nothing if Flags.ASCII in flags else .words
     var i = 0
 
     while i < len(tokens):
@@ -293,13 +299,13 @@ def parse_token_list(
             case .digit:
                 elem = DigitElement()
             case .word:
-                elem = WordElement()
+                elem = WordElement(words)
             case .not_space:
                 elem = _negated_class(SPACE_CLASS)
             case .not_digit:
                 elem = _negated_class(DIGIT_CLASS)
             case .not_word:
-                elem = _negated_class(WORD_CLASS)
+                elem = _negated_class(WORD_CLASS, words)
             case (
                 .start
                 | .circumflex
@@ -320,9 +326,9 @@ def parse_token_list(
                         else:
                             elements.append(EndElement())
                     case .word_boundary:
-                        elements.append(WordBoundaryElement())
+                        elements.append(WordBoundaryElement(True, words))
                     case .not_word_boundary:
-                        elements.append(WordBoundaryElement(False))
+                        elements.append(WordBoundaryElement(False, words))
                     case _:
                         if Flags.MULTILINE in flags and token.char == char["^"]:
                             elements.append(ASTNode(NodeKind.line_start))
@@ -368,9 +374,13 @@ def _quantified_codepoint_length(tokens: Span[Token, _], i: Int) -> Int:
     return 1
 
 
-def _negated_class(members: StringSpan) -> ASTNode:
-    """Create the class of the bytes that are not in `members`."""
-    return RangeElement(String("[^", members, "]"), is_positive_logic=False)
+def _negated_class(
+    members: StringSpan, others: OtherMembers = .nothing
+) -> ASTNode:
+    """Create the class of the characters that are not in `members`."""
+    return RangeElement(
+        String("[^", members, "]"), is_positive_logic=False, others=others
+    )
 
 
 def _add_complement(syntax: StringSpan, mut members: List[Bool]):
@@ -380,6 +390,21 @@ def _add_complement(syntax: StringSpan, mut members: List[Bool]):
     for c in range(256):
         if not excluded[c]:
             members[c] = True
+
+
+def _without_words(
+    var ranges: List[CharacterRange],
+) -> List[CharacterRange]:
+    """Remove the ranges that only have characters of `\\w`, as in `[\\wñ]`."""
+    var left = List[CharacterRange]()
+    for lo, hi in ranges:
+        var c = lo
+        # The long ones are not worth the time
+        while c <= hi and c - lo < 256 and is_word_codepoint(c):
+            c += 1
+        if c <= hi:
+            left.append((lo, hi))
+    return left^
 
 
 def _class_character(tokens: Span[Token, _], mut i: Int) raises -> Int:
@@ -414,6 +439,9 @@ def _parse_bracket(
     # Bytes from 128 are only here for `\D`, `\W` and `\S`, which have them all
     var members = List[Bool](length=256, fill=False)
     var non_ascii = List[CharacterRange]()
+    var is_ascii = Flags.ASCII in flags
+    var has_words = False
+    var has_not_words = False
     while i < len(tokens) and tokens[i].type != .right_bracket:
         ref token = tokens[i]
         var is_predefined = True
@@ -422,12 +450,18 @@ def _parse_bracket(
                 add_class_members(DIGIT_CLASS, members)
             case .word:
                 add_class_members(WORD_CLASS, members)
+                has_words = not is_ascii
             case .space:
                 add_class_members(SPACE_CLASS, members)
             case .not_digit:
                 _add_complement(DIGIT_CLASS, members)
             case .not_word:
-                _add_complement(WORD_CLASS, members)
+                if is_ascii:
+                    _add_complement(WORD_CLASS, members)
+                else:
+                    for c in range(128):
+                        members[c] = members[c] or not is_word_byte(c)
+                    has_not_words = True
             case .not_space:
                 _add_complement(SPACE_CLASS, members)
             case _:
@@ -466,14 +500,25 @@ def _parse_bracket(
         if len(non_ascii) > 0:
             non_ascii = add_other_cases(non_ascii^)
 
-    if len(non_ascii) > 0 and not members[128]:
+    if has_words and has_not_words:
+        for c in range(128, 256):
+            members[c] = True
+    var others: OtherMembers = .nothing
+    if has_words:
+        others = .words
+        non_ascii = _without_words(non_ascii^)
+    elif has_not_words:
+        others = .not_words
+    if (len(non_ascii) > 0 or others != .nothing) and not members[128]:
         return RangeElement(
             _class_text(members, positive_logic, merge_ranges(non_ascii^)),
             is_positive_logic=positive_logic,
+            others=others,
         )
 
-    # The rest of class texts are ASCII. Only `\D`, `\W` and `\S` add the other
-    # bytes, and they add them all, so the opposite class can always be written.
+    # The rest of class texts are ASCII. Only `\D`, `\S` and the ASCII `\W` add
+    # the other bytes, or `\w` with `\W`, and they add them all, so the opposite
+    # class can always be written.
     var is_flipped = members[128]
     if is_flipped:
         for c in range(256):
