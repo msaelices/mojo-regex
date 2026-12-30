@@ -10,7 +10,8 @@ struct Flags(Equatable, TrivialRegisterPassable):
     comptime NONE = Self(0)
     """No flags."""
     comptime IGNORE_CASE = Self(1)
-    """ASCII letters match in both cases, as with `(?i)`."""
+    """Letters match in both cases, as with `(?i)`. An ASCII letter only matches
+    ASCII, so `k` does not match the sign of kelvin."""
     comptime MULTILINE = Self(2)
     """`^` and `$` match at every line, as with `(?m)`."""
     comptime DOT_ALL = Self(4)

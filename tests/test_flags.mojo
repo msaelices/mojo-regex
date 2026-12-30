@@ -40,8 +40,32 @@ def test_ignore_case() raises:
     assert_equal(_all("(?i)\\x41\\u0062", "aB"), "aB|")
     assert_equal(_all("(?i)a-1", "A-1"), "A-1|")
     assert_equal(_all("(?i)k@", "K@ k@ [@"), "K@|k@|")
-    # Only ASCII letters have two cases
-    assert_equal(_all("(?i)ñ", "ñÑ"), "ñ|")
+
+
+def test_ignore_case_non_ascii() raises:
+    assert_equal(_all("(?i)ñ", "ñÑn"), "ñ|Ñ|")
+    assert_equal(_all("ñ", "ñÑ"), "ñ|")
+    assert_equal(
+        _all("(?i)CAÑÓN", "cañón Cañón CAÑÓN canon"), "cañón|Cañón|CAÑÓN|"
+    )
+    assert_equal(_all("(?i)é+x", "éÉéX"), "éÉéX|")
+    assert_equal(_all("(?i)\\xd1", "ñ"), "ñ|")
+    assert_equal(_all("(?i)[à-ý]+", "ÀÉÝ×"), "ÀÉÝ|")
+    assert_equal(_all("(?i)[^ñ]", "ñÑn"), "n|")
+    assert_equal(_all("(?i)[a-zñ]+", "AñoÑÉ"), "AñoÑ|")
+    assert_equal(_all("(?i:ñ)ñ", "Ññ ÑÑ"), "Ññ|")
+    assert_equal(_all("(?i)a(?-i:ñ)", "Añ AÑ"), "Añ|")
+    # With pairs of different lengths, with three cases and without any
+    assert_equal(_all("(?i)ⱥ", "Ⱥⱥ"), "Ⱥ|ⱥ|")
+    assert_equal(_all("(?i)Σ", "Σσς"), "Σ|σ|ς|")
+    assert_equal(_all("(?i)ς", "Σσς"), "Σ|σ|ς|")
+    assert_equal(_all("(?i)€+", "€€"), "€€|")
+    assert_equal(_all("(?i)[ж-и]+", "ЖЗИК"), "ЖЗИ|")
+    # An ASCII letter only matches ASCII
+    assert_equal(_all("(?i)[ks]", "K\u212A\u017Fs"), "K|s|")
+    assert_equal(_all("(?i)\u212A", "kK\u212A"), "\u212A|")
+    assert_equal(len(comptime_regex.find_all["(?i)ñ"]("ñÑ")), 2)
+    assert_equal(len(find_all("ñ", "ñÑ", flags=.IGNORE_CASE)), 2)
 
 
 def test_multiline() raises:

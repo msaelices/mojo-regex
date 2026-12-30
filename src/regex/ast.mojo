@@ -1,3 +1,4 @@
+from regex.case_pairs import CASE_RUNS
 from regex.aliases import char
 
 
@@ -185,6 +186,41 @@ def merge_ranges(var ranges: List[CharacterRange]) -> List[CharacterRange]:
         else:
             merged.append((lo, hi))
     return merged^
+
+
+def add_other_cases(
+    var ranges: List[CharacterRange],
+) -> List[CharacterRange]:
+    """Add the other cases of some non-ASCII characters, and merge them all.
+
+    None of them is ASCII: `K`, the sign of kelvin, does not match `k`.
+    """
+    var runs = materialize[CASE_RUNS]()
+    var merged = merge_ranges(ranges^)
+    while True:
+        # Some have more than two, as `Σ`, `σ` and `ς`, so follow the pairs
+        var found = List[CharacterRange]()
+        for first, last, distance, step in runs:
+            for lo, hi in merged:
+                for shift in [0, distance]:
+                    # The members of the run, or their pairs, in this range
+                    var start = max(first + shift, lo)
+                    start += (start - first - shift) % step
+                    for c in range(start, min(last + shift, hi) + 1, step):
+                        var other = c + distance if shift == 0 else c - distance
+                        if not _is_in_ranges(other, merged):
+                            found.append((other, other))
+        if len(found) == 0:
+            return merged^
+        found.extend(merged^)
+        merged = merge_ranges(found^)
+
+
+def _is_in_ranges(c: Int, ranges: List[CharacterRange]) -> Bool:
+    for lo, hi in ranges:
+        if lo <= c <= hi:
+            return True
+    return False
 
 
 def non_ascii_start(syntax: StringSpan) -> Int:
