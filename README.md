@@ -212,6 +212,26 @@ Matching works on characters, and `\w` and `\b` know about all letters, like in
 - A repeated group whose body can match nothing, like `(a?)*`, may match more
   than in `re`, which leaves the loop at the first empty repetition.
 
+## Untrusted patterns and texts
+
+No pattern takes exponential time, as `(a+)+$` does in engines with backtracking
+such as `re`. If the attempts of a search read the same bytes too many times, it
+follows all of them at once, so finding the next match takes a time proportional
+to the length of the text.
+
+These cases can still be slow:
+
+- `find_all`, and the other functions that go over all the matches, can take
+  quadratic time if each match needs to look at the rest of the text, like `a+b|a`
+  in a text with only `a`. Limit the length of the text if you don't trust the
+  pattern.
+- The compile-time API does not have the linear search.
+- The time also depends on the size of the pattern, and `a{1000}` is as big as
+  1000 characters. Patterns that need more than 2 million instructions or have
+  more than 1000 nested groups raise an error.
+- Finding the groups of a match takes memory proportional to its length and to the
+  size of the pattern.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture overview, development setup, and guidelines.
