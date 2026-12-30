@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.29.0 (2026-12-30)
+
+**Update if you search long texts, or use patterns that you don't trust**: some searches took quadratic time, and some patterns stopped the process.
+
+Matching takes 2% more time than in the table of 0.28.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 69, with 1 equal. Patterns such as `[0-9]{10}` take up to 7% more, to notice the slow searches. `match_all_digits` takes 43% more in the table, and `alternation_simple` and three others that take 6 ns about 25%, but they run about the same instructions: it depends on where the compiler places the code.
 
 ### Faster `sub` (PR #225)
 
@@ -13,7 +17,7 @@
 - **A long list of alternatives does not crash**. With about 5,000 words, `one|two|...` overflowed the call stack.
 - **Patterns that are too big raise an error**, such as `a{9999999999}` or 100,000 nested groups. They took all the memory and stopped the process.
 - The README has a section about patterns and texts that you don't trust.
-- Searches with many short attempts that fail, such as `[A-Z]{3}[0-9]{4}`, run about 5% more instructions, to count what they read. The time is 0 to 4% more, and about the same on average.
+- Searches with many short attempts that fail, such as `[A-Z]{3}[0-9]{4}`, run about 5% more instructions, to count what they read. The time is 0 to 7% more, and about the same on average in all the benchmarks.
 
 ### Fewer heap allocations (PR #223)
 

@@ -2,308 +2,308 @@
   "engine": "python",
   "results": {
     "literal_match_short": {
-      "time_ns": 713.01275,
-      "time_ms": 0.00071301275
+      "time_ns": 711.266,
+      "time_ms": 0.000711266
     },
     "literal_match_long": {
-      "time_ns": 5861.4675,
-      "time_ms": 0.0058614675
+      "time_ns": 5934.283,
+      "time_ms": 0.005934283
     },
     "wildcard_match_any": {
-      "time_ns": 3157.565,
-      "time_ms": 0.003157565
+      "time_ns": 3269.799,
+      "time_ms": 0.003269799
     },
     "quantifier_zero_or_more": {
-      "time_ns": 162.82066666666998,
-      "time_ms": 0.00016282066666667
+      "time_ns": 163.24316666667,
+      "time_ms": 0.00016324316666667
     },
     "quantifier_one_or_more": {
-      "time_ns": 171.65633333333,
-      "time_ms": 0.00017165633333333
+      "time_ns": 175.83833333333,
+      "time_ms": 0.00017583833333333
     },
     "quantifier_zero_or_one": {
-      "time_ns": 175.76066666667,
-      "time_ms": 0.00017576066666667
+      "time_ns": 175.90675,
+      "time_ms": 0.00017590675
     },
     "range_lowercase": {
-      "time_ns": 15709.071000000002,
-      "time_ms": 0.015709071
+      "time_ns": 15576.7765,
+      "time_ms": 0.0155767765
     },
     "range_digits": {
-      "time_ns": 124819.847,
-      "time_ms": 0.124819847
+      "time_ns": 125238.02100000001,
+      "time_ms": 0.125238021
     },
     "range_alphanumeric": {
-      "time_ns": 20716.198,
-      "time_ms": 0.020716198
+      "time_ns": 20850.000500000002,
+      "time_ms": 0.0208500005
     },
     "predefined_digits": {
-      "time_ns": 133199.93500000003,
-      "time_ms": 0.13319993500000002
+      "time_ns": 131708.94449999998,
+      "time_ms": 0.13170894449999998
     },
     "predefined_word": {
-      "time_ns": 51560.683000000005,
-      "time_ms": 0.051560683
+      "time_ns": 51223.102,
+      "time_ms": 0.051223102
     },
     "anchor_start": {
-      "time_ns": 165.66566666667,
-      "time_ms": 0.00016566566666667
+      "time_ns": 168.32066666666998,
+      "time_ms": 0.00016832066666667
     },
     "alternation_simple": {
-      "time_ns": 171.824,
-      "time_ms": 0.000171824
+      "time_ns": 175.758,
+      "time_ms": 0.000175758
     },
     "group_alternation": {
-      "time_ns": 160.38,
-      "time_ms": 0.00016038
+      "time_ns": 159.65683333333,
+      "time_ms": 0.00015965683333333
     },
     "large_8_alternations": {
-      "time_ns": 389.55766666667,
-      "time_ms": 0.00038955766666667
+      "time_ns": 383.27849999999995,
+      "time_ms": 0.0003832784999999999
     },
     "deep_nested_groups_depth4": {
-      "time_ns": 222.5814,
-      "time_ms": 0.0002225814
+      "time_ns": 222.64499999999998,
+      "time_ms": 0.000222645
     },
     "literal_heavy_alternation": {
-      "time_ns": 447.27275000000003,
-      "time_ms": 0.00044727275
+      "time_ns": 439.12116666667,
+      "time_ms": 0.00043912116666667
     },
     "complex_group_5_children": {
-      "time_ns": 319.19525,
-      "time_ms": 0.00031919525
+      "time_ns": 325.14399999999995,
+      "time_ms": 0.000325144
     },
     "match_all_simple": {
-      "time_ns": 19978.565,
-      "time_ms": 0.019978565
+      "time_ns": 19964.75,
+      "time_ms": 0.01996475
     },
     "match_all_digits": {
-      "time_ns": 1215115.27,
-      "time_ms": 1.21511527
+      "time_ns": 1235396.36,
+      "time_ms": 1.2353963600000002
     },
     "literal_prefix_short": {
-      "time_ns": 234.06958250497001,
-      "time_ms": 0.00023406958250497
+      "time_ns": 230.22411655301002,
+      "time_ms": 0.00023022411655301
     },
     "literal_prefix_long": {
-      "time_ns": 19371.32075471698,
-      "time_ms": 0.01937132075471698
+      "time_ns": 18919.078431372553,
+      "time_ms": 0.01891907843137255
     },
     "required_literal_short": {
-      "time_ns": 1582.03493449782,
-      "time_ms": 0.0015820349344978198
+      "time_ns": 1576.13121272366,
+      "time_ms": 0.00157613121272366
     },
     "no_literal_baseline": {
-      "time_ns": 187.84665367122,
-      "time_ms": 0.00018784665367122
+      "time_ns": 190.34468380820002,
+      "time_ms": 0.0001903446838082
     },
     "alternation_common_prefix": {
-      "time_ns": 168.6673582296,
-      "time_ms": 0.0001686673582296
+      "time_ns": 168.62686567164002,
+      "time_ms": 0.00016862686567164
     },
     "complex_email": {
-      "time_ns": 14730.268750000001,
-      "time_ms": 0.01473026875
+      "time_ns": 14622.456250000001,
+      "time_ms": 0.01462245625
     },
     "complex_number": {
-      "time_ns": 99538.438,
-      "time_ms": 0.09953843799999999
+      "time_ns": 99843.93299999999,
+      "time_ms": 0.099843933
     },
     "simple_phone": {
-      "time_ns": 1045168.6200000001,
-      "time_ms": 1.04516862
+      "time_ns": 1051629.15,
+      "time_ms": 1.05162915
     },
     "flexible_phone": {
-      "time_ns": 1762153.98,
-      "time_ms": 1.76215398
+      "time_ns": 1766652.25,
+      "time_ms": 1.76665225
     },
     "multi_format_phone": {
-      "time_ns": 4196219.14,
-      "time_ms": 4.196219139999999
+      "time_ns": 4290787.08,
+      "time_ms": 4.29078708
     },
     "phone_validation": {
-      "time_ns": 344.85883333333,
-      "time_ms": 0.00034485883333333
+      "time_ns": 345.41866666667,
+      "time_ms": 0.00034541866666667
     },
     "dfa_simple_phone": {
-      "time_ns": 1077686.19,
-      "time_ms": 1.0776861899999999
+      "time_ns": 1090582.29,
+      "time_ms": 1.09058229
     },
     "dfa_paren_phone": {
-      "time_ns": 45753.985,
-      "time_ms": 0.045753985000000004
+      "time_ns": 46233.57,
+      "time_ms": 0.04623357
     },
     "dfa_dot_phone": {
-      "time_ns": 1084274.88,
-      "time_ms": 1.08427488
+      "time_ns": 1097334.13,
+      "time_ms": 1.09733413
     },
     "dfa_digits_only": {
-      "time_ns": 1088286.91,
-      "time_ms": 1.0882869099999999
+      "time_ns": 1090676.77,
+      "time_ms": 1.09067677
     },
     "national_phone_validation": {
-      "time_ns": 688303.7,
-      "time_ms": 0.6883037
+      "time_ns": 682334.0,
+      "time_ms": 0.682334
     },
     "toll_free_simple": {
-      "time_ns": 64412.155,
-      "time_ms": 0.064412155
+      "time_ns": 66897.04,
+      "time_ms": 0.06689703999999999
     },
     "toll_free_complex": {
-      "time_ns": 35772.35,
-      "time_ms": 0.03577235
+      "time_ns": 35795.62,
+      "time_ms": 0.03579562
     },
     "single_quantifier_digits": {
-      "time_ns": 91054.6575,
-      "time_ms": 0.0910546575
+      "time_ns": 92477.835,
+      "time_ms": 0.09247783500000001
     },
     "single_quantifier_alpha": {
-      "time_ns": 126768.355,
-      "time_ms": 0.126768355
+      "time_ns": 126711.53000000001,
+      "time_ms": 0.12671153000000002
     },
     "dual_quantifiers": {
-      "time_ns": 94805.10333333333,
-      "time_ms": 0.09480510333333333
+      "time_ns": 96568.9,
+      "time_ms": 0.0965689
     },
     "triple_quantifiers": {
-      "time_ns": 88047.92,
-      "time_ms": 0.08804792
+      "time_ns": 90025.40000000001,
+      "time_ms": 0.0900254
     },
     "quad_quantifiers": {
-      "time_ns": 99289.98,
-      "time_ms": 0.09928998
+      "time_ns": 99692.2,
+      "time_ms": 0.0996922
     },
     "range_quantifiers": {
-      "time_ns": 106294.35,
-      "time_ms": 0.10629435000000001
+      "time_ns": 106548.98,
+      "time_ms": 0.10654898
     },
     "mixed_range_quantifiers": {
-      "time_ns": 88629.36,
-      "time_ms": 0.08862936
+      "time_ns": 88691.73333333334,
+      "time_ms": 0.08869173333333334
     },
     "datetime_quantifiers": {
-      "time_ns": 93967.185,
-      "time_ms": 0.093967185
+      "time_ns": 93155.34999999999,
+      "time_ms": 0.09315535
     },
     "flexible_datetime": {
-      "time_ns": 112501.26,
-      "time_ms": 0.11250125999999999
+      "time_ns": 113067.9,
+      "time_ms": 0.1130679
     },
     "dense_quantifiers": {
-      "time_ns": 185260.75,
-      "time_ms": 0.18526075
+      "time_ns": 180561.52,
+      "time_ms": 0.18056152
     },
     "ultra_dense_quantifiers": {
-      "time_ns": 280222.84,
-      "time_ms": 0.28022284000000003
+      "time_ns": 263752.78,
+      "time_ms": 0.26375278
     },
     "grouped_quantifiers": {
-      "time_ns": 99680.62,
-      "time_ms": 0.09968062
+      "time_ns": 100574.565,
+      "time_ms": 0.100574565
     },
     "alternation_quantifiers": {
-      "time_ns": 386586.34,
-      "time_ms": 0.38658634000000003
+      "time_ns": 387631.4666666667,
+      "time_ms": 0.3876314666666667
     },
     "optimize_range_quantifier": {
-      "time_ns": 118075.865,
-      "time_ms": 0.118075865
+      "time_ns": 117082.988,
+      "time_ms": 0.117082988
     },
     "optimize_multiple_quantifiers": {
-      "time_ns": 285841.105,
-      "time_ms": 0.285841105
+      "time_ns": 280901.535,
+      "time_ms": 0.280901535
     },
     "optimize_phone_quantifiers": {
-      "time_ns": 153172.36000000002,
-      "time_ms": 0.15317236
+      "time_ns": 153757.24333333335,
+      "time_ms": 0.15375724333333335
     },
     "optimize_large_quantifiers": {
-      "time_ns": 6439.099999999999,
-      "time_ms": 0.0064391
+      "time_ns": 6299.7675,
+      "time_ms": 0.0062997675
     },
     "optimize_extreme_quantifiers": {
-      "time_ns": 8764.0,
-      "time_ms": 0.008764
+      "time_ns": 8823.232,
+      "time_ms": 0.008823232
     },
     "is_match_lowercase": {
-      "time_ns": 15601.575499999999,
-      "time_ms": 0.0156015755
+      "time_ns": 15655.7795,
+      "time_ms": 0.0156557795
     },
     "is_match_digits": {
-      "time_ns": 15544.0085,
-      "time_ms": 0.0155440085
+      "time_ns": 15793.5425,
+      "time_ms": 0.0157935425
     },
     "is_match_alphanumeric": {
-      "time_ns": 20954.489,
-      "time_ms": 0.020954489
+      "time_ns": 20954.7845,
+      "time_ms": 0.0209547845
     },
     "is_match_predefined_digits": {
-      "time_ns": 26049.798,
-      "time_ms": 0.026049798
+      "time_ns": 25849.245,
+      "time_ms": 0.025849245
     },
     "is_match_predefined_word": {
-      "time_ns": 51691.103500000005,
-      "time_ms": 0.0516911035
+      "time_ns": 51874.385500000004,
+      "time_ms": 0.0518743855
     },
     "sub_literal": {
-      "time_ns": 5461.935,
-      "time_ms": 0.005461935
+      "time_ns": 5672.305,
+      "time_ms": 0.005672305
     },
     "sub_digits": {
-      "time_ns": 1067662.1,
-      "time_ms": 1.0676621000000002
+      "time_ns": 1082333.8,
+      "time_ms": 1.0823338
     },
     "sub_char_class": {
-      "time_ns": 1255962.8499999999,
-      "time_ms": 1.25596285
+      "time_ns": 1274490.0,
+      "time_ms": 1.27449
     },
     "sub_whitespace": {
-      "time_ns": 93658.16,
-      "time_ms": 0.09365816
+      "time_ns": 94511.62,
+      "time_ms": 0.09451161999999999
     },
     "sub_limited_count": {
-      "time_ns": 25739.11,
-      "time_ms": 0.02573911
+      "time_ns": 26114.59,
+      "time_ms": 0.02611459
     },
     "sub_group_phone_fmt": {
-      "time_ns": 118072.6,
-      "time_ms": 0.1180726
+      "time_ns": 119092.75,
+      "time_ms": 0.11909275
     },
     "sub_group_date_fmt": {
-      "time_ns": 88445.1,
-      "time_ms": 0.08844510000000001
+      "time_ns": 88179.45,
+      "time_ms": 0.08817944999999999
     },
     "sub_group_word_swap": {
-      "time_ns": 67246.525,
-      "time_ms": 0.06724652499999999
+      "time_ns": 65766.47499999999,
+      "time_ms": 0.06576647499999999
     },
     "sparse_phone_findall": {
-      "time_ns": 478930.5,
-      "time_ms": 0.4789305
+      "time_ns": 480653.69999999995,
+      "time_ms": 0.48065369999999996
     },
     "sparse_phone_search": {
-      "time_ns": 23083.53333333333,
-      "time_ms": 0.02308353333333333
+      "time_ns": 23173.4,
+      "time_ms": 0.0231734
     },
     "sparse_email_findall": {
-      "time_ns": 392197.3,
-      "time_ms": 0.39219729999999997
+      "time_ns": 383485.0,
+      "time_ms": 0.383485
     },
     "sparse_flex_phone_findall": {
-      "time_ns": 452759.5,
-      "time_ms": 0.4527595
+      "time_ns": 450575.375,
+      "time_ms": 0.450575375
     },
     "nanpa_findall": {
-      "time_ns": 29502.91176470588,
-      "time_ms": 0.02950291176470588
+      "time_ns": 27872.47222222222,
+      "time_ms": 0.02787247222222222
     },
     "nanpa_search": {
-      "time_ns": 293.6015625,
-      "time_ms": 0.0002936015625
+      "time_ns": 289.02470588235,
+      "time_ms": 0.00028902470588235
     },
     "nanpa_match_first": {
-      "time_ns": 223.61355555556,
-      "time_ms": 0.00022361355555556
+      "time_ns": 214.09333333333,
+      "time_ms": 0.00021409333333333
     }
   }
 }
