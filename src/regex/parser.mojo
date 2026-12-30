@@ -1,4 +1,9 @@
-from regex.aliases import char, is_word_byte
+from regex.aliases import (
+    char,
+    is_word_byte,
+    MAX_INSTRUCTIONS,
+    MAX_NESTED_GROUPS,
+)
 from regex.flags import Flags
 from regex.lexer import scan
 from regex.tokens import Token
@@ -122,6 +127,7 @@ def check_for_quantifiers(
                 var digit_char = tokens[i].char
                 if digit_char >= char["0"] and digit_char <= char["9"]:
                     min_val = min_val * 10 + (digit_char - char["0"])
+                    _check_repeats(min_val)
                     has_min = True
                 else:
                     raise Error("Invalid digit in quantifier")
@@ -137,6 +143,7 @@ def check_for_quantifiers(
                     var digit_char = tokens[i].char
                     if digit_char >= char["0"] and digit_char <= char["9"]:
                         max_val = max_val * 10 + (digit_char - char["0"])
+                        _check_repeats(max_val)
                         has_max = True
                     else:
                         raise Error("Invalid digit in quantifier")
@@ -172,6 +179,12 @@ def check_for_quantifiers(
                 "Unsupported possessive quantifier at index ", extra.start_pos
             )
         raise Error("Multiple repeat at index ", extra.start_pos)
+
+
+def _check_repeats(count: Int) raises:
+    """Raise if a quantifier has a number that no pattern can use."""
+    if count > MAX_INSTRUCTIONS:
+        raise Error("Pattern too big: a quantifier repeats too many times")
 
 
 def _empty_group() -> ASTNode:
@@ -215,19 +228,24 @@ def parse_token_list(
     if len(tokens) == 0:
         return _empty_group()
 
-    # Handle OR at the top level by finding the first OR token outside of groups
+    # Split at the middle `|` outside of groups, so that a long list of words
+    # does not nest as many calls
     var paren_depth = 0
+    var bars = List[Int]()
     for k in range(len(tokens)):
         if tokens[k].type == .left_parenthesis:
             paren_depth += 1
         elif tokens[k].type == .right_parenthesis:
             paren_depth -= 1
         elif tokens[k].type == .vertical_bar and paren_depth == 0:
-            var left = parse_token_list(pattern, tokens[:k], group_names, flags)
-            var right = parse_token_list(
-                pattern, tokens[k + 1 :], group_names, flags
-            )
-            return OrNode(left^, right^)
+            bars.append(k)
+    if len(bars) > 0:
+        var bar = bars[(len(bars) - 1) // 2]
+        var left = parse_token_list(pattern, tokens[:bar], group_names, flags)
+        var right = parse_token_list(
+            pattern, tokens[bar + 1 :], group_names, flags
+        )
+        return OrNode(left^, right^)
 
     # Validate tokens for unescaped closing brackets and parentheses
     var bracket_depth = 0
@@ -256,7 +274,7 @@ def parse_token_list(
                 pass
 
     # No OR found, parse elements sequentially
-    var elements = List[ASTNode](capacity=len(tokens))
+    var elements = List[ASTNode]()
     var words: OtherMembers = .nothing if Flags.ASCII in flags else .words
     var i = 0
 
@@ -725,6 +743,14 @@ def parse(pattern: String, flags: Flags = .NONE) raises -> ASTNode:
         The root node of the regular expression's AST.
     """
     var tokens = scan(pattern)
+    var depth = 0
+    for token in tokens:
+        if token.type == .left_parenthesis:
+            depth += 1
+            if depth > MAX_NESTED_GROUPS:
+                raise Error("Too many nested groups")
+        elif token.type == .right_parenthesis:
+            depth -= 1
     var names: List[String] = [""]  # Group 0, the whole match
     var all_flags = flags
     var start = 0

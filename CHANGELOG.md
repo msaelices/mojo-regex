@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Slow searches and big patterns (PR #224)
+
+- **Searches take linear time**. `search("a+b", text)` with 100 KB of `a` took 12 seconds, as each start read the rest of the text, and now it takes 12 ms. No pattern was exponential before either.
+- **A long list of alternatives does not crash**. With about 5,000 words, `one|two|...` overflowed the call stack.
+- **Patterns that are too big raise an error**, such as `a{9999999999}` or 100,000 nested groups. They took all the memory and stopped the process.
+- The README has a section about patterns and texts that you don't trust.
+- Searches with many short attempts that fail, such as `[A-Z]{3}[0-9]{4}`, run about 5% more instructions, to count what they read. The time is 0 to 4% more, and about the same on average.
+
 ### Fewer heap allocations (PR #223)
 
 - **Compiling a pattern allocates much less**: 45 times instead of 253 for `[a-z]+\d+`, and 63 instead of 147 for `\b(\w+)@(\w+)\.com`. It runs 28% and 15% fewer instructions.

@@ -15,6 +15,7 @@ from regex.aliases import (
     INSIDE_CHARACTER,
     is_inside_character,
     is_word_byte,
+    MAX_INSTRUCTIONS,
     NEWLINE_BYTE,
     NON_ASCII_WORD,
     OTHER_BYTE,
@@ -156,6 +157,8 @@ struct Program(Copyable, Movable, Sized):
     """Whether there is any Opcode.split."""
     var has_byte_loops: Bool
     """Whether loops like `.*` can read non-ASCII characters byte by byte."""
+    var is_too_big: Bool
+    """Whether it needs more than `MAX_INSTRUCTIONS`, so it is not complete."""
 
     def __init__(out self, captures: Bool = False):
         self.symbol_tables = List[Bool]()
@@ -165,6 +168,7 @@ struct Program(Copyable, Movable, Sized):
         self.has_boundaries = False
         self.has_splits = False
         self.has_byte_loops = True
+        self.is_too_big = False
         self.instructions = List[Instruction](capacity=16)
         self.class_tables = List[SIMD[DType.uint8, 256]](capacity=2)
 
@@ -225,7 +229,7 @@ struct Program(Copyable, Movable, Sized):
 # ===-----------------------------------------------------------------------===#
 
 
-def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
+def compile_ast(ast: ASTNode, captures: Bool = False) raises -> Program:
     """Compile an AST into a program.
 
     Args:
@@ -234,6 +238,9 @@ def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
 
     Returns:
         Compiled Program ready for execution.
+
+    Raises:
+        If the program would be too big.
     """
     var program = Program(captures)
     if captures:
@@ -246,6 +253,8 @@ def compile_ast(ast: ASTNode, captures: Bool = False) -> Program:
         _compile_node(ast.get_child(0), program)
 
     _ = program.emit(Opcode.accept)
+    if program.is_too_big or len(program) > MAX_INSTRUCTIONS:
+        raise Error("Pattern too big")
     return program^
 
 
@@ -330,6 +339,11 @@ def _compile_copies(node: ASTNode, count: Int, mut program: Program):
     var first = len(program)
     _compile_node(node, program)
     var length = len(program) - first
+    if length == 0:
+        return
+    if count - 1 > (MAX_INSTRUCTIONS - len(program)) // length:
+        program.is_too_big = True
+        return
     for _ in range(count - 1):
         program.repeat(first, length)
 
@@ -361,10 +375,13 @@ def _compile_quantified(node: ASTNode, mut program: Program):
         # Emit min required copies
         _compile_copies(node, min_rep, program)
         # Emit (max - min) optional copies
-        var splits = List[Int](capacity=max_rep - min_rep)
+        var splits = List[Int]()
         var first = len(program) + 1
         var length = 0
         for _ in range(max_rep - min_rep):
+            if len(program) + length >= MAX_INSTRUCTIONS:
+                program.is_too_big = True
+                break
             var split_pc = program.emit(Opcode.split, 0, 0)
             splits.append(split_pc)
             if length == 0:
@@ -848,6 +865,18 @@ def consumes(program: Program, pc: Int, byte: Int) -> Bool:
             return False
 
 
+@always_inline
+def follow(program: Program, pc: Int, symbol: Int) -> Int:
+    """Return where a thread goes after a byte, or a symbol with `has_words`,
+    or -1 if it does not match."""
+    ref inst = program.instructions[pc]
+    if inst.opcode == .first_byte:
+        if not program.symbol_tables[inst.arg0 + symbol]:
+            return -1
+        return inst.arg1 if symbol < 128 else pc + 1
+    return pc + 1 if consumes(program, pc, symbol_byte(symbol)) else -1
+
+
 def step_threads(
     program: Program, threads: List[Int], symbol: Int, mut seen: SeenSet
 ) -> List[Int]:
@@ -857,16 +886,9 @@ def step_threads(
     """
     seen.clear()
     var result = List[Int](capacity=THREADS_CAPACITY)
-    var byte = symbol_byte(symbol)
     for pc in threads:
-        var next = pc + 1
-        ref inst = program.instructions[pc]
-        if inst.opcode == .first_byte:
-            if not program.symbol_tables[inst.arg0 + symbol]:
-                continue
-            if symbol < 128:
-                next = inst.arg1
-        elif not consumes(program, pc, byte):
+        var next = follow(program, pc, symbol)
+        if next == -1:
             continue
         if close_thread(program, next, Surroundings(), seen, result):
             break

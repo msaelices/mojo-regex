@@ -402,7 +402,7 @@ struct LazyDFAMatcher(Copyable):
     var _dotstar_literal: String
     """The literal of such a pattern."""
 
-    def __init__(out self, ast: ASTNode):
+    def __init__(out self, ast: ASTNode) raises:
         """Compile the pattern."""
         self._capture_program = compile_ast(ast, captures=True)
         self.group_names = ArcPointer(group_names(ast))
@@ -730,6 +730,8 @@ struct HybridMatcher(Copyable):
             self.lazy_dfa_matcher._lazy_dfa_ptr[].first_bytes.lookup_table
         )
         var pos = 0
+        ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
+        lazy_dfa.start_search(text_len)
         while pos < text_len:
             # Any start before `pos` has already been tried
             var hit = simd_find_byte(
@@ -776,6 +778,13 @@ struct HybridMatcher(Copyable):
                     pos = m.end_idx
                     break
                 start += 1
+                if lazy_dfa.is_slow():
+                    var next = lazy_dfa.match_next_linear(text, start)
+                    guard case .some(m) = next else:
+                        return matches^
+                    matches.append(m)
+                    pos = m.end_idx
+                    break
         return matches^
 
     def get_engine_type(self) -> String:

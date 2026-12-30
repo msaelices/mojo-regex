@@ -1,3 +1,10 @@
+comptime MAX_INSTRUCTIONS = 1 << 21
+"""A bigger program is an error, before it takes all the memory. It is enough
+for a million repetitions of a character."""
+
+comptime MAX_NESTED_GROUPS = 1000
+"""More would overflow the call stack."""
+
 comptime DIGITS: String = "0123456789"
 comptime WORD_CHARS: String = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
