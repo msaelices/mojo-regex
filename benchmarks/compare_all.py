@@ -105,8 +105,9 @@ def report(times):
         "- **Methodology**: compiled regex, 500ms per benchmark, best of"
         f" {ROUNDS} alternating rounds. The three run the same operation,"
         " pattern and text, and get the same number of matches.",
-        "- In Mojo `\\d` and `\\w` are ASCII. `re` and `regex` run with their"
-        " defaults, which support Unicode. With ASCII classes Rust is faster at `\\d` and `\\w`.",
+        "- `\\w` knows about all letters in the three. `\\d` is ASCII in Mojo, but not in"
+        " `re` and `regex`, which run with their defaults. With ASCII classes Rust is"
+        " faster at both.",
         "",
         "## Aggregate",
         "",
