@@ -188,5 +188,21 @@ def test_escape() raises:
     assert_true(full_match(escape(special), special))
 
 
+def test_sub_of_the_whole_text_with_fixed_groups() raises:
+    """It has its own path, which writes short and long results differently."""
+    var pattern = "(\\d{3})(\\d{2})(\\d{2})(\\d{2})"
+    var text = "612345678"
+    assert_equal(sub(pattern, "\\1 \\2 \\3 \\4", text), "612 34 56 78")
+    assert_equal(sub(pattern, "\\4\\1", text), "78612")
+    assert_equal(sub(pattern, "\\g<0>", text), text)
+    assert_equal(sub(pattern, "ñ\\2€", text), "ñ34€")
+    assert_equal(
+        sub(pattern, "+34 \\1 \\2 \\3 \\4 / \\g<0> / \\1", text),
+        "+34 612 34 56 78 / 612345678 / 612",
+    )
+    assert_equal(sub(pattern, "\\1", "61234567x"), "61234567x")
+    assert_equal(sub(pattern, "\\1", ""), "")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
