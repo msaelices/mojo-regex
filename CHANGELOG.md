@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.29.0 (2026-12-30)
 
 ### Faster `sub` (PR #225)
 
