@@ -26,7 +26,6 @@ from regex.simd_ops import (
     verify_match,
 )
 
-comptime DEFAULT_DFA_CAPACITY = 64  # Default capacity for DFA states
 comptime DEFAULT_DFA_TRANSITIONS = 256  # Number of ASCII transitions (0-255)
 
 comptime MAX_LITERAL_REPETITIONS = 10
@@ -113,7 +112,7 @@ struct DFAEngine(Movable):
 
     def __init__(out self):
         """Initialize an empty DFA engine."""
-        self.states = List[DFAState](capacity=DEFAULT_DFA_CAPACITY)
+        self.states = List[DFAState]()
         self.start_state = 0
         self.mid_start_state = 0
         self.is_pure_literal = False
@@ -150,6 +149,7 @@ struct DFAEngine(Movable):
             has_end_anchor: Whether pattern has $ anchor.
         """
         var len_pattern = pattern.byte_length()
+        self.states.reserve(len_pattern + 1)
         self.literal_pattern = pattern
         self.start_state = 0
         self.mid_start_state = -1 if has_start_anchor else 0
@@ -196,24 +196,30 @@ struct DFAEngine(Movable):
             raise Error("Pattern too complex for current DFA implementation")
 
         # Bytes that every instruction treats alike share their transitions
-        var classes = List[List[Int]]()
-        classes.append([c for c in range(256)])
+        var class_of = Array[Int, 256](fill=0)
+        # The first byte of each class
+        var first_of = Array[Int, 256](fill=0)
+        var num_classes = 1
         for pc in range(len(program)):
-            for k in range(len(classes)):
-                var matching = List[Int]()
-                var others = List[Int]()
-                for c in classes[k]:
-                    if consumes(program, pc, c):
-                        matching.append(c)
-                    else:
-                        others.append(c)
-                if len(matching) > 0 and len(others) > 0:
-                    classes[k] = matching^
-                    classes.append(others^)
+            # The class for the bytes that differ from the first of their own
+            var split_of = Array[Int, 256](fill=-1)
+            var differs = Array[Bool, 256](fill=False)
+            for k in range(num_classes):
+                differs[k] = consumes(program, pc, first_of[k])
+            for c in range(256):
+                var k = class_of[c]
+                if consumes(program, pc, c) == differs[k]:
+                    continue
+                if split_of[k] == -1:
+                    split_of[k] = num_classes
+                    first_of[num_classes] = c
+                    num_classes += 1
+                class_of[c] = split_of[k]
 
         var sets = List[List[Int]]()
         var seen = SeenSet(program)
         self.states.clear()
+        self.states.reserve(min(max_states, 8))
         self.start_state = self._add_state(
             program, sets, start_threads(program, True, seen), seen, max_states
         )
@@ -222,18 +228,19 @@ struct DFAEngine(Movable):
         )
         var current = 0
         while current < len(sets):
-            for k in range(len(classes)):
+            for k in range(num_classes):
                 var target = self._add_state(
                     program,
                     sets,
-                    step_threads(program, sets[current], classes[k][0], seen),
+                    step_threads(program, sets[current], first_of[k], seen),
                     seen,
                     max_states,
                 )
                 if target == -1:
                     continue
-                for c in classes[k]:
-                    self.states[current].add_transition(c, target)
+                for c in range(256):
+                    if class_of[c] == k:
+                        self.states[current].add_transition(c, target)
             current += 1
 
         self._enable_simd[use_matcher_cache]()

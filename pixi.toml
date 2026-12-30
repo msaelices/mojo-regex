@@ -40,6 +40,7 @@ mojo = "==1.3.0"
 [tasks]
 test = "bash -c 'status=0; for f in tests/test_*.mojo; do echo \"Running $f...\"; out=$(mktemp -d); mojo build -I ./src -debug-level=line-tables \"$f\" -o \"$out/exe\" && \"$out/exe\" || status=1; rm -rf \"$out\"; done; exit $status'"
 fuzz = "bash -c 'out=$(mktemp -d); mojo build -I ./src fuzz/driver.mojo -o $out/driver && python3 fuzz/run.py $out/driver \"$@\"; status=$?; rm -rf $out; exit $status' fuzz"
+allocations = "python3 benchmarks/allocations/run.py"
 format = "mojo format benchmarks/ fuzz/ src/regex/ tests/"
 
 [feature.mojopkg.dependencies]

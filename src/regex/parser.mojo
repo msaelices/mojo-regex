@@ -17,6 +17,7 @@ from regex.ast import (
     OrNode,
     GroupNode,
     add_class_members,
+    ByteSet,
     add_other_cases,
     CharacterRange,
     merge_ranges,
@@ -180,7 +181,7 @@ def _empty_group() -> ASTNode:
 
 def _literal(token: Token) -> ASTNode:
     """Create the ELEMENT for a one-byte literal token."""
-    var byte: List[Byte] = [Byte(token.char)]
+    var byte = [Byte(token.char)]
     # SAFETY: a lone byte of a multi-byte codepoint is not valid UTF-8, but
     # literals are only ever compared and concatenated bytewise.
     return Element(String(StringSpan(unsafe_from_utf8=byte)))
@@ -278,9 +279,7 @@ def parse_token_list(
                         cases = []
                 if len(cases) > 0:
                     elem = RangeElement(
-                        _class_text(
-                            List[Bool](length=256, fill=False), True, cases
-                        )
+                        _class_text(ByteSet(fill=False), True, cases)
                     )
                 elif length > 1:
                     elem = GroupNode(
@@ -383,9 +382,9 @@ def _negated_class(
     )
 
 
-def _add_complement(syntax: StringSpan, mut members: List[Bool]):
+def _add_complement(syntax: StringSpan, mut members: ByteSet):
     """Add to `members` the bytes that are not in the class text `syntax`."""
-    var excluded = List[Bool](length=256, fill=False)
+    var excluded = ByteSet(fill=False)
     add_class_members(syntax, excluded)
     for c in range(256):
         if not excluded[c]:
@@ -437,7 +436,7 @@ def _parse_bracket(
         i += 1
 
     # Bytes from 128 are only here for `\D`, `\W` and `\S`, which have them all
-    var members = List[Bool](length=256, fill=False)
+    var members = ByteSet(fill=False)
     var non_ascii = List[CharacterRange]()
     var is_ascii = Flags.ASCII in flags
     var has_words = False
@@ -529,7 +528,7 @@ def _parse_bracket(
     # know about `lo-hi` ranges and single bytes. Keep the source text when it
     # already means the same that way, and rewrite it otherwise.
     var text = String(pattern[byte = start : tokens[i].start_pos + 1])
-    var as_read = List[Bool](length=256, fill=False)
+    var as_read = ByteSet(fill=False)
     if not is_flipped:
         add_class_members(
             text[byte = (1 if positive_logic else 2) : text.byte_length() - 1],
@@ -550,7 +549,7 @@ def _parse_bracket(
 
 
 def _class_text(
-    members: List[Bool],
+    members: ByteSet,
     positive_logic: Bool,
     non_ascii: List[CharacterRange] = [],
 ) -> String:

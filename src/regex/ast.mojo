@@ -161,7 +161,11 @@ def _add_group_names(node: ASTNode, mut names: List[String]):
         _add_group_names(child, names)
 
 
-def add_class_members(syntax: StringSpan, mut members: List[Bool]):
+comptime ByteSet = Array[Bool, 256]
+"""A flag for each byte. It takes no heap memory."""
+
+
+def add_class_members(syntax: StringSpan, mut members: ByteSet):
     """Add to `members` the bytes of class text like `a-z_`, without brackets.
 
     This is the reading all engines share: `lo-hi` triples and single bytes,
@@ -169,7 +173,7 @@ def add_class_members(syntax: StringSpan, mut members: List[Bool]):
 
     Args:
         syntax: The text between the brackets, without a leading `^`.
-        members: A flag for each of the 256 bytes.
+        members: The set to add them to.
     """
     var bytes = syntax.as_bytes()
     var i = 0

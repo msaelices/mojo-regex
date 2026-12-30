@@ -227,9 +227,6 @@ struct MatchList[origin: ImmOrigin](Copyable, Iterable, Movable, Sized):
             self._realloc(copy._capacity)
             unsafe_memcpy(dest=self._data, src=copy._data, count=copy._len)
             self._len = copy._len
-        # # Comment when debug is done
-        # var call_location = __call_location()
-        # print("Copying MatchList", call_location)
 
     def __deinit__(deinit self):
         """Destructor to free allocated memory."""

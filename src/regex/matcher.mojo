@@ -29,7 +29,7 @@ from regex.matching import Captures, Match, MatchList, find_group
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.flags import Flags
 from regex.lazy_dfa import LazyDFA
-from regex.program import Program, compile_ast, match_groups
+from regex.program import GroupFinder, Program, compile_ast
 from regex.simd_ops import has_non_ascii_byte, simd_find_byte, simd_search
 from regex.parser import parse
 from regex.words import character_start, is_word_character
@@ -85,23 +85,33 @@ def _leading_run_of_group(group: ASTNode) -> Int:
 def _ascii_word_run(ast: ASTNode) -> Optional[ASTNode]:
     """Return the ASCII version of a pattern such as `\\w+` or `([\\w.-]+)`, or
     nothing for any other."""
-    var ascii = ast.copy()
-    if not _make_ascii_run(ascii):
+    if not _is_word_run(ast):
         return None
+    var ascii = ast.copy()
+    _make_ascii_run(ascii)
     return ascii^
 
 
-def _make_ascii_run(mut node: ASTNode) -> Bool:
+def _is_word_run(node: ASTNode) -> Bool:
     if node.type == .root or node.type == .group:
         return (
             len(node.children) == 1
             and (node.type == .root or node.min == node.max == 1)
-            and _make_ascii_run(node.children[0])
+            and _is_word_run(node.children[0])
         )
-    if node.min != 1 or node.max != -1 or node.lazy or not is_word_class(node):
-        return False
-    node.others = .nothing
-    return True
+    return (
+        node.min == 1
+        and node.max == -1
+        and not node.lazy
+        and is_word_class(node)
+    )
+
+
+def _make_ascii_run(mut node: ASTNode):
+    if node.type == .root or node.type == .group:
+        _make_ascii_run(node.children[0])
+    else:
+        node.others = .nothing
 
 
 enum _DotstarShape:
@@ -544,6 +554,16 @@ struct HybridMatcher(Copyable):
             pattern: Regex pattern string to compile.
             flags: The flags for all the pattern.
         """
+        self = Self(pattern, parse(pattern, flags), flags)
+
+    def __init__(out self, pattern: String, ast: ASTNode, flags: Flags) raises:
+        """Compile a pattern that is already parsed.
+
+        Args:
+            pattern: Regex pattern string to compile.
+            ast: The AST of `pattern`.
+            flags: The flags for all the pattern.
+        """
         # Early optimization: Check for wildcard match any pattern (.*)
         self.is_wildcard_match_any = (
             _is_wildcard_match_any(pattern) and Flags.DOT_ALL not in flags
@@ -556,14 +576,9 @@ struct HybridMatcher(Copyable):
             self._use_dfa = False
             self._use_ascii_dfa = False
             self._required_byte = RequiredByte()
-            # Create a minimal matcher (required field, but won't be used)
-            var dummy_ast = parse(
-                "a"
-            )  # Simple dummy pattern for required initialization
-            self.lazy_dfa_matcher = LazyDFAMatcher(dummy_ast)
+            # A required field, but it is not used
+            self.lazy_dfa_matcher = LazyDFAMatcher(ast)
             return
-
-        var ast = parse(pattern, flags)
 
         self.lazy_dfa_matcher = LazyDFAMatcher(ast)
         ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
@@ -812,13 +827,14 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         self.pattern = pattern
         self.flags = flags
-        self.matcher = HybridMatcher(pattern, flags)
+        var ast = parse(pattern, flags)
+        self.matcher = HybridMatcher(pattern, ast, flags)
         self._fixed_sub_total_width = -1
         self._fixed_sub_num_groups = 0
         self._fixed_sub_offsets = Array[Int, 10](fill=0)
         self._fixed_sub_widths = Array[Int, 10](fill=0)
         self._fixed_sub_concat = False
-        self._try_precompute_fixed_sub()
+        self._try_precompute_fixed_sub(ast)
 
     def __init__(out self, *, copy: Self):
         """Copy constructor, written by hand to allow implicit copies."""
@@ -831,7 +847,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         self._fixed_sub_widths = copy._fixed_sub_widths.copy()
         self._fixed_sub_concat = copy._fixed_sub_concat
 
-    def _try_precompute_fixed_sub(mut self) raises:
+    def _try_precompute_fixed_sub(mut self, ast: ASTNode):
         """If `pattern` is a sequence of fixed-width `(\\d{N})` capture
         groups (with optional fixed-byte literal separators),
         precompute offsets/widths/total_width so `sub()` can skip the
@@ -839,7 +855,6 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         literal separators, enabling an additional whole-text-match
         fast path that validates digits and emits the template
         without any engine dispatch."""
-        var ast = parse(self.pattern, self.flags)
         if ast.get_child(0).type != .group:
             return
 
@@ -986,11 +1001,14 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
         """
         guard case .some(m) = self.match_next(text, start) else:
             return None
-        return self._captures_of(m, text)
+        var finder = GroupFinder()
+        return self._captures_of(m, text, finder)
 
     def _captures_of[
         O: ImmOrigin
-    ](self, m: Match[O], text: StringSpan[O]) -> Captures[O]:
+    ](
+        self, m: Match[O], text: StringSpan[O], mut finder: GroupFinder
+    ) -> Captures[O]:
         """Find the groups of a match."""
         ref matcher = self.matcher.lazy_dfa_matcher
         var slots: List[Int]
@@ -998,7 +1016,7 @@ struct CompiledRegex(ImplicitlyCopyable, Movable):
             slots = [m.start_idx, m.end_idx]
         else:
             slots = List[Int]()
-            match_groups(
+            finder.match_groups(
                 matcher._capture_program, text, m.start_idx, m.end_idx, slots
             )
         return Captures(text, slots^, matcher.group_names)
@@ -1182,18 +1200,23 @@ struct CapturesIterator[regex_origin: ImmOrigin, origin: ImmOrigin](
     ]: Iterator = Self
 
     var _matches: MatchIterator[Self.regex_origin, Self.origin]
+    var _finder: GroupFinder
+    """Reused between matches."""
 
     def __init__(
         out self, var matches: MatchIterator[Self.regex_origin, Self.origin]
     ):
         self._matches = matches^
+        self._finder = GroupFinder()
 
     def __iter__(ref self) -> Self.IteratorType[origin_of(self)]:
         return self.copy()
 
     def __next__(mut self) raises StopIteration -> Self.Element:
         var m = next(self._matches)
-        return self._matches._regex[]._captures_of(m, self._matches._text)
+        return self._matches._regex[]._captures_of(
+            m, self._matches._text, self._finder
+        )
 
 
 # Global pattern cache for improved performance.
@@ -1507,7 +1530,10 @@ def split[
     var matches = find_all(pattern, text, flags)
     # SAFETY: matches start and end at whole characters.
     var bytes = text.as_bytes()
-    var result = List[String]()
+    var num_splits = len(matches)
+    if maxsplit != 0:
+        num_splits = max(0, min(num_splits, maxsplit))
+    var result = List[String](capacity=num_splits + 1)
     var prev_end = 0
     var splits_done = 0
     for m in matches:
@@ -1763,7 +1789,7 @@ def _sub_impl_with_repl(
     2. Fixed-width \\d{N} groups + len(text)==total_width: skip match entirely,
        slice at precomputed offsets.
     3. Fixed-width groups + search needed: DFA match_next + offset slicing.
-    4. General: match_next, then match_groups on each match.
+    4. General: match_next, then `match_groups` on each match.
     """
     var text_len = text.byte_length()
     var text_ptr = text.unsafe_ptr()
@@ -1851,11 +1877,12 @@ def _sub_impl_with_repl(
         else:
             # General group path: DFA match + groups inside it
             var slots = List[Int]()
+            var finder = GroupFinder()
             while pos <= text_len:
                 var found = compiled.match_next(text, pos)
                 guard case .some(m) = found else:
                     break
-                match_groups(
+                finder.match_groups(
                     compiled.matcher.lazy_dfa_matcher._capture_program,
                     text,
                     m.start_idx,

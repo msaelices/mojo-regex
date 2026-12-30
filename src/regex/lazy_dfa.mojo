@@ -33,6 +33,7 @@ from regex.program import (
     OTHER_SYMBOL,
     step_threads,
     symbol_byte,
+    THREADS_CAPACITY,
     WORD_SYMBOL,
 )
 from regex.simd_ops import (
@@ -90,13 +91,15 @@ struct CachedState(Copyable, Movable):
         self.is_match = accepts(program, threads)
         self.boundary_matches = 0
         if program.has_boundaries:
-            var resolved = List[Int]()
+            var resolved = List[Int](capacity=THREADS_CAPACITY)
             for kind in range(4 if program.has_words else 3):
+                resolved.clear()
                 var around = Surroundings(
                     at_start=at_start, after=after, before=kind
                 )
                 if resolve_threads(program, threads, around, seen, resolved):
                     self.boundary_matches |= 1 << kind
+            resolved.clear()
             self.is_match_at_end = resolve_threads(
                 program,
                 threads,
@@ -676,7 +679,7 @@ struct LazyDFA(Copyable, Movable):
             if program.has_words:
                 before = kind_before(ch)
                 kind = kind_after(ch)
-            var resolved = List[Int]()
+            var resolved = List[Int](capacity=THREADS_CAPACITY)
             _ = resolve_threads(
                 program,
                 state.threads,

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fewer heap allocations (PR #223)
+
+- **Compiling a pattern allocates much less**: 45 times instead of 253 for `[a-z]+\d+`, and 63 instead of 147 for `\b(\w+)@(\w+)\.com`. It runs 28% and 15% fewer instructions.
+- Each compiled literal takes 128 KB less memory.
+- `captures_iter` and `sub` with groups reuse their lists between matches, and `split` reserves its result. They run 13 to 21% fewer instructions in a short text.
+- The rest takes the same time.
+- `pixi run allocations` counts the allocations of each function, and shows the lines they come from.
+
 ## v0.28.0 (2026-12-30)
 
 **The results of `\w` and `\b` change** in texts with non-ASCII letters. Use the flag `ASCII` for the previous ones.
