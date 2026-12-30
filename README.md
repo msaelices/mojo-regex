@@ -88,7 +88,7 @@ var all = find_all["(x|y)"](text)
 - Invalid patterns fail the *build* instead of raising at runtime.
 - The compile-time envelope covers everything the DFA compiler
   accepts: literals, anchors, quantifiers, alternations, character
-  classes (`[a-z]`, `[^abc]`), shorthands (`\d`, `\w`), wildcards,
+  classes (`[a-z]`, `[^abc]`), `\d`, `\w` with the flag `ASCII`, wildcards,
   bounded quantifiers and multi-class sequences. Anything the DFA
   rejects transparently falls back to the runtime engine with
   identical semantics, so any pattern is safe to use.
@@ -162,11 +162,12 @@ The function can be a closure with captures, but not a `lambda`: Mojo 1.3 does n
 
 ## Flags
 
-They go at the start of the pattern, as in `(?i)hello`, or only for a part of it, as in `a(?i:b)c`. `(?-i:...)` turns one off.
+They go at the start of the pattern, as in `(?i)hello`, or only for a part of it, as in `a(?i:b)c`. `(?-i:...)` turns one off, except `a`.
 
 | Flag | Meaning |
 |---|---|
-| `i` | ASCII letters match in both cases |
+| `a` | `\w`, `\W`, `\b` and `\B` only know about ASCII letters |
+| `i` | Letters match in both cases |
 | `m` | `^` and `$` match at the start and the end of every line |
 | `s` | `.` matches a newline too |
 
@@ -179,7 +180,7 @@ var m = search("hello", text, flags=.IGNORE_CASE)
 var lines = find_all("^todo", text, flags=Flags.IGNORE_CASE | Flags.MULTILINE)
 ```
 
-The other one is `Flags.DOT_ALL`. In the compile-time API it is a parameter: `search["hello", .IGNORE_CASE](text)`.
+The others are `Flags.DOT_ALL` and `Flags.ASCII`. In the compile-time API it is a parameter: `search["hello", .IGNORE_CASE](text)`.
 
 ## Missing Features
 
@@ -195,9 +196,11 @@ stable 1.0 release and in what order they are planned.
 
 ## Differences from Python's `re`
 
-Matching works on characters, like `re` with its `ASCII` flag:
+Matching works on characters, and `\w` and `\b` know about all letters, like in
+`re`:
 
-- `\w`, `\d`, `\s` and `\b` only know about ASCII characters.
+- `\d` and `\s` only match ASCII digits and spaces, so what `\d+` matches can
+  always be converted with `Int`.
 - `(?i)` works with all letters, so `(?i)ñ` matches `Ñ`, but an ASCII letter only
   matches ASCII. In `re`, without its `ASCII` flag, `(?i)k` also matches the sign
   of kelvin, `(?i)s` matches `ſ`, and `(?i)i` matches `İ` and `ı`.
