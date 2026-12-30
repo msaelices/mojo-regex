@@ -22,7 +22,7 @@ from regex import (
     sub,
     subn,
 )
-from regex.aliases import char
+from regex.aliases import char, next_character
 from regex.matcher import CompiledRegex
 
 
@@ -65,6 +65,29 @@ def _check_iterators(pattern: String, text: String) raises -> Bool:
             return False
         with_groups += 1
     return count == len(matches) and with_groups == count
+
+
+def _check_linear(pattern: String, text: String) raises -> Bool:
+    """Check that the search for slow cases finds the same as the usual one."""
+    var regex = CompiledRegex(pattern)
+    ref lazy_dfa = regex.matcher.lazy_dfa_matcher._lazy_dfa_ptr[]
+    var is_same = True
+    for start in range(min(text.byte_length(), 24) + 1):
+        if next_character(text, start) != start:
+            continue
+        var wanted = lazy_dfa.match_next(text, start)
+        var found = lazy_dfa.match_next_linear(text, start)
+        if Bool(found) != Bool(wanted):
+            is_same = False
+        elif found:
+            ref m = found.value()
+            is_same = (
+                is_same
+                and m.start_idx == wanted.value().start_idx
+                and m.end_idx == wanted.value().end_idx
+            )
+    _ = regex^  # `lazy_dfa` does not keep it alive
+    return is_same
 
 
 def _check_flags(pattern: String, text: String) raises -> Bool:
@@ -118,6 +141,8 @@ def _run(pattern: String, text: String, has_groups: Bool) -> String:
             out += " subn() disagrees with find_all()"
         if not _check_iterators(pattern, text):
             out += " find_iter() disagrees with find_all()"
+        if not _check_linear(pattern, text):
+            out += " match_next_linear() disagrees with match_next()"
         if not _check_flags(pattern, text):
             out += " flags disagrees with the flags of the pattern"
         if not CompiledRegex(escape(text)).full_match(text):
