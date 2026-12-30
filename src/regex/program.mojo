@@ -6,7 +6,7 @@ them at once reads each byte of the text a single time, without backtracking.
 Threads are kept in priority order, to match what Python does.
 
 Both DFAs (`dfa.mojo` and `lazy_dfa.mojo`) get their states from here, and
-`match_groups()` finds the capture groups of a match.
+`GroupFinder` finds the capture groups of a match.
 """
 
 from regex.aliases import (
@@ -25,6 +25,7 @@ from regex.ast import (
     CharacterRange,
     NodeKind,
     add_class_members,
+    ByteSet,
     group_names,
     has_non_ascii,
     non_ascii_ranges,
@@ -81,6 +82,8 @@ comptime NUM_SYMBOLS = 512
 """A program with `has_words` reads symbols instead of bytes. An ASCII byte is
 the same symbol. A byte of any other character has `WORD_SYMBOL` added if `\\w`
 matches the character, or else `OTHER_SYMBOL`."""
+comptime SymbolSet = Array[Bool, NUM_SYMBOLS]
+"""A flag for each symbol."""
 
 comptime OTHER_SYMBOL = 128
 comptime WORD_SYMBOL = 256
@@ -133,7 +136,7 @@ struct Program(Copyable, Movable, Sized):
     """Compiled NFA bytecode program."""
 
     var instructions: List[Instruction]
-    """Flat instruction array, pre-allocated to avoid reallocs during compilation."""
+    """The instructions, with capacity for most patterns."""
     var class_tables: List[SIMD[DType.uint8, 256]]
     """Lookup tables for Opcode.char_class instructions."""
     var symbol_tables: List[Bool]
@@ -162,8 +165,8 @@ struct Program(Copyable, Movable, Sized):
         self.has_boundaries = False
         self.has_splits = False
         self.has_byte_loops = True
-        self.instructions = List[Instruction]()
-        self.class_tables = List[SIMD[DType.uint8, 256]](capacity=8)
+        self.instructions = List[Instruction](capacity=16)
+        self.class_tables = List[SIMD[DType.uint8, 256]](capacity=2)
 
     def __len__(self) -> Int:
         return len(self.instructions)
@@ -197,17 +200,16 @@ struct Program(Copyable, Movable, Sized):
         self.class_tables.append(table)
         return idx
 
-    def add_symbol_table(mut self, table: List[Bool]) -> Int:
+    def add_symbol_table(mut self, table: SymbolSet) -> Int:
         """Add a table of symbols if it is new, and return where it starts."""
         self.has_words = True
         var start = 0
-        while (
-            start < len(self.symbol_tables)
-            and self.symbol_tables[start : start + NUM_SYMBOLS] != table[:]
-        ):
+        while start < len(self.symbol_tables) and self.symbol_tables[
+            start : start + NUM_SYMBOLS
+        ] != Span(table):
             start += NUM_SYMBOLS
         if start == len(self.symbol_tables):
-            self.symbol_tables.extend(table.copy())
+            self.symbol_tables.extend(Span(table))
         return start
 
     def patch(mut self, idx: Int, arg0: Int = -1, arg1: Int = -1):
@@ -443,7 +445,7 @@ def _class_table(node: ASTNode) -> SIMD[DType.uint8, 256]:
         any_but_newline[char["\n"]] = 0
         return any_but_newline
 
-    var members = List[Bool](length=256, fill=False)
+    var members = ByteSet(fill=False)
     match node.type:
         case .digit:
             add_class_members("0-9", members)
@@ -534,7 +536,7 @@ def _compile_word_class(
     var split = -1
     if len(ranges) > 0:
         split = program.emit(Opcode.split, len(program) + 1)
-    var symbols = List[Bool](length=NUM_SYMBOLS, fill=False)
+    var symbols = SymbolSet(fill=False)
     for c in range(128):
         symbols[c] = table[c] != 0
     # No word starts with the bytes that are not valid in UTF-8. The other
@@ -606,7 +608,7 @@ def _compile_ranges(
             var lo = Int(first.as_bytes()[byte])
             var hi = Int(last.as_bytes()[byte])
             if byte == 0 and only_words != -1:
-                var symbols = List[Bool](length=NUM_SYMBOLS, fill=False)
+                var symbols = SymbolSet(fill=False)
                 for c in range(lo, hi + 1):
                     symbols[
                         c + (WORD_SYMBOL if only_words == 1 else OTHER_SYMBOL)
@@ -674,9 +676,17 @@ struct Surroundings(TrivialRegisterPassable):
         self.before = before
 
 
+comptime THREADS_CAPACITY = 4
+"""Enough for the threads of most states."""
+
+
 struct SeenSet(Copyable, Movable):
     """Instructions seen in a step. Emptying it does not take time, which
     matters when a step only looks at a few of a big program."""
+
+    var pending: List[Int]
+    """The branches that `close_thread` still has to follow. Here to reuse its
+    memory."""
 
     var _rounds: List[Int]
     """The last round that each instruction was added in."""
@@ -684,6 +694,7 @@ struct SeenSet(Copyable, Movable):
     """The current round."""
 
     def __init__(out self, program: Program):
+        self.pending = List[Int]()
         self._rounds = List[Int](length=len(program), fill=0)
         self._round = 1
 
@@ -745,7 +756,7 @@ def close_thread(
     """
     # Lower priority branches still to follow. Not recursive, because a big
     # pattern would overflow the call stack.
-    var pending = List[Int]()
+    seen.pending.clear()
     var at = pc
     while True:
         var next = -1
@@ -754,7 +765,7 @@ def close_thread(
             match inst.opcode:
                 case .split:
                     next = inst.arg0
-                    pending.append(inst.arg1)
+                    seen.pending.append(inst.arg1)
                 case .jump:
                     next = inst.arg0
                 case .start_anchor:
@@ -785,9 +796,9 @@ def close_thread(
                 ):
                     threads.append(at)
         if next == -1:
-            if len(pending) == 0:
+            if len(seen.pending) == 0:
                 return False
-            next = pending.pop()
+            next = seen.pending.pop()
         at = next
 
 
@@ -796,7 +807,7 @@ def start_threads(
 ) -> List[Int]:
     """Return the threads before reading any input."""
     seen.clear()
-    var threads = List[Int]()
+    var threads = List[Int](capacity=THREADS_CAPACITY)
     _ = close_thread(program, 0, Surroundings(at_start=at_start), seen, threads)
     return threads^
 
@@ -845,7 +856,7 @@ def step_threads(
     With word boundaries, `threads` must come from `resolve_threads`.
     """
     seen.clear()
-    var result = List[Int]()
+    var result = List[Int](capacity=THREADS_CAPACITY)
     var byte = symbol_byte(symbol)
     for pc in threads:
         var next = pc + 1
@@ -874,7 +885,7 @@ def accepts_at_end(
     program: Program, threads: List[Int], mut seen: SeenSet
 ) -> Bool:
     """Check if the threads can end a match at the end of the text."""
-    var resolved = List[Int]()
+    var resolved = List[Int](capacity=THREADS_CAPACITY)
     return resolve_threads(
         program, threads, Surroundings(at_end=True), seen, resolved
     )
@@ -904,114 +915,130 @@ def _is_word_boundary(text: StringSpan, pos: Int, inst: Instruction) -> Bool:
     return (after_word != before_word) == Bool(inst.arg0)
 
 
-def match_groups(
-    program: Program,
-    text: StringSpan,
-    start: Int,
-    end: Int,
-    mut slots: List[Int],
-):
-    """Find the capture groups of a match already located by a DFA.
+struct GroupFinder(Copyable, Movable):
+    """Finds the capture groups of matches. Use the same one for several, to
+    reuse its memory."""
 
-    Backtracks in priority order, so it takes the same path as the DFA, and
-    never visits an instruction twice at the same position, so the time is
-    bounded by the program size times the match length.
+    var _visited: List[Bool]
+    """Whether each split was seen at each position."""
+    var _stack: List[Tuple[Int, Int]]
+    """Pending (pc, position) pairs. A negative pc restores a slot instead."""
 
-    Args:
-        program: The pattern compiled with `captures=True`.
-        text: The text that was searched.
-        start: Start of the match.
-        end: End of the match.
-        slots: Gets the start and the end of every group, from group 0, or -1
-            if it took no part in the match.
-    """
-    slots.clear()
-    slots.resize(program.num_slots, -1)
-    var text_ptr = text.unsafe_ptr()
-    var text_len = text.byte_length()
-    var code = program.instructions.unsafe_ptr()
-    var width = end - start + 1
-    # Only a split can lead to the same place twice, so only those are marked
-    var visited = List[Bool](
-        length=len(program) * width if program.has_splits else 0, fill=False
-    )
-    # Pending (pc, position) pairs. A negative pc restores a slot instead.
-    var stack = List[Tuple[Int, Int]](capacity=width + program.num_slots)
-    var pc = 0
-    var pos = start
-    while True:
-        ref inst = code[unsafe_offset=pc]
-        var alive = True
-        match inst.opcode:
-            case .split:
-                var key = pc * width + pos - start
-                alive = not visited.unsafe_get(key)
-                if alive:
-                    visited.unsafe_get(key) = True
-                    stack.append((inst.arg1, pos))
+    def __init__(out self):
+        self._visited = []
+        self._stack = []
+
+    def match_groups(
+        mut self,
+        program: Program,
+        text: StringSpan,
+        start: Int,
+        end: Int,
+        mut slots: List[Int],
+    ):
+        """Find the capture groups of a match already located by a DFA.
+
+        Backtracks in priority order, so it takes the same path as the DFA, and
+        never visits an instruction twice at the same position, so the time is
+        bounded by the program size times the match length.
+
+        Args:
+            program: The pattern compiled with `captures=True`.
+            text: The text that was searched.
+            start: Start of the match.
+            end: End of the match.
+            slots: Gets the start and the end of every group, from group 0, or -1
+                if it took no part in the match.
+        """
+        slots.clear()
+        slots.resize(program.num_slots, -1)
+        var text_ptr = text.unsafe_ptr()
+        var text_len = text.byte_length()
+        var code = program.instructions.unsafe_ptr()
+        var width = end - start + 1
+        # Only a split can lead to the same place twice, so only those are marked
+        self._visited.clear()
+        if program.has_splits:
+            self._visited.resize(len(program) * width, False)
+        self._stack.clear()
+        self._stack.reserve(width + program.num_slots)
+        var pc = 0
+        var pos = start
+        while True:
+            ref inst = code[unsafe_offset=pc]
+            var alive = True
+            match inst.opcode:
+                case .split:
+                    var key = pc * width + pos - start
+                    alive = not self._visited.unsafe_get(key)
+                    if alive:
+                        self._visited.unsafe_get(key) = True
+                        self._stack.append((inst.arg1, pos))
+                        pc = inst.arg0
+                case .jump:
                     pc = inst.arg0
-            case .jump:
-                pc = inst.arg0
-            case .save:
-                stack.append((-inst.arg0, slots[inst.arg0]))
-                slots[inst.arg0] = pos
-                pc += 1
-            case .start_anchor:
-                alive = pos == 0
-                pc += 1
-            case .end_anchor:
-                alive = pos == text_len
-                pc += 1
-            case .line_start:
-                alive = pos == 0 or (
-                    Int(text_ptr[unsafe_offset=pos - 1]) == char["\n"]
-                )
-                pc += 1
-            case .line_end:
-                alive = pos == text_len or (
-                    Int(text_ptr[unsafe_offset=pos]) == char["\n"]
-                )
-                pc += 1
-            case .word_boundary:
-                alive = _is_word_boundary(text, pos, inst)
-                pc += 1
-            case .accept:
-                if pos == end:
-                    break
-                alive = False
-            case .first_byte | .character:
-                alive = pos < end
-                if alive:
-                    var symbol = Int(text_ptr[unsafe_offset=pos])
-                    pos += 1
+                case .save:
+                    self._stack.append((-inst.arg0, slots[inst.arg0]))
+                    slots[inst.arg0] = pos
                     pc += 1
-                    if symbol >= 128:
-                        var is_word = is_word_character(text, pos - 1)
-                        if inst.opcode == .character:
-                            while pos < end and is_inside_character(
-                                Int(text_ptr[unsafe_offset=pos])
-                            ):
-                                pos += 1
-                        symbol += WORD_SYMBOL if is_word else OTHER_SYMBOL
-                    alive = program.symbol_tables.unsafe_get(inst.arg0 + symbol)
-            case .byte | .range | .char_class | .any_char:
-                alive = pos < end and consumes(
-                    program, pc, Int(text_ptr[unsafe_offset=pos])
-                )
-                pc += 1
-                pos += 1
+                case .start_anchor:
+                    alive = pos == 0
+                    pc += 1
+                case .end_anchor:
+                    alive = pos == text_len
+                    pc += 1
+                case .line_start:
+                    alive = pos == 0 or (
+                        Int(text_ptr[unsafe_offset=pos - 1]) == char["\n"]
+                    )
+                    pc += 1
+                case .line_end:
+                    alive = pos == text_len or (
+                        Int(text_ptr[unsafe_offset=pos]) == char["\n"]
+                    )
+                    pc += 1
+                case .word_boundary:
+                    alive = _is_word_boundary(text, pos, inst)
+                    pc += 1
+                case .accept:
+                    if pos == end:
+                        break
+                    alive = False
+                case .first_byte | .character:
+                    alive = pos < end
+                    if alive:
+                        var symbol = Int(text_ptr[unsafe_offset=pos])
+                        pos += 1
+                        pc += 1
+                        if symbol >= 128:
+                            var is_word = is_word_character(text, pos - 1)
+                            if inst.opcode == .character:
+                                while pos < end and is_inside_character(
+                                    Int(text_ptr[unsafe_offset=pos])
+                                ):
+                                    pos += 1
+                            symbol += WORD_SYMBOL if is_word else OTHER_SYMBOL
+                        alive = program.symbol_tables.unsafe_get(
+                            inst.arg0 + symbol
+                        )
+                case .byte | .range | .char_class | .any_char:
+                    alive = pos < end and consumes(
+                        program, pc, Int(text_ptr[unsafe_offset=pos])
+                    )
+                    pc += 1
+                    pos += 1
 
-        # Go back to the last pending path, undoing the captures since then
-        while not alive and len(stack) > 0:
-            var item = stack.pop()
-            if item[0] < 0:
-                slots[-item[0]] = item[1]
-            else:
-                pc = item[0]
-                pos = item[1]
-                alive = True
-        if not alive:
-            break
+            # Go back to the last pending path, undoing the captures since then
+            while not alive and len(self._stack) > 0:
+                var item = self._stack.pop()
+                if item[0] < 0:
+                    slots[-item[0]] = item[1]
+                else:
+                    pc = item[0]
+                    pos = item[1]
+                    alive = True
+            if not alive:
+                break
 
-    slots[0] = start
-    slots[1] = end
+        slots[0] = start
+        slots[1] = end
