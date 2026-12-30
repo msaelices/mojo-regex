@@ -1241,18 +1241,13 @@ struct CapturesIterator[regex_origin: ImmOrigin, origin: ImmOrigin](
 # calls, can keep one while the cache changes.
 comptime RegexCache = Dict[UInt64, ArcPointer[CompiledRegex]]
 
-comptime _CACHE_GLOBAL = _Global["RegexCache", _init_regex_cache]
+comptime _CACHES_GLOBAL = _Global["RegexCaches", _init_caches]
 
 
-def _init_regex_cache() -> RegexCache:
-    """Initialize the global regex cache."""
-    return RegexCache()
-
-
-def _get_regex_cache() -> Pointer[RegexCache, MutUntrackedOrigin]:
-    """Returns an pointer to the global regex cache."""
+def _get_caches() -> Pointer[_Caches, MutUntrackedOrigin]:
+    """Return a pointer to the global caches."""
     try:
-        return _CACHE_GLOBAL.get_or_create_ptr()
+        return _CACHES_GLOBAL.get_or_create_ptr()
     except e:
         abort[prefix="ERROR:"](String(e))
 
@@ -1271,7 +1266,7 @@ def _get_regex_cache() -> Pointer[RegexCache, MutUntrackedOrigin]:
 # locking; concurrent sub() calls from different threads can race and
 # produce a torn state (wrong template applied to wrong repl bytes).
 # Mojo's threading story is single-threaded today, so this matches
-# the posture of `_CACHE_GLOBAL`; revisit when that changes.
+# the posture of the regex cache; revisit when that changes.
 @fieldwise_init
 struct _LastSubCache(Copyable, Movable):
     var pattern_addr: Int
@@ -1283,25 +1278,26 @@ struct _LastSubCache(Copyable, Movable):
     var repl_template: List[_ReplSegment]
 
 
-comptime _LAST_SUB_CACHE_GLOBAL = _Global["LastSubCache", _init_last_sub_cache]
+@fieldwise_init
+struct _Caches(Movable):
+    """All the caches, as finding a global takes a good part of a short call."""
+
+    var patterns: RegexCache
+    var last_sub: _LastSubCache
 
 
-def _init_last_sub_cache() -> _LastSubCache:
-    return _LastSubCache(
-        pattern_addr=0,
-        pattern_len=0,
-        pattern_hash=UInt64(0),
-        repl="",
-        repl_has_groups=False,
-        repl_template=List[_ReplSegment](),
+def _init_caches() -> _Caches:
+    return _Caches(
+        patterns=RegexCache(),
+        last_sub=_LastSubCache(
+            pattern_addr=0,
+            pattern_len=0,
+            pattern_hash=UInt64(0),
+            repl="",
+            repl_has_groups=False,
+            repl_template=List[_ReplSegment](),
+        ),
     )
-
-
-def _get_last_sub_cache() -> Pointer[_LastSubCache, MutUntrackedOrigin]:
-    try:
-        return _LAST_SUB_CACHE_GLOBAL.get_or_create_ptr()
-    except e:
-        abort[prefix="ERROR:"](String(e))
 
 
 @always_inline
@@ -1320,11 +1316,14 @@ def _compile_and_cache(
     must not store this pointer past the current call, as a hash collision
     or `clear_regex_cache()` can drop the pattern: see `_compile_shared`.
     """
-    return _compile_and_cache_with_key(pattern, hash(pattern), flags)
+    return _compile_and_cache_with_key(
+        _get_caches(), pattern, hash(pattern), flags
+    )
 
 
 @always_inline
 def _compile_and_cache_with_key(
+    caches: Pointer[_Caches, MutUntrackedOrigin],
     pattern: StringSpan,
     pattern_hash: UInt64,
     flags: Flags,
@@ -1334,12 +1333,12 @@ def _compile_and_cache_with_key(
     Used by `sub()` with a pointer-identity fast path so repeat calls
     with the same `StaticString` pattern skip the `hash()` call
     entirely."""
-    var regex_cache_ptr = _get_regex_cache()
+    ref cache = caches[].patterns
     var key = _cache_key(pattern_hash, flags)
 
-    if key in regex_cache_ptr[]:
+    if key in cache:
         try:
-            ref cached = regex_cache_ptr[][key][]
+            ref cached = cache[key][]
             if cached.flags == flags and cached.pattern == pattern:
                 return Pointer(to=cached)
         except:
@@ -1347,8 +1346,8 @@ def _compile_and_cache_with_key(
 
     var compiled = CompiledRegex(String(pattern), flags)
     try:
-        regex_cache_ptr[][key] = ArcPointer(compiled^)
-        return Pointer(to=regex_cache_ptr[][key][])
+        cache[key] = ArcPointer(compiled^)
+        return Pointer(to=cache[key][])
     except e:
         # Dict insertion must succeed (failure here would indicate an
         # allocator bug). 1.0.0b1 forbids returning a null Pointer
@@ -1377,14 +1376,14 @@ def _compile_shared(
 ) raises -> ArcPointer[CompiledRegex]:
     """Like `_compile_and_cache`, for a use that outlives the cache entry."""
     var pattern_hash = hash(pattern)
-    _ = _compile_and_cache_with_key(pattern, pattern_hash, flags)
-    return _get_regex_cache()[][_cache_key(pattern_hash, flags)]
+    var caches = _get_caches()
+    _ = _compile_and_cache_with_key(caches, pattern, pattern_hash, flags)
+    return caches[].patterns[_cache_key(pattern_hash, flags)]
 
 
 def clear_regex_cache():
     """Clear the compiled regex cache."""
-    var regex_cache_ptr = _get_regex_cache()
-    regex_cache_ptr[].clear()
+    _get_caches()[].patterns.clear()
 
 
 # High-level convenience functions that match Python's re module interface
@@ -1704,6 +1703,35 @@ def _apply_template_fixed(
             out += slice_from_ptr(repl_ptr.unsafe_offset(seg.start), seg.length)
 
 
+def _expand_template_fixed(
+    template: List[_ReplSegment],
+    repl_ptr: ImmPointer[Byte, _],
+    text_ptr: ImmPointer[Byte, _],
+    group_offsets: Array[Int, 10],
+    group_widths: Array[Int, 10],
+) -> String:
+    """Return the template for a match at the start of the text. Knowing its
+    length first, a short result needs no heap memory."""
+    var length = 0
+    for ref seg in template:
+        length += group_widths[seg.group] if seg.group >= 0 else seg.length
+    # SAFETY: the segments of the template fill all the bytes.
+    var result = String(unsafe_uninit_length=length)
+    var out = result.unsafe_ptr_mut()
+    for ref seg in template:
+        var width = seg.length
+        if seg.group >= 0:
+            width = group_widths[seg.group]
+            var start = group_offsets[seg.group]
+            for i in range(width):
+                out[unsafe_offset=i] = text_ptr[unsafe_offset=start + i]
+        else:
+            for i in range(width):
+                out[unsafe_offset=i] = repl_ptr[unsafe_offset=seg.start + i]
+        out = out.unsafe_offset(width)
+    return result^
+
+
 @always_inline
 def _apply_template_groups(
     mut out: String,
@@ -1802,7 +1830,7 @@ def _sub_impl_with_repl(
     """
     var text_len = text.byte_length()
     var text_ptr = text.unsafe_ptr()
-    var result = String(capacity_bytes=text_len + 64)
+    var result: String
     var pos = 0
 
     if use_groups:
@@ -1840,19 +1868,17 @@ def _sub_impl_with_repl(
                         break
                 if all_digits:
                     replacements = 1
-                    _apply_template_fixed(
-                        result,
+                    return _expand_template_fixed(
                         template,
                         repl_ptr,
                         text_ptr,
-                        0,
                         group_offsets,
                         group_widths,
                     )
-                    return result^
                 return String(text)
 
             # DFA fast path: match_next + offset slicing
+            result = String(capacity_bytes=text_len + 64)
             while pos <= text_len:
                 var m = compiled.match_next(text, pos)
                 if not m:
@@ -1885,6 +1911,7 @@ def _sub_impl_with_repl(
                     break
         else:
             # General group path: DFA match + groups inside it
+            result = String(capacity_bytes=text_len + 64)
             var slots = List[Int]()
             var finder = GroupFinder()
             while pos <= text_len:
@@ -1918,6 +1945,7 @@ def _sub_impl_with_repl(
                     break
     else:
         # No group refs: literal replacement
+        result = String(capacity_bytes=text_len + 64)
         while pos <= text_len:
             var m = compiled.match_next(text, pos)
             if not m:
@@ -1969,7 +1997,8 @@ def sub(
     Returns:
         New string with replacements applied.
     """
-    var cache = _get_last_sub_cache()
+    var caches = _get_caches()
+    var cache = Pointer(to=caches[].last_sub)
     var pattern_addr = Int(pattern.unsafe_ptr())
     var pattern_len = pattern.byte_length()
 
@@ -1985,7 +2014,9 @@ def sub(
         cache[].pattern_len = pattern_len
         cache[].pattern_hash = pattern_hash
 
-    var compiled_ptr = _compile_and_cache_with_key(pattern, pattern_hash, flags)
+    var compiled_ptr = _compile_and_cache_with_key(
+        caches, pattern, pattern_hash, flags
+    )
 
     if cache[].repl != repl:
         # Cache miss: parse into the cache slot directly so the template
