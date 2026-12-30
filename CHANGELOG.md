@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Faster `sub` (PR #225)
+
+- **`sub` takes less than half the time to format a text with groups of fixed width**, such as `sub("(\\d{3})(\\d{3})(\\d{4})", "\\1 \\2 \\3", "2025550123")`: from 145 to 65 ns. It writes the result at once, and does not allocate if it has 23 bytes or less.
+- Any other `sub` runs 1 to 7% fewer instructions in a short text, as the two global caches are now one.
+
 ### Slow searches and big patterns (PR #224)
 
 - **Searches take linear time**. `search("a+b", text)` with 100 KB of `a` took 12 seconds, as each start read the rest of the text, and now it takes 12 ms. No pattern was exponential before either.
