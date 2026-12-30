@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.28.0 (2026-12-30)
 
 ### `\w` and `\b` with all letters (PR #221)
 
