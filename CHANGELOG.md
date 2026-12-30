@@ -2,6 +2,10 @@
 
 ## v0.29.0 (2026-12-30)
 
+**Update if you search long texts, or use patterns that you don't trust**: some searches took quadratic time, and some patterns stopped the process.
+
+Matching takes 2% more time than in the table of 0.28.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 69, with 1 equal. Patterns such as `[0-9]{10}` take up to 7% more, to notice the slow searches. `match_all_digits` takes 43% more in the table, and `alternation_simple` and three others that take 6 ns about 25%, but they run about the same instructions: it depends on where the compiler places the code.
+
 ### Faster `sub` (PR #225)
 
 - **`sub` takes less than half the time to format a text with groups of fixed width**, such as `sub("(\\d{3})(\\d{3})(\\d{4})", "\\1 \\2 \\3", "2025550123")`: from 145 to 70 ns. It writes the result at once, and does not allocate if it has 23 bytes or less.
