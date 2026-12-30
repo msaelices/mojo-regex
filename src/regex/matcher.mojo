@@ -17,14 +17,22 @@ from regex.aliases import (
     slice_from_ptr,
 )
 
-from regex.ast import ASTNode, NodeKind, group_names, has_non_ascii
+from regex.ast import (
+    ASTNode,
+    group_names,
+    has_non_ascii,
+    is_word_class,
+    NodeKind,
+    OtherMembers,
+)
 from regex.matching import Captures, Match, MatchList, find_group
 from regex.dfa import DFAEngine, compile_dfa_pattern
 from regex.flags import Flags
 from regex.lazy_dfa import LazyDFA
 from regex.program import Program, compile_ast, match_groups
-from regex.simd_ops import simd_find_byte, simd_search
+from regex.simd_ops import has_non_ascii_byte, simd_find_byte, simd_search
 from regex.parser import parse
+from regex.words import character_start, is_word_character
 
 
 def _leading_literal(ast: ASTNode) -> String:
@@ -49,8 +57,8 @@ def _leading_literal(ast: ASTNode) -> String:
 
 
 def _leading_run(ast: ASTNode) -> Int:
-    """Return how many bytes of the same class every match starts with, or 1 if
-    the pattern does not start with a repeated class of ASCII characters."""
+    """Return how many characters of the same class every match starts with, or
+    1 if it is not a repeated class of ASCII characters, maybe with `\\w`."""
     if ast.get_children_len() != 1 or ast.get_child(0).type != .group:
         return 1
     return _leading_run_of_group(ast.get_child(0))
@@ -64,12 +72,36 @@ def _leading_run_of_group(group: ASTNode) -> Int:
             case .group if child.min == 1 and child.max == 1:
                 return _leading_run_of_group(child)
             case .digit | .word | .space | .range:
-                if child.positive_logic and not has_non_ascii(child):
+                if child.positive_logic and (
+                    not has_non_ascii(child) or is_word_class(child)
+                ):
                     return max(child.min, 1)
                 return 1
             case _:
                 return 1
     return 1
+
+
+def _ascii_word_run(ast: ASTNode) -> Optional[ASTNode]:
+    """Return the ASCII version of a pattern such as `\\w+` or `([\\w.-]+)`, or
+    nothing for any other."""
+    var ascii = ast.copy()
+    if not _make_ascii_run(ascii):
+        return None
+    return ascii^
+
+
+def _make_ascii_run(mut node: ASTNode) -> Bool:
+    if node.type == .root or node.type == .group:
+        return (
+            len(node.children) == 1
+            and (node.type == .root or node.min == node.max == 1)
+            and _make_ascii_run(node.children[0])
+        )
+    if node.min != 1 or node.max != -1 or node.lazy or not is_word_class(node):
+        return False
+    node.others = .nothing
+    return True
 
 
 enum _DotstarShape:
@@ -125,13 +157,20 @@ struct RequiredByte(ImplicitlyCopyable, Movable):
     var max_offset: Int
     """Maximum number of characters before it, or -1 if they are an unbounded
     run of a class that does not have the byte, as in `[a-z]+@`."""
+    var is_word_run: Bool
+    """Whether that class has `\\w`, with its non-ASCII letters."""
 
     def __init__(
-        out self, byte: Int = -1, min_offset: Int = 0, max_offset: Int = 0
+        out self,
+        byte: Int = -1,
+        min_offset: Int = 0,
+        max_offset: Int = 0,
+        is_word_run: Bool = False,
     ):
         self.byte = byte
         self.min_offset = min_offset
         self.max_offset = max_offset
+        self.is_word_run = is_word_run
 
 
 comptime MAX_REQUIRED_BYTE_STARTS = 8
@@ -147,6 +186,28 @@ def _is_ascii_before(text_ptr: Pointer[Byte, _], pos: Int) -> Bool:
         pos - MAX_REQUIRED_BYTE_STARTS
     )
     return bitcast[DType.uint64, 1](before) & 0x8080808080808080 == 0
+
+
+@no_inline
+def _word_run_start(
+    text: StringSpan, start: Int, end: Int, members: Pointer[UInt8, _]
+) -> Int:
+    """Return where the run of a class such as `[\\w.-]` before `end` starts, but
+    not before `start`. `members` is the table of its ASCII members."""
+    var text_ptr = text.unsafe_ptr()
+    var pos = end
+    while pos > start:
+        var byte = Int(text_ptr[unsafe_offset=pos - 1])
+        if byte < 128:
+            if members[unsafe_offset=byte] == 0:
+                break
+            pos -= 1
+            continue
+        var first = character_start(text, pos - 1)
+        if not is_word_character(text, first):
+            break
+        pos = first
+    return max(pos, start)
 
 
 @no_inline
@@ -226,10 +287,11 @@ def _find_required_byte(
         if width[1] == -1:
             # The lookup has just the class of the run, as the run goes first
             # and is not empty. Not with `[a-zñ]`: it has only the first byte.
+            var is_word_run = is_word_class(child)
             var is_run = (
                 i == 0
                 and child.min == 1
-                and not has_non_ascii(child)
+                and (is_word_run or not has_non_ascii(child))
                 and child.type
                 in (
                     NodeKind.range,
@@ -246,7 +308,7 @@ def _find_required_byte(
             ):
                 var byte = Int(children[1].value.as_bytes()[0])
                 if first_class_lookup[byte] == 0:
-                    return RequiredByte(byte, 1, -1)
+                    return RequiredByte(byte, 1, -1, is_word_run)
             return RequiredByte()
         lo += width[0]
         hi += width[1]
@@ -467,6 +529,10 @@ struct HybridMatcher(Copyable):
     """True if pattern is exactly .* (matches any string)."""
     var _use_dfa: Bool
     """Whether `dfa_matcher` has the pattern."""
+    var _use_ascii_dfa: Bool
+    """Whether `dfa_matcher` has the ASCII version of the pattern, as in `\\w+`.
+    It is right if there are no other characters where it looked. The lazy DFA
+    knows the first bytes too."""
     var _required_byte: RequiredByte
     """Literal to locate matches with in `match_all`: memchr finds it, and the
     lazy DFA only runs from the few starts at the right distance."""
@@ -488,6 +554,7 @@ struct HybridMatcher(Copyable):
             # Initialize with minimal state for .* pattern
             self.dfa_matcher = DFAMatcher()
             self._use_dfa = False
+            self._use_ascii_dfa = False
             self._required_byte = RequiredByte()
             # Create a minimal matcher (required field, but won't be used)
             var dummy_ast = parse(
@@ -502,6 +569,11 @@ struct HybridMatcher(Copyable):
         ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
         self.dfa_matcher = DFAMatcher(ast, lazy_dfa.program)
         self._use_dfa = Bool(self.dfa_matcher)
+        self._use_ascii_dfa = False
+        if lazy_dfa.has_filter:
+            if case .some(ascii) = _ascii_word_run(ast):
+                self.dfa_matcher = DFAMatcher(ascii, compile_ast(ascii))
+                self._use_ascii_dfa = Bool(self.dfa_matcher)
 
         # For patterns that can start anywhere, unless they have a literal to
         # search at the start, which is better
@@ -526,8 +598,9 @@ struct HybridMatcher(Copyable):
         if self._use_dfa:
             return self.dfa_matcher.is_match(text, start)
 
-        # The lazy DFA has no shortcut: use the full match
-        return Bool(self.lazy_dfa_matcher.match_first(text, start))
+        if self._use_ascii_dfa and self.dfa_matcher.is_match(text, start):
+            return True
+        return self.lazy_dfa_matcher._lazy_dfa_ptr[].is_match(text, start)
 
     @always_inline
     def match_first[
@@ -545,8 +618,15 @@ struct HybridMatcher(Copyable):
 
         if self._use_dfa:
             return self.dfa_matcher.match_first(text, start)
-        else:
-            return self.lazy_dfa_matcher.match_first(text, start)
+        if self._use_ascii_dfa:
+            var found = self.dfa_matcher.match_first(text, start)
+            if case .some(m) = found:
+                if (
+                    m.end_idx == text.byte_length()
+                    or text.unsafe_ptr()[unsafe_offset=m.end_idx] < 128
+                ):
+                    return found
+        return self.lazy_dfa_matcher.match_first(text, start)
 
     @always_inline
     def match_next[
@@ -562,8 +642,18 @@ struct HybridMatcher(Copyable):
                 return None
         if self._use_dfa:
             return self.dfa_matcher.match_next(text, start)
-        else:
-            return self.lazy_dfa_matcher.match_next(text, start)
+        if self._use_ascii_dfa:
+            ref lazy_dfa = self.lazy_dfa_matcher._lazy_dfa_ptr[]
+            var pos = lazy_dfa.first_bytes.find_first_nibble_match(
+                text.unsafe_ptr(), start, text.byte_length()
+            )
+            if pos == -1:
+                return None
+            var found = self.match_first(text, pos)
+            if found:
+                return found
+            return self.lazy_dfa_matcher.match_next(text, pos + 1)
+        return self.lazy_dfa_matcher.match_next(text, start)
 
     def match_all[
         O: ImmOrigin
@@ -588,10 +678,11 @@ struct HybridMatcher(Copyable):
             return self._match_all_required_byte(text)
 
         # Standard path: Use regular engine matching
-        if self._use_dfa:
+        if self._use_dfa or (
+            self._use_ascii_dfa and not has_non_ascii_byte(text)
+        ):
             return self.dfa_matcher.match_all(text)
-        else:
-            return self.lazy_dfa_matcher.match_all(text)
+        return self.lazy_dfa_matcher.match_all(text)
 
     def match_full[
         O: ImmOrigin
@@ -641,6 +732,17 @@ struct HybridMatcher(Copyable):
                     and first_bytes[Int(text_ptr[unsafe_offset=start - 1])] != 0
                 ):
                     start -= 1
+                if (
+                    start > pos
+                    and required.is_word_run
+                    and text_ptr[unsafe_offset=start - 1] >= 128
+                ):
+                    start = _word_run_start(
+                        text,
+                        pos,
+                        start,
+                        Pointer(to=first_bytes).unsafe_bitcast[UInt8](),
+                    )
                 last_start = start
             else:
                 start = max(pos, hit - required.max_offset)

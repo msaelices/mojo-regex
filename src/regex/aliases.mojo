@@ -29,6 +29,11 @@ comptime WORD_BYTE = 1
 """The kind of a byte that `\\w` matches."""
 comptime NEWLINE_BYTE = 2
 """The kind of a newline."""
+comptime NON_ASCII_WORD = 3
+"""The kind of a non-ASCII character that `\\w` matches. Only in programs with
+`has_words`, like the next one."""
+comptime INSIDE_CHARACTER = 4
+"""The kind of what comes next inside a character. No boundary is there."""
 
 
 @always_inline
@@ -55,17 +60,6 @@ def next_character(text: StringSpan, pos: Int) -> Int:
 def is_inside_character(byte: Int) -> Bool:
     """Check if a byte is in a UTF-8 character, but is not its first one."""
     return byte & 0xC0 == 0x80
-
-
-@always_inline
-def is_word_boundary(text: StringSpan, pos: Int) -> Bool:
-    """Check if `\\b` matches at a position of the text."""
-    var bytes = text.unsafe_ptr()
-    var after_word = pos > 0 and is_word_byte(Int(bytes[unsafe_offset=pos - 1]))
-    var before_word = pos < text.byte_length() and is_word_byte(
-        Int(bytes[unsafe_offset=pos])
-    )
-    return after_word != before_word
 
 
 @always_inline

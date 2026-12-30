@@ -44,6 +44,8 @@ takes them in `flags`, which is a parameter in the compile-time API:
 
 **4. Bytes or characters.** Matches take whole characters since 0.25.0, and
 positions are in bytes. Classes can have non-ASCII characters, such as `[áé]`.
+Since 0.28.0 `\w` and `\b` know about all letters, or only ASCII with the flag
+`a`. `\d` and `\s` stay ASCII.
 
 ### Syntax without API impact
 

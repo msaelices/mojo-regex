@@ -81,6 +81,8 @@ def _check_flags(pattern: String, text: String) raises -> Bool:
             flags = flags | .MULTILINE
         elif Int(bytes[i]) == char["s"]:
             flags = flags | .DOT_ALL
+        elif Int(bytes[i]) == char["a"]:
+            flags = flags | .ASCII
         else:
             return True  # Another kind of group
         i += 1

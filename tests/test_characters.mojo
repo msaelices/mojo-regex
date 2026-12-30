@@ -41,7 +41,7 @@ def test_wildcard() raises:
 
 def test_negated_classes() raises:
     assert_equal(_all("[^a]", "añ€"), "ñ|€|")
-    assert_equal(_all("\\W", "a ñ"), " |ñ|")
+    assert_equal(_all("\\W", "a €"), " |€|")
     assert_equal(_all("\\D{2}", "ñ€1"), "ñ€|")
     assert_equal(_all("\\S", "ñ €"), "ñ|€|")
     assert_equal(_all("[^a]+b", "ñ€b"), "ñ€b|")
@@ -56,7 +56,7 @@ def test_non_ascii_classes() raises:
     assert_equal(_all("[€]", "€¬"), "€|")
     assert_equal(_all("[ñ-]+", "-ñ--"), "-ñ--|")
     assert_equal(_all("[\\Wñ]", "añ€"), "ñ|€|")
-    assert_equal(_all("[^\\Wñ]", "añ€"), "a|")
+    assert_equal(_all("[^\\Wñ]", "añ€é"), "a|é|")
 
 
 def test_non_ascii_ranges() raises:
@@ -94,7 +94,7 @@ def test_empty_matches() raises:
     assert_equal(sub("", "-", "ñ€"), "-ñ-€-")
     assert_equal(sub("b*", "-", "ñb€"), "-ñ--€-")
     assert_equal(sub("(b*)", "<\\1>", "ñb€"), "<>ñ<b><>€<>")
-    assert_equal(sub("\\B", "-", "ñ€"), "-ñ-€-")
+    assert_equal(sub("\\B", "-", "€€"), "-€-€-")
     assert_equal(len(split("", "ñ€")), 4)
 
 
@@ -104,8 +104,9 @@ def test_loops_leave_whole_characters() raises:
             raise Error("no match")
         assert_equal(m.group(1).value(), "ñ", pattern)
         assert_equal(m.group(2).value(), "€", pattern)
-    # `\B` is true inside a character
-    assert_equal(_all("[^b]+\\B", "ñ€b"), "ñ|")
+    # `\B` is not true inside a character
+    assert_equal(_all("[^b]+\\B", "ññ€b"), "ñ|")
+    assert_equal(_all("(?a)[^b]+\\B", "ñ€b"), "ñ|")
 
 
 def test_required_byte_after_a_character() raises:

@@ -73,7 +73,7 @@ def test_negated_predefined_classes() raises:
 def test_negated_predefined_classes_in_class() raises:
     assert_equal(_all("[\\D]+", "a1ñ"), "a|ñ|")
     assert_equal(_all("[\\D5]+", "a5b6"), "a5b|")
-    assert_equal(_all("[^\\W]+", "ab_1 ñ"), "ab_1|")
+    assert_equal(_all("[^\\W]+", "ab_1 ñ€"), "ab_1|ñ|")
     assert_equal(_all("[^\\S\\n]+", "a \t\n b"), " \t| |")
     assert_equal(_all("[^\\D1-9]", "a10"), "0|")
     assert_equal(_all("[\\s\\S]+", "a\nñ"), "a\nñ|")

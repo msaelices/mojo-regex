@@ -10,14 +10,19 @@ from std.sys import size_of
 
 from regex.aliases import (
     byte_kind,
+    is_inside_character,
     NEWLINE_BYTE,
     next_character,
+    NON_ASCII_WORD,
     OTHER_BYTE,
     slice_from_ptr,
     WORD_BYTE,
 )
 from regex.matching import Match, MatchList
 from regex.program import (
+    kind_after,
+    kind_before,
+    NUM_SYMBOLS,
     Program,
     SeenSet,
     Surroundings,
@@ -25,13 +30,17 @@ from regex.program import (
     accepts_at_end,
     resolve_threads,
     start_threads,
+    OTHER_SYMBOL,
     step_threads,
+    symbol_byte,
+    WORD_SYMBOL,
 )
 from regex.simd_ops import (
     CharacterClassSIMD,
     simd_find_rare_byte,
     simd_search,
 )
+from regex.words import character_start, is_word_character
 
 
 comptime MIN_LEADING_RUN = 5
@@ -63,8 +72,10 @@ struct CachedState(Copyable, Movable):
     """The `byte_kind` of the last byte. Only set if a thread needs it."""
     var at_start: Bool
     """Whether this is the start of the text. Only set if a thread needs it."""
-    var transitions: Array[Int, 256]
-    """Next DFA state ID per input byte. LAZY_DFA_UNKNOWN = not cached."""
+    var transitions: Array[Int32, NUM_SYMBOLS]
+    """Next DFA state ID per input byte, or symbol with `has_words`.
+    LAZY_DFA_UNKNOWN = not cached. With `has_words` it always is for the bytes
+    from 128, which are not symbols, so ASCII texts need no other check."""
 
     def __init__(
         out self,
@@ -80,7 +91,7 @@ struct CachedState(Copyable, Movable):
         self.boundary_matches = 0
         if program.has_boundaries:
             var resolved = List[Int]()
-            for kind in range(3):
+            for kind in range(4 if program.has_words else 3):
                 var around = Surroundings(
                     at_start=at_start, after=after, before=kind
                 )
@@ -101,7 +112,7 @@ struct CachedState(Copyable, Movable):
         else:
             self.is_match_at_end = accepts_at_end(program, threads, seen)
         self.threads = threads^
-        self.transitions = Array[Int, 256](fill=LAZY_DFA_UNKNOWN)
+        self.transitions = Array[Int32, NUM_SYMBOLS](fill=LAZY_DFA_UNKNOWN)
 
 
 struct LazyDFA(Copyable, Movable):
@@ -133,12 +144,17 @@ struct LazyDFA(Copyable, Movable):
     """Like `mid_start_state_id`, for a match that starts after a word byte."""
     var line_start_state_id: Int
     """Like `mid_start_state_id`, for a match that starts after a newline."""
+    var letter_start_state_id: Int
+    """Like `mid_start_state_id`, for a match that starts after a non-ASCII
+    letter."""
     var literal_prefix: String
     """Literal that every match starts with, to skip to candidates. Empty if
     there is none worth searching for."""
     var leading_run: Int
     """How many bytes of `first_bytes` every match starts with, at least. It is
     10 in `[a-z]{10,20}-`. Only set from `MIN_LEADING_RUN`, or else 1."""
+    var _run_bytes: SIMD[DType.uint8, 256]
+    """The bytes of the characters of that class."""
     var _first_byte: Int
     """The byte that every match starts with, or -1 if there are several or
     there is a `literal_prefix`."""
@@ -157,6 +173,7 @@ struct LazyDFA(Copyable, Movable):
         self.has_filter = False
         self.literal_prefix = literal_prefix^
         self.leading_run = leading_run if leading_run >= MIN_LEADING_RUN else 1
+        self._run_bytes = SIMD[DType.uint8, 256](0)
         self._first_byte = -1
         self._full = []
         self.states = List[CachedState](capacity=16)
@@ -167,6 +184,7 @@ struct LazyDFA(Copyable, Movable):
         self.mid_start_state_id = LAZY_DFA_DEAD
         self.word_start_state_id = LAZY_DFA_DEAD
         self.line_start_state_id = LAZY_DFA_DEAD
+        self.letter_start_state_id = LAZY_DFA_DEAD
         self._add_start_states()
         self._build_first_byte_filter()
 
@@ -186,6 +204,11 @@ struct LazyDFA(Copyable, Movable):
             start_threads(self.program, False, self._seen),
             after=NEWLINE_BYTE,
         )
+        if self.program.has_words:
+            self.letter_start_state_id = self._find_or_create_state(
+                start_threads(self.program, False, self._seen),
+                after=NON_ASCII_WORD,
+            )
 
     def _build_first_byte_filter(mut self):
         """Extract which bytes can start a match from the epsilon closure
@@ -217,6 +240,10 @@ struct LazyDFA(Copyable, Movable):
                 case .range:
                     for c in range(inst.arg0, inst.arg1 + 1):
                         table[c] = 1
+                case .first_byte | .character:
+                    for symbol in range(NUM_SYMBOLS):
+                        if self.program.symbol_tables[inst.arg0 + symbol]:
+                            table[symbol_byte(symbol)] = 1
                 case .any_char:
                     # Matches everything except newline - filter won't help
                     self.has_filter = False
@@ -249,6 +276,10 @@ struct LazyDFA(Copyable, Movable):
         )
         if self.has_filter:
             self.first_bytes = CharacterClassSIMD(lookup_table=table)
+            self._run_bytes = table
+            if self.program.has_words:
+                for c in range(0x80, 0xC0):
+                    self._run_bytes[c] = 1
             if (
                 self.first_bytes.num_ranges == 1
                 and self.first_bytes.range_start == self.first_bytes.range_end
@@ -354,7 +385,7 @@ struct LazyDFA(Copyable, Movable):
                 return None
             # Going back, the first byte that is not valid rules out the starts
             # before it, and there is no need to look at them
-            ref table = self.first_bytes.lookup_table
+            ref table = self._run_bytes
             while i >= pos and table[Int(text_ptr[unsafe_offset=i])] != 0:
                 i -= 1
             if i >= pos:
@@ -453,51 +484,162 @@ struct LazyDFA(Copyable, Movable):
     def _run_with_boundaries[
         O: ImmOrigin
     ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
-        """Run a pattern with word boundaries, out of the way of the rest."""
+        """Run a pattern with boundaries, out of the way of the rest."""
         return self._run_states[True](text, start)
+
+    @no_inline
+    def is_match(mut self, text: StringSpan, start: Int) -> Bool:
+        """Check if there is a match at a position, without looking for its end.
+        """
+        if self.program.has_boundaries:
+            return Bool(self._run_states[True, True](text, start))
+        return Bool(self._run_states[False, True](text, start))
 
     @always_inline
     def _run_states[
-        O: ImmOrigin, //, has_boundaries: Bool
+        O: ImmOrigin,
+        //,
+        has_boundaries: Bool,
+        any_end: Bool = False,
     ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
-        """Follow the transitions from a start position."""
+        """Follow the transitions from a start position.
+
+        Parameters:
+            O: Origin of the text.
+            has_boundaries: The same as in the program.
+            any_end: Whether to stop at the first place where a match can end.
+        """
         var text_ptr = text.unsafe_ptr()
-        var text_len = text.byte_length()
         var state_id = (
             self.start_state_id if start == 0 else self.mid_start_state_id
         )
+        # Whether the last non-ASCII character is in `\w`
+        var is_word = False
         comptime if has_boundaries:
             if start > 0:
-                var before = byte_kind(Int(text_ptr[unsafe_offset=start - 1]))
+                var last_byte = Int(text_ptr[unsafe_offset=start - 1])
+                var before = byte_kind(last_byte)
                 if before == WORD_BYTE:
                     state_id = self.word_start_state_id
                 elif before == NEWLINE_BYTE:
                     state_id = self.line_start_state_id
-        var match_end = -1
-
+                elif last_byte >= 128 and self.program.has_words:
+                    is_word = is_word_character(
+                        text, character_start(text, start - 1)
+                    )
+                    if is_word:
+                        state_id = self.letter_start_state_id
         if state_id == LAZY_DFA_DEAD:
             return None
+        return self._follow[has_boundaries, False, any_end](
+            text, start, start, state_id, -1, is_word
+        )
+
+    @no_inline
+    def _follow_words[
+        O: ImmOrigin, //, has_boundaries: Bool, any_end: Bool
+    ](
+        mut self,
+        text: StringSpan[O],
+        start: Int,
+        pos: Int,
+        state_id: Int,
+        match_end: Int,
+        is_word: Bool,
+    ) -> Optional[Match[O]]:
+        """Go on from a non-ASCII character in a program with `has_words`."""
+        return self._follow[has_boundaries, True, any_end](
+            text, start, pos, state_id, match_end, is_word
+        )
+
+    @always_inline
+    def _follow[
+        O: ImmOrigin,
+        //,
+        has_boundaries: Bool,
+        has_words: Bool,
+        any_end: Bool,
+    ](
+        mut self,
+        text: StringSpan[O],
+        start: Int,
+        first: Int,
+        first_state: Int,
+        last_end: Int,
+        after_word: Bool,
+    ) -> Optional[Match[O]]:
+        """Follow the transitions from a state.
+
+        Parameters:
+            O: Origin of the text.
+            has_boundaries: The same as in the program.
+            has_words: Whether the program has them and there may be non-ASCII
+                characters. If not, `_follow_words` goes on when it finds one.
+            any_end: Whether to stop at the first place where a match can end.
+
+        Args:
+            text: The text.
+            start: Where the match starts.
+            first: Where to go on from.
+            first_state: The state there.
+            last_end: Where the match can end before it, or -1.
+            after_word: Whether `\\w` matches the last non-ASCII character.
+
+        Returns:
+            The match, if any.
+        """
+        var text_ptr = text.unsafe_ptr()
+        var text_len = text.byte_length()
+        var pos = first
+        var state_id = first_state
+        var match_end = last_end
+        var is_word = after_word
 
         # Get direct pointer to states data for unchecked access in hot loop
         var states_ptr = self.states.unsafe_ptr()
 
-        var pos = start
         while pos < text_len:
             # Check if current state is a match
             if states_ptr[unsafe_offset=state_id].is_match:
                 match_end = pos
+                comptime if any_end:
+                    break
 
             var ch = Int(text_ptr[unsafe_offset=pos])
+            comptime if has_words:
+                if ch >= 128:
+                    if not is_inside_character(ch):
+                        is_word = is_word_character(text, pos)
+                    ch += WORD_SYMBOL if is_word else OTHER_SYMBOL
 
             comptime if has_boundaries:
                 var ends = states_ptr[unsafe_offset=state_id].boundary_matches
-                if ends != 0 and (ends >> byte_kind(ch)) & 1:
-                    match_end = pos
+                if ends != 0:
+                    var kind: Int
+                    comptime if has_words:
+                        kind = kind_before(ch)
+                    else:
+                        if ch >= 128 and self.program.has_words:
+                            return self._follow_words[has_boundaries, any_end](
+                                text, start, pos, state_id, match_end, is_word
+                            )
+                        kind = byte_kind(ch)
+                    if (ends >> kind) & 1:
+                        match_end = pos
+                        comptime if any_end:
+                            break
 
             # Look up cached transition
-            var next_id = states_ptr[unsafe_offset=state_id].transitions[ch]
+            var next_id = Int(
+                states_ptr[unsafe_offset=state_id].transitions.unsafe_get(ch)
+            )
 
             if next_id == LAZY_DFA_UNKNOWN:
+                comptime if not has_words:
+                    if ch >= 128 and self.program.has_words:
+                        return self._follow_words[has_boundaries, any_end](
+                            text, start, pos, state_id, match_end, is_word
+                        )
                 # Cache miss: compute by stepping the program
                 next_id = self._compute_transition(state_id, ch)
                 # Re-fetch pointer in case _compute_transition grew the list
@@ -519,7 +661,8 @@ struct LazyDFA(Copyable, Movable):
 
     @no_inline
     def _compute_transition(mut self, state_id: Int, ch: Int) -> Int:
-        """Compute and cache the next DFA state for (state_id, ch).
+        """Compute and cache the next DFA state for (state_id, ch), where `ch`
+        is a symbol with `has_words`.
 
         It may drop every other state, so only the returned ID is valid.
         """
@@ -528,7 +671,11 @@ struct LazyDFA(Copyable, Movable):
         var kind = OTHER_BYTE
         var threads: List[Int]
         if program.has_boundaries:
-            kind = byte_kind(ch)
+            var before = byte_kind(ch)
+            kind = before
+            if program.has_words:
+                before = kind_before(ch)
+                kind = kind_after(ch)
             var resolved = List[Int]()
             _ = resolve_threads(
                 program,
@@ -536,7 +683,7 @@ struct LazyDFA(Copyable, Movable):
                 Surroundings(
                     at_start=state.at_start,
                     after=state.after,
-                    before=kind,
+                    before=before,
                 ),
                 self._seen,
                 resolved,
@@ -553,7 +700,7 @@ struct LazyDFA(Copyable, Movable):
             return self._find_or_create_state(threads^, after=kind)
 
         var next_id = self._find_or_create_state(threads^, after=kind)
-        self.states[state_id].transitions[ch] = next_id
+        self.states[state_id].transitions[ch] = Int32(next_id)
         return next_id
 
     def _find_or_create_state(

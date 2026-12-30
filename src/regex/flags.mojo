@@ -16,6 +16,8 @@ struct Flags(Equatable, TrivialRegisterPassable):
     """`^` and `$` match at every line, as with `(?m)`."""
     comptime DOT_ALL = Self(4)
     """`.` matches a newline too, as with `(?s)`."""
+    comptime ASCII = Self(8)
+    """`\\w` and `\\b` only know about ASCII letters, as with `(?a)`."""
 
     var bits: UInt8
     """A bit for each flag."""

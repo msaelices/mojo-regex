@@ -14,9 +14,9 @@ Dispatch happens at compile time:
 
 - Invalid patterns (parse errors) fail the build via `comptime assert`.
 - Patterns the DFA compiler supports (literals, anchors, quantifiers,
-  alternations, character classes, `\\d`/`\\w` shorthands, wildcards,
-  bounded quantifiers, multi-class sequences) use the comptime-built
-  engine.
+  alternations, character classes, `\\d`, wildcards, bounded
+  quantifiers, multi-class sequences) use the comptime-built engine.
+  `\\w` too, but only with the flag `ASCII`.
 - Everything else falls back to the runtime engine (`regex.matcher`),
   keeping full feature parity.
 
@@ -136,8 +136,15 @@ def _get_ct_engine[
     comptime ignore_case = "i" if Flags.IGNORE_CASE in flags else ""
     comptime multiline = "m" if Flags.MULTILINE in flags else ""
     comptime dot_all = "s" if Flags.DOT_ALL in flags else ""
+    comptime ascii = "a" if Flags.ASCII in flags else ""
     comptime slot_name: StaticString = (
-        "__ctregex__" + ignore_case + multiline + dot_all + ":" + pattern
+        "__ctregex__"
+        + ignore_case
+        + multiline
+        + dot_all
+        + ascii
+        + ":"
+        + pattern
     )
     comptime ENGINE_GLOBAL = _Global[
         slot_name,

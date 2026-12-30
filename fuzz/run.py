@@ -3,9 +3,9 @@
     pixi run fuzz                       # what CI runs
     pixi run fuzz --seed 7 --cases 50000
 
-`re` runs with its `ASCII` flag, as here `\\w` and the like are ASCII, except to
-ignore the case. Exits
-with 1 if any case differs, crashes or hangs, printing the shortest ones.
+`re` runs with its `ASCII` flag, as here `\\d` and `\\s` are ASCII, except for `\\w`,
+`\\b` and to ignore the case. Exits with 1 if any case differs, crashes or hangs,
+printing the shortest ones.
 """
 
 import _sre
@@ -35,15 +35,18 @@ CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            r"[\141-\143]", r"[\u0061-c]", r"[^\61]",
            "[ñ€]", "[a-zñ]", "[^ñ]", "[^ñ€a]", "[a-ñ]", "[à-ÿ]", "[ñ-€]",
            "[^ñ-€]", "[€-😀b]", r"[^\n-😀]", r"[\Wñ]", r"[^\Wñ]", r"[\w€]",
+           r"\w", r"\W", r"[\w-]", r"[^\w.]", r"[\w\d@]", r"[\W\da]", r"[^\w\s]",
+           r"[\w\W]", r"[^\w€-😀]", r"[^\W\d_]", r"[\WA-c]", r"[\w·-»]",
            "[À-Þ]", "[^É]", "[α-ω]", "[Σa]",
            r"[\xf1\351-]", r"[^\ue000-\U0010ffff]", "[ñ-ñ-]"]
 QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
                "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
 BOUNDARIES = [r"\b", r"\b", r"\B", "(?m:^)", "(?m:$)"]
-FLAGS = ["(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
-FLAG_GROUPS = ["(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
+FLAGS = ["(?a)", "(?a)", "(?ia)", "(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
+FLAG_GROUPS = ["(?a:%s)", "(?a-i:%s)", "(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
+FLAGS_AT_START = r"(?:\(\?[aims]+\))*"
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", ":", "?", "Z", "A", "B", "C",
-        "x", "ñ", "ñ", "Ñ", "é", "É", "σ", "Σ", "Ⱥ", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
+        "x", "ñ", "ñ", "Ñ", "é", "É", "σ", "Σ", "中", "ª", "»", "\u0301", "𝐀", "٣", "Ⱥ", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
 
 def other_cases():
@@ -68,18 +71,58 @@ def other_cases():
 OTHER_CASES = other_cases()
 
 
-def add_other_cases(tree, flags):
-    """Write them in a parsed pattern where the case is ignored, as `re` only
-    does it for ASCII letters with its `ASCII` flag."""
+ASCII_CATEGORIES = {
+    sre.CATEGORY_DIGIT: [(48, 57)],
+    sre.CATEGORY_NOT_DIGIT: [(0, 47), (58, 0x10FFFF)],
+    sre.CATEGORY_SPACE: [(9, 13), (32, 32)],
+    sre.CATEGORY_NOT_SPACE: [(0, 8), (14, 31), (33, 0x10FFFF)],
+}
+WORDS = (sre.CATEGORY_WORD, sre.CATEGORY_NOT_WORD)
+
+
+def with_unicode_words(state, op, value, flags):
+    """Return a `\\b`, or a class with `\\w`, without the `ASCII` flag. The rest
+    of the class stays the same."""
+    if op is sre.IN:
+        members = []
+        for kind, member in value:
+            if kind is sre.CATEGORY and member not in WORDS:
+                members += [(sre.RANGE, r) for r in ASCII_CATEGORIES[member]]
+            else:
+                members.append((kind, member))
+            if flags & re.IGNORECASE and kind in (sre.LITERAL, sre.RANGE):
+                lo, hi = member if kind is sre.RANGE else (member, member)
+                members += [(sre.LITERAL, c ^ 32)
+                            for c in range(lo, min(hi, 127) + 1)
+                            if chr(c).isalpha()]
+        value = members
+    body = _parser.SubPattern(state, [(op, value)])
+    return sre.SUBPATTERN, (None, re.UNICODE, re.IGNORECASE, body)
+
+
+def follow_ours(tree, flags, is_ascii):
+    """Change a parsed pattern, which has the `ASCII` flag, to do the same as
+    ours: `\\w` and `\\b` with all letters unless `is_ascii`, and those that are
+    the same if the case is ignored."""
     for i, (op, value) in enumerate(tree):
         if op is sre.SUBPATTERN:
             _, added, removed, body = value
-            add_other_cases(body, (flags | added) & ~removed)
+            follow_ours(body, (flags | added) & ~removed,
+                        is_ascii or added & re.ASCII)
         elif op is sre.BRANCH:
             for body in value[1]:
-                add_other_cases(body, flags)
+                follow_ours(body, flags, is_ascii)
         elif op in (sre.MAX_REPEAT, sre.MIN_REPEAT):
-            add_other_cases(value[2], flags)
+            follow_ours(value[2], flags, is_ascii)
+        elif op is sre.AT and not is_ascii and value in (
+                sre.AT_BOUNDARY, sre.AT_NON_BOUNDARY):
+            tree[i] = with_unicode_words(tree.state, op, value, flags)
+        elif op is sre.IN:
+            if flags & re.IGNORECASE:
+                add_cases_to_class(value)
+            if not is_ascii and any(member in WORDS for kind, member in value
+                                    if kind is sre.CATEGORY):
+                tree[i] = with_unicode_words(tree.state, op, value, flags)
         elif not flags & re.IGNORECASE:
             continue
         elif op in (sre.LITERAL, sre.NOT_LITERAL) and value in OTHER_CASES:
@@ -87,16 +130,18 @@ def add_other_cases(tree, flags):
             if op is sre.NOT_LITERAL:
                 members.insert(0, (sre.NEGATE, None))
             tree[i] = (sre.IN, members)
-        elif op is sre.IN:
-            added = set()
-            for kind, member in value:
-                if kind is sre.LITERAL:
-                    added |= OTHER_CASES.get(member, set())
-                elif kind is sre.RANGE:
-                    for c in OTHER_CASES:
-                        if member[0] <= c <= member[1]:
-                            added |= OTHER_CASES[c]
-            value += [(sre.LITERAL, c) for c in sorted(added)]
+
+
+def add_cases_to_class(members):
+    added = set()
+    for kind, member in members:
+        if kind is sre.LITERAL:
+            added |= OTHER_CASES.get(member, set())
+        elif kind is sre.RANGE:
+            for c in OTHER_CASES:
+                if member[0] <= c <= member[1]:
+                    added |= OTHER_CASES[c]
+    members += [(sre.LITERAL, c) for c in sorted(added)]
 
 
 @functools.lru_cache(1000)
@@ -104,7 +149,12 @@ def compile_re(pattern):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = _parser.parse(pattern, re.ASCII)
-        add_other_cases(tree, tree.state.flags)
+        is_ascii = "a" in re.match(FLAGS_AT_START, pattern)[0]
+        follow_ours(tree, tree.state.flags, is_ascii)
+        # Without this, an empty `(?=)`, `search` looks for the first character
+        # with the flags of all the pattern, even if its group has others
+        nothing = _parser.SubPattern(tree.state, [])
+        tree.insert(0, (sre.ASSERT, (1, nothing)))
         return _compiler.compile(tree, tree.state.flags)
 
 
@@ -164,7 +214,7 @@ def gen_cases(seed, count):
             pattern = (
                 rng.choice(["", "", r"\b", "(?m:^)"])
                 + rng.choice(["%s", "%s", "(%s)", "(?:%s)"])
-                % (rng.choice(["[a-z]", r"\w", "[ab]", "[a-zñ]", "[^a]"])
+                % (rng.choice(["[a-z]", r"\w", r"[\w-]", "[ab]", "[a-zñ]", "[^a]"])
                    + rng.choice(["{5}", "{5,7}", "{6,}", "{5,7}?", "{4,}"]))
                 + rng.choice(["", "", "-", r"\d", "[ab]{2}", "$", r"\b"])
             )
@@ -199,7 +249,7 @@ def expected(pattern, text):
     Two differences are intended: `$` only matches at the very end, like
     `\\Z`, and after an empty match the search resumes one character later.
     """
-    flags = re.match(r"(\(\?[ims]+\))*", pattern)[0]
+    flags = re.match(FLAGS_AT_START, pattern)[0]
     if pattern.endswith("$") and "m" not in flags:
         pattern = pattern[:-1] + r"\Z"
     compiled = compile_re(pattern)
