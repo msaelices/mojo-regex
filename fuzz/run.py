@@ -42,7 +42,7 @@ QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
 BOUNDARIES = [r"\b", r"\b", r"\B", "(?m:^)", "(?m:$)"]
 FLAGS = ["(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
 FLAG_GROUPS = ["(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
-TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A", "B", "C",
+TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", ":", "?", "Z", "A", "B", "C",
         "x", "ñ", "ñ", "Ñ", "é", "É", "σ", "Σ", "Ⱥ", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
 
@@ -147,6 +147,7 @@ def gen_cases(seed, count):
     cases = []
     while len(cases) < count:
         roll = rng.random()
+        is_run = 0.2 <= roll < 0.25
         if roll < 0.05:
             literal = "".join(rng.choices(["a", "b", "1", r"\n"], k=2))
             pattern = rng.choice([".*%s", "%s.*", ".*?%s", "%s.*?"]) % literal
@@ -167,6 +168,9 @@ def gen_cases(seed, count):
                    + rng.choice(["{5}", "{5,7}", "{6,}", "{5,7}?", "{4,}"]))
                 + rng.choice(["", "", "-", r"\d", "[ab]{2}", "$", r"\b"])
             )
+        elif is_run:
+            pattern = (rng.choice(CLASSES) + rng.choice(["", "+", "+", "{2,}"])
+                       + rng.choice(["", "", "@", "a"]))
         else:
             pattern = gen_alternation(rng, 2)
         if rng.random() < 0.12:
@@ -181,6 +185,10 @@ def gen_cases(seed, count):
             pieces = TEXT if rng.random() < 0.8 else ["ab", "abc", "1", "ñ", "-"]
             text = "".join(rng.choice(pieces)
                            for _ in range(rng.randint(shortest, 14)))
+            if is_run:
+                # Longer than several SIMD vectors. Python would take too long
+                # with other patterns
+                text = (text + rng.choice(["", " ", "@", ":"])) * 9
             cases.append((pattern, text))
     return cases[:count]
 

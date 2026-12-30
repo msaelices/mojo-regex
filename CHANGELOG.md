@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixes a search that never ended (PR #219)
+
+- **`find_all` and `split` could hang** with patterns that are only a repeated class with 4 or more ranges, such as `\w+` or `[a-zA-Z0-9._%+-]+`. It happened when the text had certain other characters, as `:` or `@` for `\w`, 32 bytes or more before its end. **All versions from 0.8.0 to 0.26.0 have it, so please update.**
+- Those patterns take 3 to 5% more time.
+- The fuzzer now tries long texts too, and finds it.
+
 ### Ignore the case of all letters (PR #218)
 
 - **`(?i)` and `IGNORE_CASE` work with non-ASCII letters**, also in classes: `(?i)ñ` matches `Ñ`, and `(?i)[à-ý]` matches `É`. Letters with more than two forms work too, such as `Σ`, `σ` and `ς`.
