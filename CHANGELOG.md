@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.27.0 (2026-12-30)
 
 ### Fixes a search that never ended (PR #219)
 
