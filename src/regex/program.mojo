@@ -54,6 +54,9 @@ enum Opcode(Writable):
     """Match the first byte of a character by its symbol, with the table that
     starts at arg0.
     After an ASCII one, go to arg1."""
+    case character
+    """Match a whole character by the symbol of its first byte, with the table
+    that starts at arg0. Only in capture programs, to make them shorter."""
     case split
     """Fork: add both targets to active states."""
     case jump
@@ -194,8 +197,8 @@ struct Program(Copyable, Movable, Sized):
         self.class_tables.append(table)
         return idx
 
-    def emit_first_byte(mut self, table: List[Bool]) -> Int:
-        """Emit a `first_byte`, and return its index."""
+    def add_symbol_table(mut self, table: List[Bool]) -> Int:
+        """Add a table of symbols if it is new, and return where it starts."""
         self.has_words = True
         var start = 0
         while (
@@ -205,7 +208,7 @@ struct Program(Copyable, Movable, Sized):
             start += NUM_SYMBOLS
         if start == len(self.symbol_tables):
             self.symbol_tables.extend(table.copy())
-        return self.emit(Opcode.first_byte, start, len(self) + 1)
+        return start
 
     def patch(mut self, idx: Int, arg0: Int = -1, arg1: Int = -1):
         """Patch an instruction's arguments (for forward references)."""
@@ -540,10 +543,14 @@ def _compile_word_class(
         symbols[c + (WORD_SYMBOL if has_words else OTHER_SYMBOL)] = True
     # The first byte, and the others until there are no more. An end before
     # that never wins, as reading more has priority.
-    var first = program.emit_first_byte(symbols)
-    _ = program.emit(Opcode.range, 0x80, 0xBF)
-    _ = program.emit(Opcode.split, first + 1, first + 3)
-    program.patch(first, arg1=first + 3)
+    var table_start = program.add_symbol_table(symbols)
+    if program.captures:
+        _ = program.emit(Opcode.character, table_start)
+    else:
+        var first = len(program)
+        _ = program.emit(Opcode.first_byte, table_start, first + 3)
+        _ = program.emit(Opcode.range, 0x80, 0xBF)
+        _ = program.emit(Opcode.split, first + 1, first + 3)
     if split >= 0:
         var jump = program.emit(Opcode.jump)
         program.patch(split, arg1=len(program))
@@ -604,7 +611,10 @@ def _compile_ranges(
                     symbols[
                         c + (WORD_SYMBOL if only_words == 1 else OTHER_SYMBOL)
                     ] = True
-                _ = program.emit_first_byte(symbols)
+                # It is never ASCII, so arg1 does not matter
+                _ = program.emit(
+                    Opcode.first_byte, program.add_symbol_table(symbols)
+                )
             else:
                 _ = program.emit(Opcode.range, lo, hi)
         if not is_last:
@@ -765,7 +775,14 @@ def close_thread(
                 case .accept:
                     threads.append(at)
                     return True
-                case .byte | .range | .char_class | .any_char | .first_byte:
+                case (
+                    .byte
+                    | .range
+                    | .char_class
+                    | .any_char
+                    | .first_byte
+                    | .character
+                ):
                     threads.append(at)
         if next == -1:
             if len(pending) == 0:
@@ -962,19 +979,21 @@ def match_groups(
                 if pos == end:
                     break
                 alive = False
-            case .first_byte:
+            case .first_byte | .character:
                 alive = pos < end
                 if alive:
                     var symbol = Int(text_ptr[unsafe_offset=pos])
-                    pc += 1
-                    if symbol < 128:
-                        pc = inst.arg1
-                    elif is_word_character(text, pos):
-                        symbol += WORD_SYMBOL
-                    else:
-                        symbol += OTHER_SYMBOL
-                    alive = program.symbol_tables.unsafe_get(inst.arg0 + symbol)
                     pos += 1
+                    pc += 1
+                    if symbol >= 128:
+                        var is_word = is_word_character(text, pos - 1)
+                        if inst.opcode == .character:
+                            while pos < end and is_inside_character(
+                                Int(text_ptr[unsafe_offset=pos])
+                            ):
+                                pos += 1
+                        symbol += WORD_SYMBOL if is_word else OTHER_SYMBOL
+                    alive = program.symbol_tables.unsafe_get(inst.arg0 + symbol)
             case .byte | .range | .char_class | .any_char:
                 alive = pos < end and consumes(
                     program, pc, Int(text_ptr[unsafe_offset=pos])

@@ -240,7 +240,7 @@ struct LazyDFA(Copyable, Movable):
                 case .range:
                     for c in range(inst.arg0, inst.arg1 + 1):
                         table[c] = 1
-                case .first_byte:
+                case .first_byte | .character:
                     for symbol in range(NUM_SYMBOLS):
                         if self.program.symbol_tables[inst.arg0 + symbol]:
                             table[symbol_byte(symbol)] = 1
