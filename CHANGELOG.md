@@ -7,7 +7,7 @@
 - **`\w`, `\W`, `\b` and `\B` know about all letters and digits**, like in `re`: `\w+` finds `niño` and not `ni` and `o`, and `\bo` does not match in `ño`. Classes such as `[\w.-]` and `[^\W\d]` do too.
 - **The results change** in texts that are not ASCII. The new flag `ASCII`, or `(?a)` at the start of the pattern, gives the previous ones. `(?a:...)` is for a part of it.
 - `\d` and `\s` still match only ASCII.
-- ASCII texts take about the same time as before.
+- ASCII texts take about the same time as before. Word boundaries can take 10% more, as in `\b[a-z]+\b`, and compiling a pattern with `\w` about a third more, 8 us.
 - In the compile-time API, `\w+` and the like use the runtime engine now, unless they have the flag `ASCII`.
 - `is_match` stops at the first place where the pattern can end, so it is faster for patterns such as `\d+-\w+`.
 
