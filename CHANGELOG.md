@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Ignore the case of all letters (PR #218)
+
+- **`(?i)` and `IGNORE_CASE` work with non-ASCII letters**, also in classes: `(?i)ñ` matches `Ñ`, and `(?i)[à-ý]` matches `É`. Letters with more than two forms work too, such as `Σ`, `σ` and `ς`.
+- **The results change** for patterns with those letters that ignore the case. To match only one case, use `(?-i:ñ)`.
+- An ASCII letter still only matches ASCII, so patterns without other letters do the same, at the same speed.
+
 ## v0.26.0 (2026-12-30)
 
 Matching takes 7% less time than in the table of 0.25.0 on average, mostly from three benchmarks that take between 2.5 and 5 times less. Faster than Python on all 76 shared benchmarks, and than Rust on 66, with 5 equal. The search of a short text for a class at compile time, `ct_char_class_short`, takes 21% more, 7 ns.

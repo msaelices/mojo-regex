@@ -3,11 +3,14 @@
     pixi run fuzz                       # what CI runs
     pixi run fuzz --seed 7 --cases 50000
 
-`re` runs with its `ASCII` flag, as here `\\w` and the like are ASCII. Exits
+`re` runs with its `ASCII` flag, as here `\\w` and the like are ASCII, except to
+ignore the case. Exits
 with 1 if any case differs, crashes or hangs, printing the shortest ones.
 """
 
+import _sre
 import argparse
+import functools
 import os
 import random
 import re
@@ -17,9 +20,10 @@ import sys
 import tempfile
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from re import _casefix, _compiler, _constants as sre, _parser
 
 HANG_SECONDS = 5.0
-ATOMS = ["ñ", "€", r"\xf1", r"\361", "a", "b", "ab", "abc", "c", "1", "-", r"\.", "@", "}", ",", r"\n",
+ATOMS = ["ñ", "Ñ", "ς", "ⱥ", "€", r"\xf1", r"\361", "a", "b", "ab", "abc", "c", "1", "-", r"\.", "@", "}", ",", r"\n",
          r"\t", r"\x41", r"\[", r"\\", r"\u0061", r"\u00f1", r"\061", r"\142",
          r"\0"]
 CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
@@ -31,6 +35,7 @@ CLASSES = [r"\d", r"\w", r"\s", ".", "[a-z]", "[A-Z]", "[0-9]", "[a-zA-Z]",
            r"[\141-\143]", r"[\u0061-c]", r"[^\61]",
            "[ñ€]", "[a-zñ]", "[^ñ]", "[^ñ€a]", "[a-ñ]", "[à-ÿ]", "[ñ-€]",
            "[^ñ-€]", "[€-😀b]", r"[^\n-😀]", r"[\Wñ]", r"[^\Wñ]", r"[\w€]",
+           "[À-Þ]", "[^É]", "[α-ω]", "[Σa]",
            r"[\xf1\351-]", r"[^\ue000-\U0010ffff]", "[ñ-ñ-]"]
 QUANTIFIERS = ["*", "+", "?", "{2}", "{1,3}", "{2,}", "{,2}",
                "*?", "+?", "??", "{2}?", "{1,3}?", "{2,}?", "{,2}?"]
@@ -38,13 +43,69 @@ BOUNDARIES = [r"\b", r"\b", r"\B", "(?m:^)", "(?m:$)"]
 FLAGS = ["(?i)", "(?m)", "(?s)", "(?im)", "(?is)", "(?ms)", "(?i)(?ms)"]
 FLAG_GROUPS = ["(?i:%s)", "(?-i:%s)", "(?s:%s)", "(?i-s:%s)", "(?m-i:%s)"]
 TEXT = ["a", "b", "c", "ab", "abc", "1", "23", "-", ".", "@", " ", "Z", "A", "B", "C",
-        "x", "ñ", "ñ", "é", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
+        "x", "ñ", "ñ", "Ñ", "é", "É", "σ", "Σ", "Ⱥ", "€", "😀", "\0", "\n", "\t", "[", "]", "\\", "^", "|", "(", ",", "}"]
 
 
+def other_cases():
+    """The non-ASCII characters that `re` matches with each one, without its
+    `ASCII` flag."""
+    cases = {}
+    for c in range(128, 0x110000):
+        lower = _sre.unicode_tolower(c)
+        for other in (lower, *_casefix._EXTRA_CASES.get(lower, ())):
+            if c != other >= 128:
+                cases.setdefault(c, set()).add(other)
+                cases.setdefault(other, set()).add(c)
+    for c in cases:
+        pending = [c]
+        while pending:
+            new = cases[pending.pop()] - cases[c] - {c}
+            cases[c] |= new
+            pending += new
+    return cases
+
+
+OTHER_CASES = other_cases()
+
+
+def add_other_cases(tree, flags):
+    """Write them in a parsed pattern where the case is ignored, as `re` only
+    does it for ASCII letters with its `ASCII` flag."""
+    for i, (op, value) in enumerate(tree):
+        if op is sre.SUBPATTERN:
+            _, added, removed, body = value
+            add_other_cases(body, (flags | added) & ~removed)
+        elif op is sre.BRANCH:
+            for body in value[1]:
+                add_other_cases(body, flags)
+        elif op in (sre.MAX_REPEAT, sre.MIN_REPEAT):
+            add_other_cases(value[2], flags)
+        elif not flags & re.IGNORECASE:
+            continue
+        elif op in (sre.LITERAL, sre.NOT_LITERAL) and value in OTHER_CASES:
+            members = [(sre.LITERAL, c) for c in (value, *OTHER_CASES[value])]
+            if op is sre.NOT_LITERAL:
+                members.insert(0, (sre.NEGATE, None))
+            tree[i] = (sre.IN, members)
+        elif op is sre.IN:
+            added = set()
+            for kind, member in value:
+                if kind is sre.LITERAL:
+                    added |= OTHER_CASES.get(member, set())
+                elif kind is sre.RANGE:
+                    for c in OTHER_CASES:
+                        if member[0] <= c <= member[1]:
+                            added |= OTHER_CASES[c]
+            value += [(sre.LITERAL, c) for c in sorted(added)]
+
+
+@functools.lru_cache(1000)
 def compile_re(pattern):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return re.compile(pattern, re.ASCII)
+        tree = _parser.parse(pattern, re.ASCII)
+        add_other_cases(tree, tree.state.flags)
+        return _compiler.compile(tree, tree.state.flags)
 
 
 def gen_atom(rng, depth):

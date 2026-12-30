@@ -17,6 +17,7 @@ from regex.ast import (
     OrNode,
     GroupNode,
     add_class_members,
+    add_other_cases,
     CharacterRange,
     merge_ranges,
 )
@@ -260,7 +261,22 @@ def parse_token_list(
             case .element | .dash | .right_curly_brace | .comma:
                 # `-`, `}` and `,` are only special in classes and quantifiers
                 var length = _quantified_codepoint_length(tokens, i)
-                if length > 1:
+                var cases = List[CharacterRange]()
+                if Flags.IGNORE_CASE in flags and token.char >= 0xC0:
+                    var last = i
+                    var c = _class_character(tokens, last)
+                    cases = add_other_cases([(c, c)])
+                    if cases != [(c, c)]:
+                        i = last
+                    else:
+                        cases = []
+                if len(cases) > 0:
+                    elem = RangeElement(
+                        _class_text(
+                            List[Bool](length=256, fill=False), True, cases
+                        )
+                    )
+                elif length > 1:
                     elem = GroupNode(
                         [_literal(tokens[i + k]) for k in range(length)]
                     )
@@ -447,6 +463,8 @@ def _parse_bracket(
             var is_member = members[c] or members[c - 32]
             members[c] = is_member
             members[c - 32] = is_member
+        if len(non_ascii) > 0:
+            non_ascii = add_other_cases(non_ascii^)
 
     if len(non_ascii) > 0 and not members[128]:
         return RangeElement(

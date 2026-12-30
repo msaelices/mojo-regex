@@ -197,7 +197,10 @@ stable 1.0 release and in what order they are planned.
 
 Matching works on characters, like `re` with its `ASCII` flag:
 
-- `\w`, `\d`, `\s`, `\b` and `(?i)` only know about ASCII characters.
+- `\w`, `\d`, `\s` and `\b` only know about ASCII characters.
+- `(?i)` works with all letters, so `(?i)ñ` matches `Ñ`, but an ASCII letter only
+  matches ASCII. In `re`, without its `ASCII` flag, `(?i)k` also matches the sign
+  of kelvin, `(?i)s` matches `ſ`, and `(?i)i` matches `İ` and `ı`.
 - Positions, such as `start_idx` and `span()`, are in bytes, as in the rest of
   Mojo's strings.
 - `$` matches at the very end only, like `\Z`, not before a trailing newline.
