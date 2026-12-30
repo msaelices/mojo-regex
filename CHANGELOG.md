@@ -2,6 +2,10 @@
 
 ## v0.27.0 (2026-12-30)
 
+**Update if you use `find_all` or `split`**: they could hang with patterns such as `\w+`.
+
+Matching takes 1% more time than in the table of 0.26.0 on average. Faster than Python on all 76 shared benchmarks, and than Rust on 67, with 4 equal. `sub_literal` and `sub_limited_count` take about 30% more in the table, but they run the same instructions as before: it depends on where the compiler places the code.
+
 ### Fixes a search that never ended (PR #219)
 
 - **`find_all` and `split` could hang** with patterns that are only a repeated class with 4 or more ranges, such as `\w+` or `[a-zA-Z0-9._%+-]+`. It happened when the text had certain other characters, as `:` or `@` for `\w`, 32 bytes or more before its end. **All versions from 0.8.0 to 0.26.0 have it, so please update.**
