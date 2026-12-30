@@ -105,6 +105,25 @@ def test_dot_all() raises:
     assert_equal(_all("a.b", "a\nb"), "")
 
 
+def test_ascii() raises:
+    var text = "año €5"
+    assert_equal(_all("(?a)\\w+", text), "a|o|5|")
+    assert_equal(_all("(?a)\\W+", text), "ñ| €|")
+    assert_equal(_all("(?a)\\bo", text), "o|")
+    assert_equal(_all("(?a)o\\b|a\\B", text), "o|")
+    assert_equal(_all("(?a)[\\wñ]+", text), "año|5|")
+    assert_equal(_all("(?a)[^\\W]+", text), "a|o|5|")
+    assert_equal(len(find_all("\\w+", text, flags=.ASCII)), 3)
+    assert_equal(len(comptime_regex.find_all["\\w+", .ASCII](text)), 3)
+    assert_equal(len(comptime_regex.find_all["\\w+"](text)), 2)
+    # For a part of the pattern
+    assert_equal(_all("(?a:\\w)\\w", "ña añ"), "añ|")
+    assert_equal(_all("(?a:\\b)o\\b", "ño"), "o|")
+    assert_equal(_all("\\bo(?a:\\b)", "ño oñ"), "o|")
+    with assert_raises(contains="Unsupported flags"):
+        _ = find_all("(?-a:b)", text)
+
+
 def test_several_flags() raises:
     assert_equal(_all("(?im)^a.b$", "A.B\naxb"), "A.B|axb|")
     assert_equal(_all("(?i)(?s)a.b", "A\nB"), "A\nB|")
