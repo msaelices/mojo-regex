@@ -1957,5 +1957,14 @@ def test_iterate_over_find_all() raises:
         assert_equal(m.start_idx, 1)
 
 
+def test_word_runs_in_a_long_text() raises:
+    """It never ended if a `:` or a `@` was far from the end of the text."""
+    var text = "Mail: user_name@mail.com; why? [yes] " * 10
+    assert_equal(len(find_all("\\w+", text)), 60)
+    assert_equal(len(find_all("[\\w.]+", text)), 50)
+    assert_equal(search("\\w+", String(":" * 100, "ab")).value().start_idx, 100)
+    assert_equal(sub("\\w+", "", String("a:" * 50)), ":" * 50)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

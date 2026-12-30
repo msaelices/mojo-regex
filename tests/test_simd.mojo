@@ -218,5 +218,30 @@ def test_nibble_table_high_nibble_chars() raises:
     assert_equal(matches[1].get_match_text(), "9005551234")
 
 
+def test_find_first_byte_of_a_class() raises:
+    """The search finds every byte of the class and no other one."""
+    var word = SIMD[DType.uint8, 256](0)
+    var spread = SIMD[DType.uint8, 256](0)
+    for c in range(256):
+        var is_letter = 97 <= c | 32 <= 122 and c < 128
+        word[c] = UInt8(is_letter or 48 <= c <= 57 or c == 95)
+        # A different row for each of the 16 high nibbles
+        spread[c] = UInt8(c & 15 == c >> 4 or c & 15 == 3)
+    for table in [word, spread]:
+        var matcher = CharacterClassSIMD(lookup_table=table)
+        for c in range(256):
+            for position in [0, 31, 40, 99]:
+                var text = List[Byte](length=100, fill=0)
+                if table[0] != 0:
+                    text = List[Byte](length=100, fill=1)
+                text[position] = Byte(c)
+                assert_equal(
+                    matcher.find_first_nibble_match(
+                        text.unsafe_ptr(), 0, len(text)
+                    ),
+                    position if table[c] != 0 else -1,
+                )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

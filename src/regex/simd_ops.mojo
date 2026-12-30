@@ -28,27 +28,36 @@ comptime SIMD_WIDTH = simd_width_of[DType.uint8]()
 @always_inline
 def build_nibble_tables(
     filter: SIMD[DType.uint8, 256],
-) -> Tuple[SIMD[DType.uint8, 16], SIMD[DType.uint8, 16]]:
+) -> Tuple[SIMD[DType.uint8, 16], SIMD[DType.uint8, 16], Bool]:
     """Build 16-byte nibble lookup tables from a 256-byte filter.
 
-    Each matching byte is assigned to a bucket (0-7). Both lo and hi
-    tables use the same bucket bit so AND produces correct results.
+    The high nibbles that go with the same low nibbles share one of the 8 bits,
+    so the AND of both tables is exact for ASCII. With more than 8 groups some
+    share a bit by chance, and bytes that are not in the filter can pass.
 
     Returns:
-        Tuple of (lo_nibble_table, hi_nibble_table).
+        Tuple of (lo_nibble_table, hi_nibble_table, whether they are exact).
     """
     var lo_tbl = SIMD[DType.uint8, 16](0)
     var hi_tbl = SIMD[DType.uint8, 16](0)
-    var bucket = 0
+    # For each high nibble, the low ones that go with it, as a bit mask
+    var rows = Array[Int, 16](fill=0)
     for c in range(256):
         if filter[c] != 0:
-            var lo = c & 0xF
-            var hi = (c >> 4) & 0xF
-            var bit = UInt8(1 << (bucket & 7))
-            lo_tbl[lo] = lo_tbl[lo] | bit
-            hi_tbl[hi] = hi_tbl[hi] | bit
-            bucket += 1
-    return (lo_tbl, hi_tbl)
+            rows[c >> 4] |= 1 << (c & 0xF)
+    var bucket = 0
+    for hi in range(16):
+        if rows[hi] == 0 or hi_tbl[hi] != 0:
+            continue
+        var bit = UInt8(1 << (bucket & 7))
+        bucket += 1
+        for other in range(hi, 16):
+            if rows[other] == rows[hi]:
+                hi_tbl[other] = bit
+        for lo in range(16):
+            if (rows[hi] >> lo) & 1:
+                lo_tbl[lo] = lo_tbl[lo] | bit
+    return (lo_tbl, hi_tbl, bucket <= 8)
 
 
 @always_inline
@@ -242,6 +251,8 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
     """Nibble lookup: lo_nibble_table[lo] = bitmask of valid hi nibbles."""
     var hi_nibble_table: SIMD[DType.uint8, 16]
     """Nibble lookup: hi_nibble_table[hi] = bitmask of valid lo nibbles."""
+    var _has_exact_nibbles: Bool
+    """Whether the nibble tables find no other bytes, as in all ASCII classes."""
     var range_start: Int
     """Start of contiguous byte range (-1 if not a contiguous range)."""
     var range_end: Int
@@ -283,6 +294,7 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
 
         self.lo_nibble_table = SIMD[DType.uint8, 16](0)
         self.hi_nibble_table = SIMD[DType.uint8, 16](0)
+        self._has_exact_nibbles = True
 
         # Detect contiguous ranges from the lookup table
         self._detect_ranges()
@@ -316,6 +328,7 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
         # Build nibble tables for fast SIMD scanning
         self.lo_nibble_table = SIMD[DType.uint8, 16](0)
         self.hi_nibble_table = SIMD[DType.uint8, 16](0)
+        self._has_exact_nibbles = True
         self._build_nibble_tables()
 
     def _detect_ranges(mut self):
@@ -362,6 +375,7 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
         var tables = build_nibble_tables(self.lookup_table)
         self.lo_nibble_table = tables[0]
         self.hi_nibble_table = tables[1]
+        self._has_exact_nibbles = tables[2]
 
     def contains(self, char_code: Int) -> Bool:
         """Check if character is in this character class.
@@ -443,6 +457,8 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
                 if in_range.reduce_or():
                     return pos + _first_true(in_range)
                 pos += SIMD_WIDTH
+        elif not self._has_exact_nibbles:
+            return self._find_first_checked(text_ptr, start, text_len)
         else:
             return find_first_in_nibble_tables(
                 self.lo_nibble_table,
@@ -460,6 +476,28 @@ struct CharacterClassSIMD(TrivialRegisterPassable):
                 return pos
             pos += 1
         return -1
+
+    @no_inline
+    def _find_first_checked(
+        self, text_ptr: Pointer[Byte, _], start: Int, text_len: Int
+    ) -> Int:
+        """Do it when the nibble tables also find other bytes."""
+        var pos = start
+        while True:
+            pos = find_first_in_nibble_tables(
+                self.lo_nibble_table,
+                self.hi_nibble_table,
+                self.lookup_table,
+                text_ptr,
+                pos,
+                text_len,
+            )
+            if (
+                pos == -1
+                or self.lookup_table[Int(text_ptr[unsafe_offset=pos])] != 0
+            ):
+                return pos
+            pos += 1
 
     @always_inline
     def count_consecutive_matches(
