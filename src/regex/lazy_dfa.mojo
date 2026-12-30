@@ -28,6 +28,8 @@ from regex.program import (
     Surroundings,
     accepts,
     accepts_at_end,
+    close_thread,
+    follow,
     resolve_threads,
     start_threads,
     OTHER_SYMBOL,
@@ -43,6 +45,12 @@ from regex.simd_ops import (
 )
 from regex.words import character_start, is_word_character
 
+
+comptime MIN_WASTED = 4096
+"""Bytes that a search can always read in vain."""
+
+comptime MAX_WASTED_PER_BYTE = 16
+"""How many times more it can read each byte of the text, on average."""
 
 comptime MIN_LEADING_RUN = 5
 """Looking for shorter runs takes as long as trying to match them."""
@@ -161,6 +169,10 @@ struct LazyDFA(Copyable, Movable):
     var _first_byte: Int
     """The byte that every match starts with, or -1 if there are several or
     there is a `literal_prefix`."""
+    var _wasted: Int
+    """Bytes read in this search by the attempts that failed."""
+    var _max_wasted: Int
+    """From here, the search goes on with `match_next_linear`."""
     var _full: List[Self]
     """The same pattern anchored to the end, for `match_full`. Empty until it
     is needed."""
@@ -179,6 +191,8 @@ struct LazyDFA(Copyable, Movable):
         self._run_bytes = SIMD[DType.uint8, 256](0)
         self._first_byte = -1
         self._full = []
+        self._wasted = 0
+        self._max_wasted = 0
         self.states = List[CachedState](capacity=16)
         self._state_ids = {}
         self._states_bytes = 0
@@ -342,6 +356,7 @@ struct LazyDFA(Copyable, Movable):
             return self._run_lazy(text, 0) if start == 0 else None
 
         var text_len = text.byte_length()
+        self.start_search(text_len - start)
         if self.has_filter:
             if self.leading_run > 1:
                 return self._match_next_run(text, start)
@@ -361,6 +376,8 @@ struct LazyDFA(Copyable, Movable):
                 if result:
                     return result
                 pos += 1
+                if self.is_slow():
+                    return self.match_next_linear(text, pos)
             return None
 
         if not self.program.has_byte_loops:
@@ -369,6 +386,8 @@ struct LazyDFA(Copyable, Movable):
             var result = self._run_lazy(text, try_pos)
             if result:
                 return result
+            if self.is_slow():
+                return self.match_next_linear(text, try_pos + 1)
         return None
 
     @no_inline
@@ -398,6 +417,8 @@ struct LazyDFA(Copyable, Movable):
             if result:
                 return result
             pos += 1
+            if self.is_slow():
+                return self.match_next_linear(text, pos)
 
     def _match_next_character[
         O: ImmOrigin
@@ -414,6 +435,8 @@ struct LazyDFA(Copyable, Movable):
             if result:
                 return result
             pos = next_character(text, pos + 1)
+            if self.is_slow():
+                return self.match_next_linear(text, pos)
         return None
 
     @always_inline
@@ -424,6 +447,7 @@ struct LazyDFA(Copyable, Movable):
             capacity=text_len >> 7 if text_len >= 1024 else 0
         )
         var pos = 0
+        self.start_search(text_len)
 
         if self.mid_start_state_id == LAZY_DFA_DEAD:
             var result = self._run_lazy(text, 0)
@@ -445,9 +469,13 @@ struct LazyDFA(Copyable, Movable):
                 if pos == -1:
                     break
                 var result = self._run_lazy(text, pos)
+                if not result and self.is_slow():
+                    result = self.match_next_linear(text, pos + 1)
+                    if not result:
+                        break
                 if case .some(m) = result:
                     matches.append(m)
-                    pos = max(pos + 1, m.end_idx)
+                    pos = max(m.start_idx + 1, m.end_idx)
                 else:
                     pos += 1
             return matches^
@@ -464,10 +492,14 @@ struct LazyDFA(Copyable, Movable):
 
         while pos <= text_len:
             var result = self._run_lazy(text, pos)
+            if not result and self.is_slow():
+                result = self.match_next_linear(text, pos + 1)
+                if not result:
+                    break
             if case .some(m) = result:
                 matches.append(m)
-                if m.end_idx == pos:
-                    pos = next_character(text, pos + 1)
+                if m.end_idx == m.start_idx:
+                    pos = next_character(text, m.end_idx + 1)
                 else:
                     pos = m.end_idx
             else:
@@ -660,7 +692,106 @@ struct LazyDFA(Copyable, Movable):
 
         if match_end >= 0:
             return Match(0, start, match_end, text)
+        self._wasted += pos - start
         return None
+
+    @always_inline
+    def start_search(mut self, length: Int):
+        """Prepare to count the bytes read in vain in a text of this length."""
+        self._wasted = 0
+        self._max_wasted = MIN_WASTED + length * MAX_WASTED_PER_BYTE
+
+    @always_inline
+    def is_slow(self) -> Bool:
+        """Check if the attempts read the same bytes too many times, as each
+        start of `a+b` does in a long run of `a`."""
+        return self._wasted > self._max_wasted
+
+    @no_inline
+    def match_next_linear[
+        O: ImmOrigin
+    ](mut self, text: StringSpan[O], start: Int) -> Optional[Match[O]]:
+        """Search from all the starts at once, reading each byte one time.
+
+        It steps the program, which is much slower than the cached states, but
+        the time only depends on the lengths of the text and of the program.
+        """
+        ref program = self.program
+        var text_ptr = text.unsafe_ptr()
+        var text_len = text.byte_length()
+        # Where each thread goes on, and where its match starts
+        var targets = List[Int]()
+        var target_starts = List[Int]()
+        var threads = List[Int]()
+        var thread_starts = List[Int]()
+        var found: Optional[Match[O]] = None
+
+        var after = OTHER_BYTE
+        var is_word = False
+        if start > 0:
+            var last_byte = Int(text_ptr[unsafe_offset=start - 1])
+            after = byte_kind(last_byte)
+            if last_byte >= 128 and program.has_words:
+                is_word = is_word_character(
+                    text, character_start(text, start - 1)
+                )
+                if is_word:
+                    after = NON_ASCII_WORD
+
+        for pos in range(start, text_len + 1):
+            var symbol = -1
+            var before = OTHER_BYTE
+            var can_start = not found and not self.has_filter
+            if pos < text_len:
+                symbol = Int(text_ptr[unsafe_offset=pos])
+                before = byte_kind(symbol)
+                if self.has_filter:
+                    can_start = (
+                        not found and self.first_bytes.lookup_table[symbol] != 0
+                    )
+                elif not program.has_byte_loops and is_inside_character(symbol):
+                    can_start = False
+                if program.has_words and symbol >= 128:
+                    if not is_inside_character(symbol):
+                        is_word = is_word_character(text, pos)
+                    symbol += WORD_SYMBOL if is_word else OTHER_SYMBOL
+                    before = kind_before(symbol)
+            # A later start has less priority than any other thread
+            if can_start:
+                targets.append(0)
+                target_starts.append(pos)
+
+            var around = Surroundings(
+                at_start=pos == 0,
+                at_end=pos == text_len,
+                after=after,
+                before=before,
+            )
+            self._seen.clear()
+            threads.clear()
+            thread_starts.clear()
+            for i in range(len(targets)):
+                var accepts = close_thread(
+                    program, targets[i], around, self._seen, threads
+                )
+                thread_starts.resize(len(threads), target_starts[i])
+                if accepts:
+                    found = Match(0, target_starts[i], pos, text)
+                    break
+            if pos == text_len or (found and len(threads) == 0):
+                break
+
+            targets.clear()
+            target_starts.clear()
+            for i in range(len(threads)):
+                var next = follow(program, threads[i], symbol)
+                if next != -1:
+                    targets.append(next)
+                    target_starts.append(thread_starts[i])
+            after = kind_after(symbol) if program.has_words else byte_kind(
+                symbol
+            )
+        return found
 
     @no_inline
     def _compute_transition(mut self, state_id: Int, ch: Int) -> Int:
