@@ -13,7 +13,7 @@
 - **A long list of alternatives does not crash**. With about 5,000 words, `one|two|...` overflowed the call stack.
 - **Patterns that are too big raise an error**, such as `a{9999999999}` or 100,000 nested groups. They took all the memory and stopped the process.
 - The README has a section about patterns and texts that you don't trust.
-- Searches with many short attempts that fail, such as `[A-Z]{3}[0-9]{4}`, run about 5% more instructions, to count what they read. The time is 0 to 4% more, and about the same on average.
+- Searches with many short attempts that fail, such as `[A-Z]{3}[0-9]{4}`, run about 5% more instructions, to count what they read. The time is 0 to 7% more, and about the same on average in all the benchmarks.
 
 ### Fewer heap allocations (PR #223)
 
