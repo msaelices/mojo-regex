@@ -5,7 +5,7 @@ Regular Expressions Library for Mojo
 
 It aims to provide a similar interface as the [re](https://docs.python.org/3/library/re.html) stdlib package while leveraging Mojo's performance capabilities.
 
-Faster than Python's C-based `re` module on all 76 shared benchmarks, and than Rust's `regex` crate on 86%.
+Faster than Python's C-based `re` module on all 76 shared benchmarks, and than Rust's `regex` crate on 87%.
 
 ## Installation
 
