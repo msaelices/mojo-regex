@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `regex.comptime_regex` is experimental, and will still be in 1.0: its API can change in a minor version. The roadmap says what has to happen before 1.0.
+
 ## v0.29.0 (2026-12-30)
 
 **Update if you search long texts, or use patterns that you don't trust**: some searches took quadratic time, and some patterns stopped the process.

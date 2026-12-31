@@ -14,11 +14,12 @@ What a freeze would lock:
 
 - Everything that `regex` exports.
 - `compile_regex` and `CompiledRegex`, in `regex.matcher`.
-- The compile-time `search`, `match_first` and `find_all`, in
-  `regex.comptime_regex`.
 - `Match`, `MatchList`, `Captures` and the iterators.
 - What a pattern means. Changing the result of a valid pattern is a breaking
   change too.
+
+`regex.comptime_regex` stays out of the freeze, as experimental. It does not have
+the linear search, and adding it could change its API.
 
 Since 0.22.1 unsupported syntax raises an error, so new syntax can be added
 without changing the result of any pattern that works today.
@@ -88,9 +89,10 @@ The versions are a guide, not a contract.
 | 0.23.0 | Items 5 to 8: `\S \D \W`, non-greedy, word boundaries, git dependency |
 | 0.24.0 | Items 1, 2, 9 and 10: `captures()`, named groups, missing functions, smaller escapes (done) |
 | 0.25.0 | Items 3 and 4: flags, characters instead of bytes, and non-ASCII classes (done) |
-| 1.0.0 | API freeze, after the above have been in use for a cycle |
+| 1.0.0 | API freeze |
 
-`regex.comptime_regex` has to be declared stable or experimental at the freeze.
+1.0.0 comes after 4 to 6 weeks in use without changes in the API or in the
+results, and without serious bugs. If one appears, the wait starts again.
 
 Every syntax feature also has to be added to the fuzzer in `fuzz/`, which
 compares the results with Python's `re`.
