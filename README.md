@@ -72,7 +72,8 @@ for f in fields:
 
 When the pattern is known at compile time, pass it as a *parameter*
 instead of an argument and the regex is compiled while your program
-builds:
+builds. This module is experimental, and will still be in 1.0: its API can change
+in a minor version.
 
 ```mojo
 from regex.comptime_regex import search, match_first, find_all
@@ -91,7 +92,9 @@ var all = find_all["(x|y)"](text)
   classes (`[a-z]`, `[^abc]`), `\d`, `\w` with the flag `ASCII`, wildcards,
   bounded quantifiers and multi-class sequences. Anything the DFA
   rejects transparently falls back to the runtime engine with
-  identical semantics, so any pattern is safe to use.
+  identical semantics.
+- It does not have the linear search, so don't use it for long texts that you
+  don't trust: see [Untrusted patterns and texts](#untrusted-patterns-and-texts).
 
 See [proposals/comptime-regex.md](proposals/comptime-regex.md) for
 the design and the verified envelope.

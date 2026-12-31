@@ -1,5 +1,8 @@
 """Compile-time pattern specialization (comptime regex).
 
+This module is experimental: its API can change in a minor version, also after
+1.0.
+
 Implements step 1 of `proposals/comptime-regex.md`: the pattern is a
 comptime parameter, so the parser and the DFA compiler run inside the
 comptime interpreter and the resulting automaton is embedded in the
